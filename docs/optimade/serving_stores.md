@@ -65,8 +65,13 @@ families this endpoint should publish.
 All concrete record classes configured for one family are served together.
 Each record class owns its exact response/query/sort behavior through
 `StoredPropertyProjection`; properties lacking an exact query or sort mapping
-are not silently approximated. Public IDs are minted lineage IDs; configured
-`StoredEntrySource` federations may additionally prepend a public prefix.
+are not silently approximated. The served entry type is the family's
+registered definition extended with the typed properties its record classes
+project, such as those of typed result records. A property that only some
+record classes project is null on the rows of the others; it is sortable when
+every projecting class sorts it exactly, with nulls last in both directions.
+Public IDs are minted lineage IDs; configured `StoredEntrySource` federations
+may additionally prepend a public prefix.
 
 ## Entry ids and revisions
 
@@ -105,6 +110,12 @@ ordinary `/<entry>` endpoints serve mains only, and the revision endpoints are
 likewise mains-only (an alternative's revision ID such as
 `/_httk_<entry>~revs/<id>~<kind>~<n>` is never served). Like the revision URLs,
 these alternative URLs are available only for store-backed adapters.
+
+`include=` works on the alternative routes too. A related id of the form
+`<id>~<kind>` on an entry type that serves alternatives is included as that
+alternative, in the same representation as `/<entry>/<id>/_httk_alts/<kind>`,
+and is skipped when absent like an unknown id. `include` names entry types, not
+relationship keys.
 
 ## Several stores
 

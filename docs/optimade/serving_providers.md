@@ -242,7 +242,9 @@ class LinkedProvider(EntryProvider):
 
 adapter = adapter_from_providers([LinkedProvider()])
 (row,) = list(execute_query(adapter, ["structures"], ["id", "type"], [], 100, 0))
-assert row.relationships == {"references": [{"id": "ref-1", "description": "Cited for this structure"}]}
+assert row.relationships == {
+    "references": [{"type": "references", "id": "ref-1", "description": "Cited for this structure"}]
+}
 
 # Relationship filtering works without any handler wiring:
 (row,) = list(

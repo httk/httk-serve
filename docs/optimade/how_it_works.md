@@ -120,7 +120,8 @@ Relative to OPTIMADE v1.0.0, the implementation includes:
 
 - boolean values (`TRUE`/`FALSE`) in the filter language (v1.2),
 - the v1.2 entry listing info format: top-level `id`/`type` and properties
-  presented as OPTIMADE Property Definitions (the property-definition model and
+  presented as OPTIMADE Property Definitions, each carrying the outermost
+  `$schema` the specification requires there (the property-definition model and
   generator live in *httk-core*, `httk.core.property_definitions`),
 - extended `meta` information: `implementation` with `source_url` and
   `issue_tracker`, and the optional `schema`, `database`, and `request_delay`
@@ -143,9 +144,8 @@ Relative to OPTIMADE v1.0.0, the implementation includes:
   filter extension (see below) that also filters by the semantic provenance keys.
   Coverage is route-aware: the in-memory provider route supports both `<type>.id`
   filtering and the depth-1 related-property filters; the durable stored route
-  gained `<type>.id` relationship filtering in this series (previously bare
-  `<type>.id` there matched nothing), while its depth-1 related-property filters
-  still match nothing (deferred),
+  supports `<type>.id` relationship filtering, while its depth-1
+  related-property filters match nothing (deferred),
 - nested property names of dictionary properties, such as
   `_httk_errors.rmse < 0.01` or `_httk_errors.labels HAS "O"`, with every
   operator family including `LENGTH` (the length of the flattened member
@@ -204,6 +204,17 @@ Implemented`), `HAS` with an operator outside a zip (`elements HAS < "x"`,
 `501`), the sparse JSON Lines layout, transaction mechanisms, and rejection of
 unrecognized query parameters.
 
+Filter errors follow the specification's status codes. An empty or
+whitespace-only `filter=` is no filter. An unknown unprefixed property, or one
+with a prefix this service declares (such as `_httk_`), is a `400 Bad Request`;
+a lowercase `true`/`false` parses as a property name, and the error suggests
+`TRUE`/`FALSE`. A property with another database's prefix is not an error and
+matches nothing. Comparing a property with a literal of a different type is
+`501 Not Implemented`, since OPTIMADE does no type conversion, while an
+uninterpretable value such as a timestamp that is not RFC 3339 is `400`.
+`meta.query.representation` is the requested path below the base URL, without
+the version segment (`/structures?filter=...`).
+
 ## The `_httk_relationships` filter extension
 
 httk adds one provider-specific extension to the OPTIMADE filter grammar for
@@ -220,11 +231,8 @@ provenance keys (the forward `_httk_has_input` / `_httk_has_artifact` /
 `_httk_is_artifact` / `_httk_is_output` on the targeted entries). For the
 type-keyed blocks this is exactly equivalent to the standard `<type>.id HAS ...`
 spelling; the semantic keys are reachable only through the extension, since they
-have no standard spelling. On the in-memory provider route the bare `<type>.id`
-spelling has always worked; on the durable stored route the bare typed spelling
-only now really filters (a conformance fix landed in this series — previously
-`references.id` there silently matched nothing and `_httk_runs.id` returned a
-`400`).
+have no standard spelling. The bare `<type>.id` spelling filters on both the
+in-memory provider route and the durable stored route.
 
 The full `HAS` family is supported with the usual set semantics — `HAS`,
 `HAS ALL`, `HAS ANY`, and `HAS ONLY` (vacuously true for an entry with no

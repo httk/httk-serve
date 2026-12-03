@@ -384,7 +384,7 @@ Prefix an otherwise standalone invocation with a backslash to render it literall
 \{{ widget("site.hello", name="Ada") }}
 ```
 
-Use the umbrella command during authoring:
+Use `httk serve` with `--site` during authoring:
 
 ```console
 httk serve --site src --list-widgets

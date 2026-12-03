@@ -13,7 +13,7 @@ $ httk serve --no-site /srv/optimade/materials.sqlite \
 ```
 
 `STORE` is an SQLite or DuckDB file written by *httk-store*, for example by
-`SqliteStore`, `DuckdbStore`, or `httk workflow collect --into`. The format is
+`SqliteStore`, `DuckdbStore`, or `httk collect --into`. The format is
 recognized from the file header, and a missing file is refused rather than
 created. Every entry family in the store's layout that has a registered
 OPTIMADE definition is served, as described in {doc}`serving_stores`.
@@ -27,7 +27,7 @@ prints the endpoints that would be served.
 Install *httk-serve* together with the distributions that define the record
 types stored in the file, since only registered entry families are discovered:
 for example *httk-atomistic* for structures and *httk-workflow* for stores
-written by `httk workflow collect --into`. The `httk2` metapackage installs all
+written by `httk collect --into`. The `httk2` metapackage installs all
 of them. A DuckDB store additionally needs `httk-store[duckdb]`.
 
 ```console

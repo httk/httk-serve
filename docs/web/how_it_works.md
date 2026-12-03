@@ -12,6 +12,7 @@ A site source directory is expected to contain:
 - `templates/`: Jinja2 templates (for example `default.html.j2` and `base_default.html.j2`)
 - `static/`: static files copied as-is in publish mode
 - `functions/`: optional Python modules exposing `execute(...)`
+- `widgets/`: optional site-local widget modules exposing `render(...)` (see {doc}`widgets`)
 
 ### Runtime flow
 
