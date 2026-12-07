@@ -44,3 +44,20 @@ def validated_headers(pairs: Iterable[tuple[str, str]]) -> tuple[tuple[str, str]
         names.add(normalized)
         validated.append((name, value))
     return tuple(validated)
+
+
+def _combined_fields(raw: Iterable[tuple[bytes, bytes]]) -> dict[str, str]:
+    """Combine raw request field lines per lowercase name (RFC 9110 sections 5.3 and 5.6.1).
+
+    Values join with ``", "`` in arrival order; empty or whitespace-only lines are
+    dropped, but a name that was sent at all stays present (all-empty gives ``""``).
+
+    :param raw: The ASGI ``(name, value)`` byte pairs, one per field line.
+    :return: Lowercase field names mapped to their combined values.
+    """
+    grouped: dict[str, list[str]] = {}
+    for name, value in raw:
+        lines = grouped.setdefault(name.decode("latin-1").lower(), [])
+        if text := value.decode("latin-1").strip():
+            lines.append(text)
+    return {name: ", ".join(lines) for name, lines in grouped.items()}

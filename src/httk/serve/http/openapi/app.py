@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from ..apptypes import ResponseHook, ServeApp
+from ..fields import _combined_fields
 from .schemas import OpenAPISchemaError, OpenAPISchemaRegistry
 
 if TYPE_CHECKING:
@@ -118,7 +119,8 @@ class OpenAPIRequest:
     :param operation: Matched OpenAPI operation.
     :param path_params: Normalized route parameters.
     :param query: Query parameters, retaining Starlette's last-value semantics.
-    :param headers: Lowercase HTTP header names and values.
+    :param headers: Lowercase HTTP header names and values; repeated field lines are combined with
+        ``", "`` in arrival order (RFC 9110 section 5.3).
     :param body: Validated JSON body, or ``None`` for bodyless operations.
     """
 
@@ -364,7 +366,7 @@ def _normal_request(operation: OpenAPIOperation, request: Request, body: Any = N
         operation,
         MappingProxyType({name: str(value) for name, value in request.path_params.items()}),
         MappingProxyType(dict(request.query_params)),
-        MappingProxyType({name.lower(): value for name, value in request.headers.items()}),
+        MappingProxyType(_combined_fields(request.headers.raw)),
         body,
     )
 

@@ -414,3 +414,44 @@ def test_openapi_app_preflights_schema_references_and_response_media_types() -> 
             schemas=registry,
             request_error_handler=error_response,
         )
+
+
+def test_repeated_header_lines_are_combined_in_arrival_order() -> None:
+    """Several field lines with one name reach the handler as one comma-joined value."""
+    seen: list[str | None] = []
+
+    def item(item: str, view: str | None = None, x_trace: str | None = None, *, body: Any) -> OpenAPIResponse:
+        seen.append(x_trace)
+        return OpenAPIResponse(
+            200,
+            {"path": item, "query": "", "header": x_trace or "", "value": body["value"]},
+            media_type="application/vnd.example+json",
+        )
+
+    app = create_openapi_app(
+        document(),
+        {"item": item, "delete": lambda path: OpenAPIResponse(204)},
+        schemas=OpenAPISchemaRegistry(SCHEMAS),
+        request_error_handler=error_response,
+        path_converters={"path": "path"},
+    )
+    with TestClient(app) as client:
+        response = client.post("/items/one", headers=[("x-trace", "a"), ("X-Trace", "b")], json={"value": "yes"})
+        empties = client.post("/items/one", headers=[("x-trace", ""), ("x-trace", " ")], json={"value": "yes"})
+        client.post("/items/one", json={"value": "yes"})
+    assert response.status_code == 200
+    assert empties.status_code == 200
+    assert seen == ["a, b", "", None]
+
+
+def test_request_headers_keep_raw_arrival_order_and_absent_names_absent() -> None:
+    from starlette.requests import Request
+
+    from httk.serve.http.openapi.app import _normal_request
+
+    raw = [(b"X-Odd", b"1"), (b"accept", b"a"), (b"x-odd", b"2"), (b"accept", b"")]
+    request = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": raw})
+    headers = _normal_request(None, request).headers  # type: ignore[arg-type]
+    assert dict(headers) == {"x-odd": "1, 2", "accept": "a"}
+    assert list(headers) == ["x-odd", "accept"]
+    assert "x-trace" not in headers

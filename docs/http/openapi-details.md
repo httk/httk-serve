@@ -14,7 +14,9 @@ implementation.
 Path, query, and header parameters are supported only as simple strings, with an
 optional string `enum`; required parameters are enforced. Path declarations must
 exactly match the variables in their path template. Formats, defaults, coercion,
-and other parameter constraints are intentionally rejected.
+and other parameter constraints are intentionally rejected. Header values that
+arrive on several field lines are combined with `, ` before validation and
+handler dispatch (RFC 9110 §5.3).
 
 The protocol or prototype owns its OpenAPI document and JSON Schema documents.
 The adapter derives everything it can from them — routes, methods, statuses,

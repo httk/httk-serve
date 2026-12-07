@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from httk.serve.http.fields import _combined_fields
 from httk.serve.web.engine.site_engine import SiteEngine
 from httk.serve.web.model.errors import WebError
 from httk.serve.web.model.request import HttpRequestContext
@@ -35,7 +36,7 @@ async def _handle_request(request: Request) -> Response:
             method=request.method,
             query=dict(request.query_params),
             postvars=await _extract_postvars(request),
-            headers={k.lower(): v for k, v in request.headers.items()},
+            headers=_combined_fields(request.headers.raw),
         )
         result = await run_in_threadpool(engine.render, route, request=request_context)
     except WebError as exc:

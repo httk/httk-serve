@@ -10,7 +10,7 @@ class HttpRequestContext:
     :param method: HTTP method.
     :param query: Query-string values.
     :param postvars: Parsed POST values.
-    :param headers: Lower-case request headers.
+    :param headers: Lower-case request headers; repeated field lines are combined with ``", "``.
     """
 
     method: str = "GET"

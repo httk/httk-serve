@@ -122,3 +122,15 @@ def test_json_get_app_serves_general_json_media_types(media_type: str) -> None:
 def test_json_get_app_rejects_non_json_media_types(media_type: str) -> None:
     with pytest.raises(ValueError, match="JSON media type|application/json"):
         json_get_app({}, media_type=media_type)
+
+
+def test_repeated_accept_and_if_none_match_lines_are_combined() -> None:
+    app = json_get_app({"a": 1})
+    with TestClient(app) as client:
+        etag = client.get("/").headers["etag"]
+        accepted = client.get("/", headers=[("accept", "text/html"), ("accept", "application/json")])
+        cached = client.get("/", headers=[("if-none-match", '"other"'), ("if-none-match", etag)])
+        empty = client.get("/", headers=[("accept", ""), ("accept", "")])
+    assert accepted.status_code == 200
+    assert cached.status_code == 304
+    assert empty.status_code == 200

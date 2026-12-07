@@ -13,6 +13,7 @@ from starlette.routing import Route
 
 from .accept import best_quality_matching_parameters, parse_accept, parse_media_type
 from .apptypes import ServeApp
+from .fields import _combined_fields
 
 type JsonDocument = Mapping[str, object]
 type JsonDocumentFactory = Callable[[], JsonDocument | Awaitable[JsonDocument]]
@@ -31,6 +32,11 @@ def _canonical_get_path(path: object) -> str:
     ):
         raise ValueError("JSON URL path must be a canonical root-relative path")
     return path
+
+
+def _combined(request: Request, name: str) -> str | None:
+    """Return a request field's combined value, or ``None`` when it was not sent."""
+    return _combined_fields(request.headers.raw).get(name)
 
 
 def _accepts_media_type(header: str | None, response_media_type: str) -> bool:
@@ -82,7 +88,7 @@ def json_get_app(
             raise ValueError(f"{name} must be a non-empty string or None")
 
     async def json_document(request: Request) -> Response:
-        if not _accepts_media_type(request.headers.get("accept"), media_type):
+        if not _accepts_media_type(_combined(request, "accept"), media_type):
             headers = {"Vary": "Accept"}
             if cors_allow_origin is not None:
                 headers["Access-Control-Allow-Origin"] = cors_allow_origin
@@ -101,7 +107,7 @@ def json_get_app(
             headers["Access-Control-Allow-Origin"] = cors_allow_origin
         if profile is not None:
             headers["Link"] = f'<{profile}>; rel="profile"'
-        if _etag_matches(request.headers.get("if-none-match"), etag):
+        if _etag_matches(_combined(request, "if-none-match"), etag):
             return Response(status_code=304, headers=headers)
         return Response(content, media_type=media_type, headers=headers)
 

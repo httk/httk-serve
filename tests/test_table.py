@@ -1,6 +1,7 @@
 import asyncio
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from starlette.requests import Request
@@ -477,3 +478,20 @@ def provide(context, request, **provider_args):
 
     assert response.status_code == 200
     assert "safe" in response.text
+
+
+def test_web_runtime_combines_repeated_header_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_asgi_app(_src(tmp_path), table_token_secret="s" * 32)
+    engine = app.state.engine
+    seen: list[dict[str, str]] = []
+    render = engine.render
+
+    def spy(route: str, *, request: Any) -> Any:
+        seen.append(dict(request.headers))
+        return render(route, request=request)
+
+    monkeypatch.setattr(engine, "render", spy)
+    with TestClient(app) as client:
+        client.get("/", headers=[("x-a", "1"), ("X-A", "2"), ("x-b", "")])
+    assert seen[0]["x-a"] == "1, 2"
+    assert seen[0]["x-b"] == ""
