@@ -78,3 +78,14 @@ This verifies dependency/source isolation and the configured CI/release gates;
 it is not a reproduction of GitHub's OS image. Browser and live-database
 acceptance remain separate when required, and optional skips stay visible in
 the logs. A pass applies to the recorded candidate and dependency versions.
+
+# Validate against the Eclipse DSP TCK
+
+`make validate` runs a reviewed selection of the Eclipse DSP TCK against an
+`httk.serve.dsp` fixture provider (`tools/tck/`). `tools/tck/DspTck.java` fails
+missing, disabled, aborted, failed and duplicate selections, and
+`check_tck_report.py` cross-checks the console summary, the passed count against
+the selected scenarios, and the absence of failures, independently of the
+launcher's exit code. It needs Java and either Docker or network access to
+Docker Hub, and is not part of `make ci`; the `validate.yml` workflow runs it on
+manual dispatch. See `tools/tck/README.md`.

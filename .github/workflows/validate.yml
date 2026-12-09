@@ -1,0 +1,52 @@
+name: DSP TCK validation
+
+# Runs the pinned Eclipse DSP TCK image against the httk.serve.dsp fixture
+# provider (tools/tck/); manual only, since it needs Docker and Java and is not
+# part of make ci.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest  # docker is preinstalled on GitHub-hosted ubuntu runners
+    timeout-minutes: 30  # bound a wedged docker run / TCK exchange
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install released runtime dependencies
+        run: |
+          python -m pip install -e .
+          python -m pip check
+
+      - name: Run DSP TCK
+        shell: bash
+        run: |
+          set -o pipefail
+          make validate PYTHON=python TCK_RUNNER=docker 2>&1 | tee "$RUNNER_TEMP/tck.log"
+
+      - name: Upload TCK log
+        # The TCK runtime reports to stdout only (no documented report directory
+        # to mount), so the captured run log is the artifact.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsp-tck-log
+          path: |
+            ${{ runner.temp }}/tck.log
+            build/tck/*.log
+            build/tck/tck.properties.redacted
+            tools/tck/scenarios.txt
+          if-no-files-found: warn

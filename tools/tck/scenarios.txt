@@ -1,0 +1,22 @@
+# Eclipse scenarios applicable to an httk.serve.dsp provider with automatic progression.
+# Version discovery and catalogue: DSP 2025-1 sections 4 to 6.
+MET:01-01
+CAT:01-01
+CAT:01-02
+CAT:01-03
+# Negotiation: direct agreement, consumer termination, terminal-state guard (sections 7 and 8).
+CN:01-04
+CN:02-02
+CN:02-03
+CN:03-01
+# Transfer: consumer-driven transitions and invalid transitions (sections 9 and 10).
+TP:02-01
+TP:02-02
+TP:02-03
+TP:02-05
+TP:03-01
+TP:03-02
+TP:03-03
+TP:03-04
+TP:03-05
+TP:03-06

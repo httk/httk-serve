@@ -7,7 +7,7 @@ DIST_DIR ?= dist
 # between httk repositories (read by docs/conf.py via HTTK_DOCS_BASE_URL).
 DOCS_BASE_URL ?= https://docs.httk.org
 
-.PHONY: docs docs-live docs-clean docs-inventories docs-lock docs-lock-check clean dist-clean dist dist-check release-check release-prepare format format-check typecheck typecheck_pyright lint test test-js test-browser test_fastfail test-extended test-extended-fastfail audit
+.PHONY: docs docs-live docs-clean docs-inventories docs-lock docs-lock-check clean dist-clean dist dist-check release-check release-prepare format format-check typecheck typecheck_pyright lint test test-js test-browser test_fastfail test-extended test-extended-fastfail audit validate
 
 docs: docs-clean
 	HTTK_DOCS_BASE_URL=$(DOCS_BASE_URL) $(PYTHON) -m sphinx -E -a -b html -W --keep-going docs docs/_build/html
@@ -89,6 +89,14 @@ test-extended-fastfail:
 check: format-check typecheck typecheck_pyright test
 
 ci: format-check typecheck typecheck_pyright test-extended-fastfail test-js
+
+# Eclipse DSP TCK against the httk.serve.dsp fixture provider; not part of ci.
+# Needs Java and either Docker or network access to the image registry; see tools/tck/README.md.
+TCK_LOG_DIR ?= $(CURDIR)/build/tck
+TCK_TIMEOUT ?= 15m
+
+validate:
+	PYTHON="$(PYTHON)" TCK_LOG_DIR="$(TCK_LOG_DIR)" TCK_TIMEOUT="$(TCK_TIMEOUT)" bash tools/tck/run.sh
 
 dist: dist-clean
 	$(PYTHON) -m build --outdir $(DIST_DIR)
