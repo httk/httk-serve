@@ -5,6 +5,7 @@
 
 json_get
 openapi
+sessions
 static_files
 ```
 

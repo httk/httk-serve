@@ -13,6 +13,14 @@ from .api import JsonDocument, JsonDocumentFactory, create_file_map_app, json_ge
 from .apptypes import ResponseHook, ServeApp
 from .fields import is_field_name, is_field_value, validated_headers
 from .identifiers import is_json_encodable_text, urn_uuid, xsd_utc_timestamp
+from .sessions import (
+    ANONYMOUS_SESSION_PROTOCOL,
+    ANONYMOUS_SESSION_VERSION,
+    AnonymousSessions,
+    SessionChallenge,
+    SessionIdentity,
+    create_anonymous_session_app,
+)
 from .webhook import (
     PinnedHttpsJsonPoster,
     WebhookSender,
@@ -22,16 +30,22 @@ from .webhook import (
 )
 
 __all__ = [
+    "ANONYMOUS_SESSION_PROTOCOL",
+    "ANONYMOUS_SESSION_VERSION",
+    "AnonymousSessions",
     "JsonDocument",
     "JsonDocumentFactory",
     "MediaRange",
     "PinnedHttpsJsonPoster",
     "ResponseHook",
     "ServeApp",
+    "SessionChallenge",
+    "SessionIdentity",
     "WebhookSender",
     "WebhookTransportError",
     "best_quality_ignoring_parameterised",
     "best_quality_matching_parameters",
+    "create_anonymous_session_app",
     "create_file_map_app",
     "deliver_with_retries",
     "http_parameter_value",
