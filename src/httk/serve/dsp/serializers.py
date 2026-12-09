@@ -81,23 +81,30 @@ def offer_policy(offer: OfferProfile, *, include_target: bool) -> dict[str, Json
 def serialize_data_service(service: DataServiceProfile) -> dict[str, JsonValue]:
     """Serialize a DSP data service embedded in a distribution.
 
+    ``dcat:servesDataset`` is omitted for a service that serves no catalogue dataset.
+
     :param service: Data-service profile to serialize.
     :return: Fresh DSP data-service object.
     """
-    return {
+    document: dict[str, JsonValue] = {
         "@id": service.id,
         "@type": "DataService",
         "dct:title": service.title,
         "endpointURL": service.endpoint_url,
         "dct:conformsTo": [{"@id": standard, "@type": "dct:Standard"} for standard in service.conforms_to],
-        "dcat:servesDataset": [{"@id": dataset_id} for dataset_id in service.serves_dataset_ids],
     }
+    if service.serves_dataset_ids:
+        document["dcat:servesDataset"] = [{"@id": dataset_id} for dataset_id in service.serves_dataset_ids]
+    return document
 
 
 def serialize_distribution(distribution: DistributionProfile) -> dict[str, JsonValue]:
     """Serialize the DSP distribution with its embedded service and access URL.
 
-    ``dcat:downloadURL`` is omitted for a protected distribution, which has none.
+    ``dcat:downloadURL`` is omitted for a distribution without one, and
+    ``dct:license`` for one without a licence. A catalogue service embedded as
+    the access service is serialized exactly as in the catalogue's ``service``
+    array.
 
     :param distribution: Distribution profile to serialize.
     :return: Fresh DSP distribution object.
@@ -112,7 +119,14 @@ def serialize_distribution(distribution: DistributionProfile) -> dict[str, JsonV
     if distribution.download_url is not None:
         document["dcat:downloadURL"] = {"@id": distribution.download_url}
     document["dcat:mediaType"] = {"@id": distribution.media_type, "@type": "dct:MediaType"}
-    document["accessService"] = serialize_data_service(distribution.data_service)
+    if distribution.license is not None:
+        document["dct:license"] = {"@id": distribution.license, "@type": "dct:LicenseDocument"}
+    service = distribution.data_service
+    document["accessService"] = (
+        serialize_data_service(service)
+        if isinstance(service, DataServiceProfile)
+        else _serialize_dcat_data_service(service, endpoint_as_iri=False)
+    )
     if distribution.byte_size is not None:
         document["dcat:byteSize"] = {
             "@value": str(distribution.byte_size),
@@ -162,7 +176,7 @@ def serialize_dsp_catalogue(profile: CatalogueProfile) -> dict[str, JsonValue]:
     :return: Fresh DSP catalogue document.
     """
     first = profile.datasets[0].dataset
-    services: list[JsonValue] = [serialize_data_service(profile.datasets[0].data_service)]
+    services: list[JsonValue] = [serialize_data_service(profile.data_service)]
     services.extend(
         _serialize_dcat_data_service(service, endpoint_as_iri=False) for service in profile.dcat_data_services
     )
@@ -199,15 +213,16 @@ def serialize_dsp_dataset_document(profile: DatasetProfile) -> dict[str, JsonVal
 
 
 def _serialize_dcat_data_service(service: DcatDataServiceProfile, *, endpoint_as_iri: bool) -> dict[str, JsonValue]:
-    """Serialize one companion public API in a catalogue projection."""
+    """Serialize one companion public API in a catalogue projection, omitting an empty ``dcat:servesDataset``."""
     document: dict[str, JsonValue] = {
         "@id": service.id,
         "@type": "DataService",
         "dct:title": service.title,
         "endpointURL": {"@id": service.endpoint_url} if endpoint_as_iri else service.endpoint_url,
-        "dcat:servesDataset": [{"@id": dataset_id} for dataset_id in service.serves_dataset_ids],
-        "dct:conformsTo": [{"@id": standard, "@type": "dct:Standard"} for standard in service.conforms_to],
     }
+    if service.serves_dataset_ids:
+        document["dcat:servesDataset"] = [{"@id": dataset_id} for dataset_id in service.serves_dataset_ids]
+    document["dct:conformsTo"] = [{"@id": standard, "@type": "dct:Standard"} for standard in service.conforms_to]
     if service.endpoint_description is not None:
         document["endpointDescription"] = {"@id": service.endpoint_description}
     return document

@@ -86,13 +86,16 @@ class DistributionProfile:
     :param file_format: EU file-type IRI serialized as ``dct:format``.
     :param media_type: IANA media-type IRI serialized as ``dcat:mediaType``.
     :param access_url: HTTPS URL from which data are pulled.
-    :param data_service: Embedded service description for DSP catalogue output.
+    :param data_service: Embedded access service: the provider's own DSP
+        service, or a published catalogue service for a DSP connector elsewhere
+        that holds the dataset.
     :param download_url: Required keyword: the direct download URL, or
-        ``None`` for a protected distribution obtained only through a transfer
-        at this provider, whose own data plane serves ``access_url`` to the
-        transfer's credential.
+        ``None`` for a distribution obtained only through a transfer, at this
+        provider (whose own data plane serves ``access_url`` to the transfer's
+        credential) or at the connector of ``data_service``.
     :param byte_size: Optional publisher-supplied size in bytes.
     :param sha256: Optional publisher-supplied lowercase hexadecimal SHA-256 checksum.
+    :param license: Absolute IRI of the distribution's licence, if one is stated.
     """
 
     id: str
@@ -100,10 +103,11 @@ class DistributionProfile:
     file_format: str
     media_type: str
     access_url: str
-    data_service: DataServiceProfile
+    data_service: DataServiceProfile | DcatDataServiceProfile
     download_url: str | None = field(kw_only=True)
     byte_size: int | None = None
     sha256: str | None = None
+    license: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +124,7 @@ class DatasetProfile:
     dataset: Dataset
     offer: OfferProfile
     distribution: DistributionProfile
-    data_service: DataServiceProfile
+    data_service: DataServiceProfile | DcatDataServiceProfile
     data_address: Mapping[str, FrozenJsonValue]
 
 
@@ -133,6 +137,7 @@ class CatalogueProfile:
     :param description: Human-readable catalogue description.
     :param participant_id: Provider participant identifier.
     :param dcat_ap_profile: Configured minimal DCAT-AP profile IRI.
+    :param data_service: The provider's own DSP access service.
     :param datasets: Dataset publication profiles in stable declaration order.
     :param dcat_data_services: Additional public APIs for the DCAT projection.
     """
@@ -142,6 +147,7 @@ class CatalogueProfile:
     description: str
     participant_id: str
     dcat_ap_profile: str
+    data_service: DataServiceProfile
     datasets: tuple[DatasetProfile, ...]
     dcat_data_services: tuple[DcatDataServiceProfile, ...]
 

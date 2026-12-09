@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from types import MethodType
 from typing import Any
 
 from starlette.applications import Starlette
@@ -28,7 +29,7 @@ from httk.serve.http.openapi import (
     operation,
 )
 
-from .catalogue import DCAT_MEDIA_TYPE, DCAT_PROFILE
+from .catalogue import DCAT_MEDIA_TYPE, DCAT_PROFILE, DspCatalogueRepresentation
 from .config import DSP_VERSION
 from .errors import (
     _has_control_character,
@@ -47,7 +48,6 @@ _CREATION = ("_automatic_batch", "consumer", "consumer_expires_at")
 
 _OPERATIONS: Mapping[str, OperationBinding] = {
     "version_discovery": operation(DspProvider.version_document),
-    "catalog_request": operation(DspProvider.catalogue, aliases={"body": "request"}, extras=("representation",)),
     "dataset_request": operation(DspProvider.dsp_dataset, aliases={"id": "dataset_id"}),
     "negotiation_state": operation(DspProvider.get_negotiation, extras=_PROCESS),
     "negotiation_request": operation(DspProvider.request_negotiation, aliases={"body": "message"}, extras=_CREATION),
@@ -72,6 +72,18 @@ _OPERATIONS: Mapping[str, OperationBinding] = {
         DspProvider.receive_transfer_termination, aliases={"body": "message"}, extras=_PROCESS
     ),
 }
+
+
+def _catalog_request(
+    provider: DspProvider,
+    request: dict[str, object],
+    representation: DspCatalogueRepresentation,
+    page: str | None = None,
+    snapshot: str | None = None,
+) -> OpenAPIResponse:
+    """Answer a catalogue request with one page and its ``ETag`` and ``Link`` headers."""
+    document, headers = provider.catalogue(request, representation, page=page, snapshot=snapshot)
+    return OpenAPIResponse(body=document, headers=headers)
 
 
 def _error_kind(operation_id: str) -> ErrorKind:
@@ -140,7 +152,6 @@ async def _scope(provider: DspProvider, request: OpenAPIRequest):
         representation = provider.select_catalogue_representation(request.header("accept"))
         context.extras["representation"] = representation
         context.media_type = representation.media_type
-        context.headers = dict(representation.headers)
     yield context
     if provider.has_automatic_actions(batch):
         context.after_response = partial(provider.release_automatic, batch)
@@ -402,7 +413,11 @@ def create_dsp_app(
     Routes, methods, body schemas, status codes, and media types are loaded from
     the packaged OpenAPI 3.1 contract. Request and response validation resolves
     only the packaged offline schema registry. Version discovery and the
-    catalogue need no authorization.
+    catalogue need no authorization. Catalogue requests are answered page by
+    page as :meth:`~httk.serve.dsp.provider.DspProvider.catalogue` describes,
+    taking the page reference from the ``page`` and ``snapshot`` query
+    parameters; a malformed, out-of-range or stale reference answers the DSP
+    ``404`` error document.
 
     For a catalogue-only provider (no authenticator), every negotiation and
     transfer path answers the DSP ``404`` error document without any lookup.
@@ -488,12 +503,18 @@ def create_dsp_app(
             await provider.cancel_automatic()
 
     contract = dsp_contract()
+    operations = {
+        **_OPERATIONS,
+        "catalog_request": operation(
+            MethodType(_catalog_request, provider), aliases={"body": "request"}, extras=("representation",)
+        ),
+    }
     exception_handlers: Mapping[type[Exception], Callable[[Exception, OpenAPIRequest], OpenAPIResponse]] = {
         DspProtocolError: _adapt_protocol_error
     }
     app = create_openapi_app(
         contract,
-        _OPERATIONS,
+        operations,
         implementation=provider,
         request_error_handler=_request_error,
         exception_handlers=exception_handlers,

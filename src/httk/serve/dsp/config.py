@@ -18,6 +18,12 @@ HTTP_ENDPOINT_TYPE = "https://w3id.org/idsa/v4.1/HTTP"
 """Official DSP endpoint type used by HTTPS-pull data addresses."""
 
 DSP_2025_1_SPECIFICATION = "https://eclipse-dataspace-protocol-base.github.io/DataspaceProtocol/2025-1-err1/"
+DSP_2025_1_SPECIFICATIONS = (
+    "https://eclipse-dataspace-protocol-base.github.io/DataspaceProtocol/2025-1/",
+    DSP_2025_1_SPECIFICATION,
+    "https://eclipse-dataspace-protocol-base.github.io/DataspaceProtocol/2025-1-err2/",
+)
+"""DSP 2025-1 specification IRIs, any of which a connector holding a catalogue dataset must conform to."""
 DCAT_AP_3_0_1_PROFILE = "https://semiceu.github.io/DCAT-AP/releases/3.0.1/"
 DSP_MINIMAL_PROFILE = "https://schemas.httk.org/profiles/dsp/2025-1/minimal"
 DCAT_AP_MINIMAL_PROFILE = "https://schemas.httk.org/profiles/dcat-ap/3.0.1/minimal"
@@ -124,12 +130,16 @@ class DspDatasetPublication:
     :param offer_id: Absolute offer IRI; defaults to ``<dataset id>#offer``.
     :param access_service_id: Absolute IRI of the DSP access service through
         which alone the distribution is obtained, or ``None`` for a directly
-        downloadable distribution. Only the provider's own
-        :attr:`DspProviderConfig.service_id` is supported: the dataset is then
-        protected, its distribution has no download URL, and its ``access_url``
-        is the URL at which the provider's own data plane (see
+        downloadable distribution. With the provider's own
+        :attr:`DspProviderConfig.service_id` the dataset is protected: its
+        distribution has no download URL, and its ``access_url`` is the URL at
+        which the provider's own data plane (see
         :func:`~httk.serve.dsp.data_plane.create_data_plane_app`) serves it to
-        a started transfer's credential.
+        a started transfer's credential. Any other value names a published
+        catalogue service, a DSP connector elsewhere that holds the dataset
+        (see :class:`~httk.serve.dsp.catalogue.MinimalDspCataloguePolicy`).
+    :param license: Absolute IRI of the distribution's licence, published as
+        ``dct:license``, or ``None`` to state none.
     """
 
     __httk_storage__: ClassVar[StorageInfo] = StorageInfo(
@@ -143,16 +153,20 @@ class DspDatasetPublication:
     # a plain publication of one dataset are different content, and skipping it would merge them.
     # Stores saved before this field existed must therefore be rebuilt, not upgraded.
     access_service_id: str | None = None
+    # Content identity for the same reason: stores saved before this field existed must be rebuilt.
+    license: str | None = None
 
     def __init__(
         self,
         dataset: Dataset | DatasetRecord,
         offer_id: str | None = None,
         access_service_id: str | None = None,
+        license: str | None = None,
     ) -> None:
         object.__setattr__(self, "dataset", DatasetRecord.from_obj(dataset))
         object.__setattr__(self, "offer_id", offer_id)
         object.__setattr__(self, "access_service_id", access_service_id)
+        object.__setattr__(self, "license", license)
         self.__post_init__()
 
     def __post_init__(self) -> None:
@@ -180,6 +194,8 @@ class DspDatasetPublication:
         )
         if self.access_service_id is not None:
             _absolute_iri("access_service_id", self.access_service_id)
+        if self.license is not None:
+            _absolute_iri("license", self.license)
 
     @property
     def distribution(self) -> DatasetDistribution:
@@ -308,7 +324,11 @@ class DspPublicationEntry:
 
 @dataclass(frozen=True, slots=True)
 class DspProviderConfig:
-    """Configure global DSP minimal service and catalogue metadata."""
+    """Configure global DSP minimal service and catalogue metadata.
+
+    :param page_size: Most datasets on one catalogue response page, or
+        ``None`` to answer every catalogue request with one complete page.
+    """
 
     public_base_url: str
     service_id: str
@@ -322,6 +342,7 @@ class DspProviderConfig:
     dsp_profile: str = DSP_MINIMAL_PROFILE
     dcat_ap_profile: str = DCAT_AP_MINIMAL_PROFILE
     dcat_ap_content_negotiation_profile: str = DCAT_AP_MINIMAL_CONTENT_NEGOTIATION
+    page_size: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "public_base_url", _https_origin("public_base_url", self.public_base_url))
@@ -334,6 +355,11 @@ class DspProviderConfig:
             object.__setattr__(self, name, _absolute_iri(name, getattr(self, name)))
         if not isinstance(self.dcat_ap_content_negotiation, bool):
             raise TypeError("dcat_ap_content_negotiation must be a bool")
+        if self.page_size is not None:
+            if type(self.page_size) is not int:
+                raise TypeError("page_size must be an int or None")
+            if self.page_size < 1:
+                raise ValueError("page_size must be at least 1")
 
     @property
     def connector_root_url(self) -> str:
@@ -356,6 +382,7 @@ __all__ = [
     "DCAT_AP_MINIMAL_CONTENT_NEGOTIATION",
     "DCAT_AP_MINIMAL_PROFILE",
     "DSP_2025_1_SPECIFICATION",
+    "DSP_2025_1_SPECIFICATIONS",
     "DSP_CONTEXT",
     "DSP_MINIMAL_PROFILE",
     "DSP_VERSION",

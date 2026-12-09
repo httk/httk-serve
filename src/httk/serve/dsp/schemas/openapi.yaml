@@ -23,6 +23,17 @@ paths:
   /2025-1/catalog/request:
     post:
       operationId: catalog_request
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Page number from a Link page reference.
+          schema: {type: string}
+        - name: snapshot
+          in: query
+          required: false
+          description: Catalogue snapshot fingerprint from a Link page reference.
+          schema: {type: string}
       requestBody:
         required: true
         content:
@@ -31,9 +42,13 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/catalog/catalog-request-message-schema.json
       responses:
         '200':
-          description: The configured DSP catalogue.
+          description: One page of the current DSP catalogue snapshot.
           headers:
             Link:
+              schema: {type: string}
+            ETag:
+              schema: {type: string}
+            Vary:
               schema: {type: string}
           content:
             application/json:
@@ -44,6 +59,12 @@ paths:
                 $ref: https://schemas.httk.org/dsp/2025-1/dcat-ap-catalogue.json
         '400':
           description: Invalid or unsupported catalogue request.
+          content:
+            application/json:
+              schema:
+                $ref: https://w3id.org/dspace/2025/1/catalog/catalog-error-schema.json
+        '404':
+          description: Unknown, malformed or expired catalogue page reference.
           content:
             application/json:
               schema:

@@ -15,6 +15,7 @@ from .config import (
     DCAT_AP_MINIMAL_CONTENT_NEGOTIATION,
     DCAT_AP_MINIMAL_PROFILE,
     DSP_2025_1_SPECIFICATION,
+    DSP_2025_1_SPECIFICATIONS,
     DSP_CONTEXT,
     DSP_MINIMAL_PROFILE,
     DSP_VERSION,
@@ -45,7 +46,7 @@ from .models import (
     OfferProfile,
     TransferRecord,
 )
-from .provider import DspProvider, UtcClock, UuidFactory
+from .provider import DspProvider, UtcClock, UuidFactory, catalogue_fingerprint
 from .state import TransitionRejected
 
 __all__ = [
@@ -56,6 +57,7 @@ __all__ = [
     "DCAT_MEDIA_TYPE",
     "DCAT_PROFILE",
     "DSP_2025_1_SPECIFICATION",
+    "DSP_2025_1_SPECIFICATIONS",
     "DSP_CONTEXT",
     "DSP_MINIMAL_PROFILE",
     "DSP_VERSION",
@@ -96,6 +98,7 @@ __all__ = [
     "UtcClock",
     "UuidFactory",
     "callback_url",
+    "catalogue_fingerprint",
     "create_data_plane_app",
     "create_dsp_app",
 ]

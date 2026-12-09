@@ -83,7 +83,7 @@
     },
     "service": {
       "type": "object",
-      "required": ["@id", "@type", "dct:title", "endpointURL", "dct:conformsTo", "dcat:servesDataset"],
+      "required": ["@id", "@type", "dct:title", "endpointURL", "dct:conformsTo"],
       "properties": {
         "@id": {"$ref": "#/$defs/iri"},
         "@type": {"const": "DataService"},

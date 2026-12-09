@@ -56,7 +56,7 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 41  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 42  # non-trivial and exact: pins the contract's declared error-status count too
 
     # version_discovery declares NO error response at all, so the loop above contributes
     # zero assertions for it. _error_kind classifies it with the catalogue operations,

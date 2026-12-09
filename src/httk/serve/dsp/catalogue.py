@@ -9,6 +9,7 @@ from ..http.fields import validated_headers
 from .config import (
     DCAT_AP_3_0_1_PROFILE,
     DSP_2025_1_SPECIFICATION,
+    DSP_2025_1_SPECIFICATIONS,
     HTTP_ENDPOINT_TYPE,
     DspProviderConfig,
     DspPublicationRecord,
@@ -116,7 +117,12 @@ class DspCataloguePolicy(Protocol):
         *,
         alternate: bool,
     ) -> dict[str, JsonValue]:
-        """Serialize one catalogue snapshot in the selected projection."""
+        """Serialize one catalogue snapshot in the selected projection.
+
+        With :attr:`~httk.serve.dsp.config.DspProviderConfig.page_size` set, the
+        provider pages the document's top-level ``dataset`` array, which must
+        then hold the datasets in the same order in every projection.
+        """
         ...
 
     def serialize_dataset(self, profile: DatasetProfile) -> dict[str, JsonValue]:
@@ -143,18 +149,31 @@ class MinimalDspCataloguePolicy:
 
         The access service conforms to ``config.dsp_profile``, and also to
         :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION` when
-        ``dsp_conformant`` is true. It serves every dataset of the catalogue.
+        ``dsp_conformant`` is true. It serves every catalogue dataset that is
+        not held at another connector; a catalogue that lists only held
+        datasets is an index, whose own service serves none.
 
         A publication whose ``access_service_id`` is ``config.service_id`` is
         protected: its distribution has no download URL, and its access URL is
         where the provider's own data plane serves it. Only a
         ``dsp_conformant`` provider, which issues the transfer credentials, can
         publish one, and its media type must be an IANA media-type IRI so that
-        the data plane can answer with it. A catalogue service published
-        without explicit ``serves_dataset_ids`` serves only the directly
-        downloadable datasets. A service qualifying for
-        ``dcat_ap_content_negotiation`` must serve every catalogue dataset, so
-        it lists any protected dataset explicitly.
+        the data plane can answer with it.
+
+        A publication with any other ``access_service_id`` is held at another
+        connector. That identifier must name a published catalogue service
+        that conforms to one of
+        :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATIONS` and lists the
+        dataset in explicit ``serves_dataset_ids``, and the publication's access
+        URL must be that service's endpoint URL, which must not be this
+        provider's own connector root or lie below it. The distribution embeds that
+        service as its access service and has no download URL; this provider
+        refuses offers, and so transfers, for the dataset.
+
+        A catalogue service published without explicit ``serves_dataset_ids``
+        serves only the directly downloadable datasets. A service qualifying
+        for ``dcat_ap_content_negotiation`` must serve every catalogue dataset,
+        so it lists any protected or held dataset explicitly.
         """
         declarations = tuple(item.dataset for item in publications if item.dataset is not None)
         services = tuple(item.service for item in publications if item.service is not None)
@@ -174,21 +193,22 @@ class MinimalDspCataloguePolicy:
             if len(values) != len(set(values)):
                 label = "dataset IDs" if attribute == "id" else attribute.replace("_", " ") + "s"
                 raise ValueError(f"{label} must be unique within the catalogue")
-        protected_ids: set[str] = set()
         for publication in declarations:
-            if publication.access_service_id is None:
-                continue
             if publication.access_service_id != config.service_id:
-                raise ValueError(
-                    "a dataset access_service_id other than the provider's own service_id is not supported"
-                )
+                continue
             if not dsp_conformant:
                 raise ValueError("protected datasets require a provider with an authenticator")
             if _iana_media_type(publication.media_type) is None:
                 raise ValueError("protected datasets require an IANA media-type IRI")
-            protected_ids.add(publication.dataset.id)
         dataset_ids = tuple(publication.dataset.id for publication in declarations)
-        downloadable_ids = tuple(dataset_id for dataset_id in dataset_ids if dataset_id not in protected_ids)
+        downloadable_ids = tuple(
+            publication.dataset.id for publication in declarations if publication.access_service_id is None
+        )
+        own_ids = tuple(
+            publication.dataset.id
+            for publication in declarations
+            if publication.access_service_id in (None, config.service_id)
+        )
         service_conformance = [config.dsp_profile]
         if dsp_conformant:
             service_conformance.append(DSP_2025_1_SPECIFICATION)
@@ -199,36 +219,8 @@ class MinimalDspCataloguePolicy:
             config.service_title,
             config.service_endpoint_url,
             tuple(service_conformance),
-            dataset_ids,
+            own_ids,
         )
-        datasets: list[DatasetProfile] = []
-        for publication in declarations:
-            assert publication.file_format is not None
-            assert publication.media_type is not None
-            assert publication.offer_id is not None
-            assert publication.distribution_id is not None
-            access_url = config.resolve_access_url(publication.access_url)
-            distribution = DistributionProfile(
-                publication.distribution_id,
-                publication.file_format,
-                publication.file_format,
-                publication.media_type,
-                access_url,
-                data_service,
-                publication.byte_size,
-                publication.sha256,
-                download_url=None if publication.dataset.id in protected_ids else access_url,
-            )
-            datasets.append(
-                DatasetProfile(
-                    publication.dataset,
-                    OfferProfile(publication.offer_id, publication.dataset.id),
-                    distribution,
-                    data_service,
-                    {"@type": "DataAddress", "endpointType": HTTP_ENDPOINT_TYPE, "endpoint": access_url},
-                )
-            )
-        dsp_service_ids = {item.data_service.id for item in datasets}
         dcat_services: list[DcatDataServiceProfile] = []
         service_ids = [service.id for service in services]
         if len(service_ids) != len(set(service_ids)):
@@ -252,8 +244,6 @@ class MinimalDspCataloguePolicy:
                 and set(served_ids) == dataset_id_set
             ):
                 qualifying_service = True
-            if service.id in dsp_service_ids:
-                raise ValueError("a catalogue service must have an ID distinct from every DSP access service")
             dcat_services.append(
                 DcatDataServiceProfile(
                     service.id,
@@ -270,12 +260,63 @@ class MinimalDspCataloguePolicy:
                 " catalogue dataset; without explicit serves_dataset_ids a service serves only the directly"
                 " downloadable datasets, so protected datasets must be listed"
             )
+        listed_services = {service.id: service for service in dcat_services}
+        datasets: list[DatasetProfile] = []
+        for publication in declarations:
+            assert publication.file_format is not None
+            assert publication.media_type is not None
+            assert publication.offer_id is not None
+            assert publication.distribution_id is not None
+            access_url = config.resolve_access_url(publication.access_url)
+            access_service: DataServiceProfile | DcatDataServiceProfile = data_service
+            download_url: str | None = access_url
+            if publication.access_service_id == config.service_id:
+                download_url = None
+            elif publication.access_service_id is not None:
+                connector = next((item for item in services if item.id == publication.access_service_id), None)
+                if connector is None:
+                    raise ValueError("a dataset access_service_id must name a published catalogue service")
+                if not any(iri in connector.conforms_to for iri in DSP_2025_1_SPECIFICATIONS):
+                    raise ValueError("a dataset access service must conform to the DSP 2025-1 specification")
+                if connector.serves_dataset_ids is None or publication.dataset.id not in connector.serves_dataset_ids:
+                    raise ValueError("a dataset access service must explicitly serve that dataset")
+                access_service = listed_services[connector.id]
+                root = config.connector_root_url
+                if access_service.endpoint_url.rstrip("/") == root or access_service.endpoint_url.startswith(
+                    root + "/"
+                ):
+                    raise ValueError("a dataset held at another connector must not name this provider's DSP endpoint")
+                if access_url != access_service.endpoint_url:
+                    raise ValueError("a dataset held at another connector must use its endpoint URL as access_url")
+                download_url = None
+            distribution = DistributionProfile(
+                publication.distribution_id,
+                publication.file_format,
+                publication.file_format,
+                publication.media_type,
+                access_url,
+                access_service,
+                publication.byte_size,
+                publication.sha256,
+                download_url=download_url,
+                license=publication.license,
+            )
+            datasets.append(
+                DatasetProfile(
+                    publication.dataset,
+                    OfferProfile(publication.offer_id, publication.dataset.id),
+                    distribution,
+                    access_service,
+                    {"@type": "DataAddress", "endpointType": HTTP_ENDPOINT_TYPE, "endpoint": access_url},
+                )
+            )
         return CatalogueProfile(
             config.catalog_id,
             config.catalog_title,
             config.catalog_description,
             config.participant_id,
             config.dcat_ap_profile,
+            data_service,
             tuple(datasets),
             tuple(dcat_services),
         )

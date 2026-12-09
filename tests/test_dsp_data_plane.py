@@ -331,7 +331,10 @@ def test_only_a_provider_with_an_authenticator_publishes_protected_datasets(tmp_
 @pytest.mark.parametrize(
     ("publication", "message"),
     [
-        (protected(access_service_id="https://partner.example/services/dsp"), "not supported"),
+        (
+            protected(access_service_id="https://partner.example/services/dsp"),
+            "must name a published catalogue service",
+        ),
         (protected(media_type_iri="https://example.org/media/parquet"), "IANA media-type IRI"),
         (protected(media_type_iri="https://www.iana.org/assignments/media-types/application"), "IANA media-type IRI"),
     ],

@@ -2,7 +2,9 @@
 
 import asyncio
 import hashlib
+import json
 import logging
+import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import nullcontext
@@ -64,6 +66,19 @@ _EXPIRY_DELIVERIES = 4
 """Most termination callbacks to expired consumers in flight at once."""
 
 _LOGGER = logging.getLogger(__name__)
+
+_PAGE_NUMBER = re.compile(r"0|[1-9][0-9]{0,17}", re.ASCII)
+"""A canonical page number, short enough to convert without hitting the integer-string limit."""
+
+
+def catalogue_fingerprint(document: Mapping[str, JsonValue]) -> str:
+    """Return the snapshot fingerprint of a complete catalogue document.
+
+    :param document: Complete, unpaginated catalogue document.
+    :return: The first 32 hexadecimal digits of the SHA-256 of its canonical JSON.
+    """
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()[:32]
 
 
 @dataclass(slots=True)
@@ -337,13 +352,15 @@ class DspProvider:
     def _served_datasets(self) -> tuple[dict[str, DatasetProfile], dict[str, DatasetProfile]]:
         """Index the datasets a process operation may refer to, by dataset and by offer identifier.
 
-        A publication source without any dataset publication (for example a
-        live store after the last dataset was withdrawn) serves nothing, so the
-        process operation answers its own DSP error. Any other source failure,
-        including an invalid publication, propagates.
+        A publication source without any dataset served through this provider
+        (for example a live store after the last dataset was withdrawn, or
+        whose remaining datasets are all held at other connectors) serves
+        nothing, so the process operation answers its own DSP error. Any other
+        source failure, including an invalid publication, propagates.
         """
         publications = self._publications()
-        if not any(item.dataset is not None for item in publications):
+        own = (None, self.config.service_id)
+        if not any(item.dataset is not None and item.dataset.access_service_id in own for item in publications):
             return {}, {}
         profile = self.catalogue_policy.build_profile(
             self.config, publications, dsp_conformant=self.authenticator is not None
@@ -479,7 +496,7 @@ class DspProvider:
         return document
 
     def dsp_catalogue(self, request: dict[str, object]) -> dict[str, JsonValue]:
-        """Return the DSP catalogue snapshot for an empty catalogue filter.
+        """Return the complete, unpaginated DSP catalogue snapshot for an empty catalogue filter.
 
         :param request: Catalog request message JSON.
         :return: Plain DSP catalogue document.
@@ -492,15 +509,80 @@ class DspProvider:
         self,
         request: dict[str, object],
         representation: DspCatalogueRepresentation,
-    ) -> dict[str, JsonValue]:
-        """Return a catalogue in a representation selected by the policy.
+        *,
+        page: str | None = None,
+        snapshot: str | None = None,
+    ) -> tuple[dict[str, JsonValue], dict[str, str]]:
+        """Return one page of the current catalogue snapshot, in a representation selected by the policy.
+
+        The snapshot fingerprint is :func:`catalogue_fingerprint` of the
+        complete DSP projection, so every representation of one snapshot shares
+        it. Without ``page`` and ``snapshot`` the first page of the current
+        snapshot is returned. A page reference names a page number and the
+        snapshot fingerprint, and is honoured only while the snapshot is
+        unchanged. Pages hold
+        :attr:`~httk.serve.dsp.config.DspProviderConfig.page_size` datasets;
+        only the top-level ``dataset`` array differs between them. The headers
+        are the representation's, plus a weak ``ETag`` carrying the
+        fingerprint and a ``Link`` field (RFC 8288) with absolute ``next`` and
+        ``previous`` page references below
+        :attr:`~httk.serve.dsp.config.DspProviderConfig.service_endpoint_url`,
+        ahead of any ``Link`` of the representation.
 
         :param request: Catalog request message JSON.
         :param representation: Value returned by :meth:`select_catalogue_representation`.
-        :return: Plain catalogue document.
+        :param page: Page number from a page reference, if any.
+        :param snapshot: Snapshot fingerprint from a page reference, if any.
+        :return: The page document and its response headers.
+        :raises httk.serve.dsp.models.DspProtocolError: If the request is
+            malformed, its filter is unsupported, or the page reference is
+            malformed, out of range or of another snapshot (``404 not-found``).
+        :raises TypeError: If paging is configured and the policy's document has
+            no top-level ``dataset`` array.
         """
         self.validate_catalogue_request(request)
-        return self.catalogue_policy.serialize_catalogue(self.profile, alternate=representation.alternate)
+        # Limitation: every page rebuilds and hashes the complete snapshot (O(N) per page);
+        # caching by fingerprint, or paging from a store cursor, would serve large catalogues better.
+        profile = self.profile
+        dsp_document = self.catalogue_policy.serialize_catalogue(profile, alternate=False)
+        fingerprint = catalogue_fingerprint(dsp_document)
+        document = (
+            self.catalogue_policy.serialize_catalogue(profile, alternate=True)
+            if representation.alternate
+            else dsp_document
+        )
+        datasets = document.get("dataset")
+        if not isinstance(datasets, list):
+            if self.config.page_size is not None:
+                raise TypeError("a paged catalogue document must have a top-level dataset array")
+            datasets = []
+        size = self.config.page_size or max(len(datasets), 1)
+        if page is None and snapshot is None:
+            number = 0
+        elif (
+            page is None
+            or snapshot != fingerprint
+            or _PAGE_NUMBER.fullmatch(page) is None
+            or int(page) * size >= len(datasets)
+        ):
+            raise DspProtocolError("catalog", 404, "catalogue page reference is unknown or expired", code="not-found")
+        else:
+            number = int(page)
+        links: list[str] = []
+        if self.config.page_size is not None:
+            document["dataset"] = datasets[number * size : (number + 1) * size]
+            url = f"{self.config.service_endpoint_url}/catalog/request"
+            if (number + 1) * size < len(datasets):
+                links.append(f'<{url}?page={number + 1}&snapshot={fingerprint}>; rel="next"')
+            if number > 0:
+                links.append(f'<{url}?page={number - 1}&snapshot={fingerprint}>; rel="previous"')
+        headers = dict(representation.headers)
+        headers["ETag"] = f'W/"{fingerprint}"'
+        if "Link" in headers:
+            links.append(headers["Link"])
+        if links:
+            headers["Link"] = ", ".join(links)
+        return document, headers
 
     def select_catalogue_representation(self, accept: str | None) -> DspCatalogueRepresentation:
         """Select a catalogue response representation through the active policy.
@@ -1580,9 +1662,15 @@ class DspProvider:
         return publication
 
     def _served_dataset(self, dataset_id: str) -> DatasetProfile | None:
-        """Return the live catalogue dataset with ``dataset_id``, if any; source failures propagate."""
+        """Return the live catalogue dataset with ``dataset_id`` served through this provider, if any.
+
+        A dataset held at another connector is not served here. Source failures propagate.
+        """
         datasets_by_id, _datasets_by_offer = self._served_datasets()
-        return datasets_by_id.get(dataset_id)
+        profile = datasets_by_id.get(dataset_id)
+        if profile is None or profile.data_service.id != self.config.service_id:
+            return None
+        return profile
 
     async def _receive_negotiation(
         self,
@@ -1636,6 +1724,13 @@ class DspProvider:
         profile = datasets_by_offer.get(offer_id) if isinstance(offer_id, str) else None
         if profile is None:
             raise DspProtocolError(kind, 400, "offer is not advertised by this catalogue", code="invalid-offer")
+        if profile.data_service.id != self.config.service_id:
+            raise DspProtocolError(
+                kind,
+                400,
+                "offer is negotiated at the dataset's own access service, not at this connector",
+                code="invalid-offer",
+            )
         if policy.get("target") != profile.dataset.id:
             raise DspProtocolError(kind, 400, "offer target must match its catalogue dataset", code="invalid-target")
         self._reject_contained_targets(policy)
@@ -1713,4 +1808,4 @@ class DspProvider:
         return DspProtocolError(kind, 400, str(error), code="invalid-transition", provider_pid=provider_pid)
 
 
-__all__ = ["DspProvider", "UtcClock", "UuidFactory"]
+__all__ = ["DspProvider", "UtcClock", "UuidFactory", "catalogue_fingerprint"]

@@ -221,21 +221,24 @@ distribution then has no `dcat:downloadURL`, only that `dcat:accessURL`, and
 the provider's access service lists it in `dcat:servesDataset` like every
 dataset served here. Only a provider with an authenticator accepts such a
 publication, its media type must be an IANA media-type IRI
-(`https://www.iana.org/assignments/media-types/<type>/<subtype>`), and another
-`access_service_id` is not supported; each of these fails the catalogue
-snapshot with `ValueError`. A published catalogue service without explicit
+(`https://www.iana.org/assignments/media-types/<type>/<subtype>`); otherwise
+the catalogue snapshot fails with `ValueError`. Any other `access_service_id`
+names another connector, see
+[Datasets held at another connector](#datasets-held-at-another-connector).
+A published catalogue service without explicit
 `serves_dataset_ids` serves only the directly downloadable datasets. The
 catalogue service that qualifies for `dcat_ap_content_negotiation` must still
 serve every catalogue dataset, so with protected datasets it lists them all
 explicitly in `serves_dataset_ids`.
 
-`access_service_id` is a new field of the stored publication record. A
-publication store saved before it refuses to reopen, also with
+`access_service_id` and `license` are new fields of the stored publication
+record. A publication store saved before them refuses to reopen, also with
 `upgrade=True`, and must be rebuilt from its publications: the store accepts
 an added field as an upgrade only when it is excluded from content identity
-(`IdentitySkip` or `IdentitySkipWhenNone`), and `access_service_id`
-deliberately takes part in it, since a protected and a plain publication of
-one dataset are different content that skipping it would merge.
+(`IdentitySkip` or `IdentitySkipWhenNone`), and both deliberately take part in
+it, since a protected and a plain publication of one dataset, or two
+publications under different licences, are different content that skipping
+them would merge.
 
 ```python
 from pathlib import Path
@@ -326,6 +329,69 @@ challenge of realm `DATA_PLANE_REALM`
 Every response carries `Cache-Control: no-store`, and a WebSocket connection
 is closed at once with code `1008`.
 
+## Datasets held at another connector
+
+A catalogue can also list a dataset that another DSP connector holds and
+negotiates: publish it with `access_service_id` naming a catalogue `Service`
+published in the same source. That service must conform to the DSP 2025-1
+specification, that is its `conforms_to` holds one of
+`DSP_2025_1_SPECIFICATIONS` (the `2025-1`, `2025-1-err1` and `2025-1-err2`
+specification IRIs), it must list the dataset explicitly in
+`serves_dataset_ids`, and the publication's `access_url` must be the service's
+`endpoint_url`, which must not be this provider's connector root
+(`public_base_url` plus `dsp_mount`) or lie below it. Otherwise the catalogue
+snapshot fails with `ValueError`.
+
+```python
+from httk.serve.dsp import DSP_2025_1_SPECIFICATION
+
+store.save(DspPublicationRecord(service=Service(
+    id="https://partner.example/services/dsp",
+    title="Partner connector",
+    endpoint_url="https://partner.example/dsp/2025-1",
+    conforms_to=(DSP_2025_1_SPECIFICATION,),
+    serves_dataset_ids=("https://provider.example/datasets/held",),
+)))
+store.save(DspPublicationRecord(dataset=DspDatasetPublication(
+    dataset=Dataset(
+        id="https://provider.example/datasets/held",
+        title="Held elsewhere",
+        description="Negotiated at the partner connector.",
+        publisher_id="https://provider.example/participants/provider",
+        publisher_name="Provider",
+        distributions=(DatasetDistribution(
+            access_url="https://partner.example/dsp/2025-1",
+            format_iri="http://publications.europa.eu/resource/authority/file-type/CSV",
+            media_type_iri="https://www.iana.org/assignments/media-types/text/csv",
+        ),),
+    ),
+    access_service_id="https://partner.example/services/dsp",
+)))
+```
+
+The distribution has no `dcat:downloadURL`; its `dcat:accessURL` is the
+connector's endpoint, and its `accessService` is that service, embedded exactly
+as it appears in the catalogue's `service` array. The provider's own access
+service lists in `dcat:servesDataset` only the datasets served here, directly
+or through it, never a held one. This provider refuses an
+offer for a held dataset with `400 invalid-offer` ("offer is negotiated at the
+dataset's own access service, not at this connector"), so no agreement for it
+arises here. A dataset that moves to another connector after an agreement was
+made here is no longer served: its transfer request answers
+`400 invalid-agreement`, a start or resume is refused the same way, and the
+data plane never grants it. A catalogue-only provider can list held datasets
+too.
+
+A catalogue may also be an index that lists only datasets held elsewhere, for
+example after the last own dataset is withdrawn from a live store. Its own
+access service then lists no served datasets: `dcat:servesDataset` is omitted,
+as it is for any catalogue service that serves none. Such a source serves
+nothing here, so negotiation, transfer and data-plane requests answer their
+DSP errors (an offer is `400 invalid-offer`) and the data plane its uniform
+`401`. With `dcat_ap_content_negotiation`, the qualifying companion service
+must list the held datasets explicitly, since by default a companion serves
+only directly downloadable datasets, of which an index has none.
+
 ## Expired consumers
 
 A party whose authentication has expired can no longer reach its processes, so
@@ -401,13 +467,45 @@ remain visible and cannot change when the built-in minimal profile evolves.
 The lower-level policy does not replace DSP routing, schemas, error documents,
 or process state machines.
 
+## Catalogue pages
+
+`DspProviderConfig.page_size` sets how many datasets one catalogue response
+holds; `None`, the default, answers every catalogue request with the complete
+catalogue on one page. Every catalogue response carries a weak `ETag`, the
+fingerprint of the complete DSP catalogue snapshot
+(`catalogue_fingerprint`: the first 32 hexadecimal digits of the SHA-256 of its
+canonical JSON), shared by both representations of one snapshot. A paged
+response carries an RFC 8288 `Link` field with absolute `next` and `previous`
+references, for example
+
+```text
+Link: <https://provider.example/dsp/2025-1/catalog/request?page=1&snapshot=3f…>; rel="next"
+```
+
+built from `public_base_url` and `dsp_mount`, so they stay correct behind a
+mount. A client follows a reference by POSTing the same catalogue request to
+it. Only the top-level `dataset` array differs between pages. The `snapshot`
+pins the reference to the snapshot it came from: once a publication changes,
+it answers the DSP `404 not-found` error, as does a malformed page number
+(anything but a canonical non-negative decimal), a page past the last, or a
+`page` without `snapshot` or vice versa; the client then starts again from the
+first page. A page reference carries each parameter once, as the `Link`
+references do; repeated `page` or `snapshot` parameters are not supported (the
+last value is used). A request without either parameter gets the first page of the
+current snapshot. Every page rebuilds and fingerprints the complete snapshot,
+which is fine for catalogues of moderate size. Dataset requests
+(`GET /dsp/2025-1/catalog/datasets/{id}`) are not paged.
+
 ## Representations
 
 Every DSP Distribution uses its full EU File Type IRI as both its DSP transfer
 format and its DCAT `dct:format` resource. CSV and JSON therefore have distinct
 transfer values. `dcat:mediaType`, direct access and download URLs (no
-download URL for a protected dataset), explicitly typed byte size, and SPDX
-SHA-256 metadata are included in the common payload.
+download URL for a protected or held dataset), explicitly typed byte size,
+SPDX SHA-256 metadata, and the licence are included in the common payload. A
+publication's optional `license`, an absolute IRI, is published as
+`dct:license` (a `dct:LicenseDocument`) on its distribution; without one the
+distribution states no licence.
 
 Ordinary catalogue requests use `application/json` and the protected DSP
 context. When `dcat_ap_content_negotiation=True`, an explicit
