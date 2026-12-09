@@ -742,11 +742,16 @@ class DspProvider:
     async def resume_transfer(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
         """Receive a consumer start message that resumes a suspended transfer.
 
+        As for :meth:`start_transfer`, the agreement's dataset must still be
+        served here in the transfer's format; otherwise the transfer keeps its
+        state and the error is ``invalid-agreement``. A resume in a state that
+        admits none is an invalid transition whatever the catalogue holds.
+
         :param provider_pid: Provider transfer-process identifier from the route.
         :param message: Transfer-start message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs or the transition are invalid.
+            process, or PIDs, the transition or the agreement's dataset are invalid.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -758,7 +763,15 @@ class DspProvider:
             raise DspProtocolError(
                 "transfer", 400, "consumer dataAddress is not accepted for HttpData-PULL", code="invalid-data-address"
             )
-        await self._receive_transfer(provider_pid, frozenset({"SUSPENDED"}), "STARTED")
+        agreement_with_state = await self._state.agreement(record.consumer, record.agreement_id)
+        if agreement_with_state is None:
+            raise process_not_found("transfer", provider_pid)
+
+        def live_transfer(snapshot: TransferRecord) -> None:
+            # Runs under the state lock once the transition is known to be valid.
+            self._live_publication(*agreement_with_state, snapshot)
+
+        await self._receive_transfer(provider_pid, frozenset({"SUSPENDED"}), "STARTED", check=live_transfer)
 
     async def receive_transfer_suspension(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -949,10 +962,17 @@ class DspProvider:
         )
 
     async def start_transfer(self, provider_pid: str) -> None:
-        """Send provider transfer start with the configured pull data address.
+        """Send provider transfer start, or resume, with the live pull data address.
+
+        The served catalogue is read again: the agreement's target must still be
+        a dataset served here, and its distribution must still have the
+        transfer's format. The data address carries that distribution's current
+        access URL. Otherwise nothing is sent, the transfer keeps its state and
+        the error is ``invalid-agreement``.
 
         :param provider_pid: Provider transfer-process identifier.
-        :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+        :raises httk.serve.dsp.models.DspProtocolError: If the agreement or its
+            dataset no longer authorize the transfer, or state or callback delivery is invalid.
         :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
         :raises RuntimeError: If the provider has no authenticator.
         """
@@ -961,13 +981,7 @@ class DspProvider:
         agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
         if agreement_with_state is None:
             raise process_not_found("transfer", provider_pid)
-        agreement, agreement_state = agreement_with_state
-        datasets_by_id, _datasets_by_offer = self._served_datasets()
-        publication = datasets_by_id.get(agreement.target)
-        if agreement_state != "FINALIZED" or publication is None:
-            raise DspProtocolError(
-                "transfer", 400, "a finalized agreement for a catalogue dataset is required", code="invalid-agreement"
-            )
+        publication = self._live_publication(*agreement_with_state, transfer)
         data_address = thaw_json(publication.data_address)
         if not isinstance(data_address, dict):
             raise TypeError("configured data_address must be a JSON object")
@@ -1247,6 +1261,30 @@ class DspProvider:
             raise process_not_found("transfer", provider_pid)
         return record
 
+    def _live_publication(
+        self, agreement: AgreementRecord, agreement_state: str, transfer: TransferRecord
+    ) -> DatasetProfile:
+        """Return the served dataset a transfer may still pull, read from the live catalogue.
+
+        :param agreement: Agreement authorizing the transfer.
+        :param agreement_state: Current state of the agreement's negotiation.
+        :param transfer: Transfer to be started or resumed.
+        :return: The live dataset publication of the agreement's target.
+        :raises httk.serve.dsp.models.DspProtocolError: ``invalid-agreement`` unless
+            the agreement is finalized and its dataset is served here in the transfer's format.
+        """
+        publication = self._served_dataset(agreement.target)
+        if agreement_state != "FINALIZED" or publication is None or publication.distribution.format != transfer.format:
+            raise DspProtocolError(
+                "transfer",
+                400,
+                "a finalized agreement for a dataset served here in the transfer's format is required",
+                code="invalid-agreement",
+                provider_pid=transfer.provider_pid,
+                consumer_pid=transfer.consumer_pid,
+            )
+        return publication
+
     def _served_dataset(self, dataset_id: str) -> DatasetProfile | None:
         """Return the live catalogue dataset with ``dataset_id``, if any; source failures propagate."""
         datasets_by_id, _datasets_by_offer = self._served_datasets()
@@ -1270,10 +1308,17 @@ class DspProvider:
         except TransitionRejected as error:
             raise self._transition_error("negotiation", provider_pid, error) from error
 
-    async def _receive_transfer(self, provider_pid: str, expected_states: frozenset[str], state: str) -> None:
+    async def _receive_transfer(
+        self,
+        provider_pid: str,
+        expected_states: frozenset[str],
+        state: str,
+        *,
+        check: Callable[[TransferRecord], None] | None = None,
+    ) -> None:
         """Atomically accept an inbound transfer transition."""
         try:
-            await self._state.receive_transfer(provider_pid, expected_states=expected_states, state=state)
+            await self._state.receive_transfer(provider_pid, expected_states=expected_states, state=state, check=check)
         except KeyError as error:
             raise process_not_found("transfer", provider_pid) from error
         except TransitionRejected as error:

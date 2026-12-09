@@ -139,9 +139,26 @@ transfer request before anything about the addressed process is looked up:
   party's agreement also answers `404`, indistinguishable from an unknown
   agreement.
 - Every DSP answer on a negotiation or transfer path, success or error,
-  carries `Cache-Control: no-store`. The exception, for now, is the plain
-  internal error that answers a misbehaving authenticator (a malformed party or
-  challenge).
+  carries `Cache-Control: no-store`, including the internal error that answers
+  a misbehaving authenticator (a malformed party or challenge), unless the
+  application was created with `debug=True`.
+
+A request that reaches no operation also gets a DSP JSON error document of its
+path's area: an unrouted path `404` (trailing-slash variants of routes are not
+redirected), an unsupported method `405` with a sorted `Allow` header (`POST`
+on the two creation paths), and an unexpected failure anywhere in the
+application, the authentication included, a `500` with code `internal-error`
+and no detail, unless the application was created with `debug=True`; the
+exception is re-raised to the server, which logs it. Under the negotiation and
+transfer areas these are the uniform not-found document or documents with an
+empty `consumerPid`, with `Cache-Control: no-store`. A decoded path containing a C0 control
+character or DEL answers the `404` before routing, authentication and the
+`endpoints` applications, since Starlette's route patterns would otherwise
+admit a final newline. A path with a newline before its end never reaches a
+mounted DSP application; the composing parent answers its own `404`. The
+composing parent also answers its other own, non-DSP responses outside the DSP
+application, such as a `307` redirect from the bare mount root (`/dsp` to
+`/dsp/`) and plain-text `404`s for paths that reach no mount.
 
 DSP 2025-1 requires `404` when "the client is not authorized". `httk.serve.dsp`
 reads that as covering authorization, which processes an identified party may
@@ -167,7 +184,11 @@ Provider transitions (agreement, finalization, transfer start) run
 automatically after each accepted request while the public, mutable
 `automatic_progression` attribute is true (the constructor default). Set it to
 false to drive them through `send_agreement`, `finalize_negotiation`,
-`start_transfer` and the other provider methods. When the offered dataset has
+`start_transfer` and the other provider methods. `start_transfer` reads the
+catalogue again: the agreement's dataset must still be served in the
+transfer's format, and the start message carries the data address of the
+distribution served at that moment; otherwise it raises `400
+invalid-agreement` and sends nothing. When the offered dataset has
 left the catalogue, `send_agreement` terminates the negotiation with code
 `invalid-offer`, and agreement verification answers `invalid-agreement`; a
 publication source without any dataset counts as having withdrawn them all.

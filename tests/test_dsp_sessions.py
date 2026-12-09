@@ -77,6 +77,46 @@ def _validated_error(response) -> dict[str, JsonValue]:
     return document
 
 
+def _internal_error(type_name: str, provider_pid: str | None = None) -> dict[str, JsonValue]:
+    """The JSON 500 document; process areas carry the route's provider process segment and an empty consumerPid."""
+    document: dict[str, JsonValue] = {
+        "@context": [DSP_CONTEXT],
+        "@type": type_name,
+        "reason": ["internal error"],
+        "code": "internal-error",
+    }
+    if provider_pid is not None:
+        document |= {"providerPid": provider_pid, "consumerPid": ""}
+    return document
+
+
+def _moved_one(access_url: str) -> DspDatasetPublication:
+    """Dataset ``one`` republished in its JSON format at another access URL."""
+    distribution = ONE.dataset.distributions[0]
+    return DspDatasetPublication(
+        Dataset(
+            DATASET,
+            ONE.dataset.title,
+            ONE.dataset.description,
+            ONE.dataset.publisher_id,
+            ONE.dataset.publisher_name,
+            (
+                DatasetDistribution(
+                    id=distribution.id,
+                    access_url=access_url,
+                    format_iri=distribution.format_iri,
+                    media_type_iri=distribution.media_type_iri,
+                ),
+            ),
+        ),
+        offer_id=ONE.offer_id,
+    )
+
+
+def _data_address(endpoint: str) -> dict[str, JsonValue]:
+    return {"@type": "DataAddress", "endpointType": "https://w3id.org/idsa/v4.1/HTTP", "endpoint": endpoint}
+
+
 def _csv_one() -> DspDatasetPublication:
     """Dataset ``one`` republished with a CSV distribution, so its transfer format changes."""
     return DspDatasetPublication(
@@ -672,6 +712,8 @@ def test_scope_rejects_unauthenticated_process_requests_without_the_gate() -> No
     assert _wire(bare) == _wire(gated, ignore=("cache-control",))
     # The creation path declares no 404, so its refusal is an internal error; nothing is created.
     assert request.status_code == 500
+    assert _validated_error(request) == _internal_error("ContractNegotiationError", "")
+    assert request.headers["cache-control"] == "no-store"
     assert list(harness.provider._state._negotiations) == [pid]
 
 
@@ -714,6 +756,8 @@ def test_verification_with_no_published_dataset_is_an_invalid_agreement() -> Non
         with TestClient(harness.app, base_url=BASE, raise_server_exceptions=False) as client:
             failed = client.post(path, json=verification, headers=_bearer(token))
         assert failed.status_code == 500
+        assert _validated_error(failed) == _internal_error("ContractNegotiationError", pid)
+        assert failed.headers["cache-control"] == "no-store"
         assert harness.negotiation_state(token, pid) == "AGREED"
 
 
@@ -750,6 +794,87 @@ def test_a_transfer_with_no_published_dataset_is_an_invalid_agreement() -> None:
         assert (refusal.value.status_code, refusal.value.code) == (400, "invalid-agreement")
         assert harness.transfer_state(token, transfer) == "REQUESTED"
         assert len(harness.callbacks) == callbacks
+
+
+def test_start_messages_carry_the_live_data_address_of_the_served_distribution() -> None:
+    """The data address is built at start time, from the distribution served then."""
+    with Harness() as harness:
+        token = harness.token()
+        _pid, agreement = harness.finalize(token)
+        pending = harness.transfer(token, agreement, automatic=False)
+        assert pending.status_code == 201, pending.text
+        transfer = pending.json()["providerPid"]
+        provider = harness.provider
+        harness.republish(_moved_one(f"{BASE}/data/moved.json"), TWO)
+        harness.call(lambda: provider.start_transfer(transfer))
+        start = harness.callbacks[-1][1]
+        assert start["@type"] == "TransferStartMessage"
+        assert start["dataAddress"] == _data_address(f"{BASE}/data/moved.json")
+        harness.call(lambda: provider.suspend_transfer(transfer))
+        harness.republish(_moved_one(f"{BASE}/data/again.json"), TWO)
+        harness.call(lambda: provider.start_transfer(transfer))
+        resumed = harness.callbacks[-1][1]
+        assert resumed["@type"] == "TransferStartMessage"
+        assert resumed["dataAddress"] == _data_address(f"{BASE}/data/again.json")
+        assert harness.transfer_state(token, transfer) == "STARTED"
+
+
+@pytest.mark.parametrize("change", ["format", "withdrawn"])
+def test_a_transfer_is_not_started_for_a_dataset_no_longer_served_in_its_format(change: str) -> None:
+    with Harness() as harness:
+        token = harness.token()
+        _pid, agreement = harness.finalize(token)
+        pending = harness.transfer(token, agreement, automatic=False)
+        assert pending.status_code == 201, pending.text
+        transfer = pending.json()["providerPid"]
+        harness.republish(*((_csv_one(), TWO) if change == "format" else (TWO,)))
+        callbacks = len(harness.callbacks)
+        provider = harness.provider
+        with pytest.raises(DspProtocolError) as refusal:
+            harness.call(lambda: provider.start_transfer(transfer))
+        assert (refusal.value.status_code, refusal.value.code) == (400, "invalid-agreement")
+        assert (refusal.value.provider_pid, refusal.value.consumer_pid) == (transfer, "t1")
+        assert len(harness.callbacks) == callbacks
+        assert harness.transfer_state(token, transfer) == "REQUESTED"
+        fresh = harness.transfer(token, agreement, "t2")
+        assert fresh.status_code == 400
+        assert _validated_error(fresh)["code"] == ("unsupported-format" if change == "format" else "invalid-agreement")
+        assert len(harness.callbacks) == callbacks
+
+
+@pytest.mark.parametrize("change", ["format", "withdrawn"])
+def test_a_consumer_resume_is_refused_for_a_dataset_no_longer_served_in_its_format(change: str) -> None:
+    with Harness() as harness:
+        token = harness.token()
+        _pid, agreement = harness.finalize(token)
+        started = harness.transfer(token, agreement)
+        assert started.status_code == 201, started.text
+        transfer = started.json()["providerPid"]
+        assert harness.transfer_state(token, transfer) == "STARTED"
+        provider = harness.provider
+        harness.call(lambda: provider.suspend_transfer(transfer))
+        harness.republish(*((_csv_one(), TWO) if change == "format" else (TWO,)))
+        callbacks = len(harness.callbacks)
+        path = f"/dsp/2025-1/transfers/{transfer}/start"
+        resume = _message("TransferStartMessage", providerPid=transfer, consumerPid="t1")
+        refused = harness.client.post(path, json=resume, headers=_bearer(token))
+        assert refused.status_code == 400, refused.text
+        document = _validated_error(refused)
+        assert document["code"] == "invalid-agreement"
+        assert (document["providerPid"], document["consumerPid"]) == (transfer, "t1")
+        assert refused.headers["cache-control"] == "no-store"
+        assert harness.transfer_state(token, transfer) == "SUSPENDED"
+        harness.drain()
+        assert len(harness.callbacks) == callbacks
+        harness.republish(ONE, TWO)
+        resumed = harness.client.post(path, json=resume, headers=_bearer(token))
+        assert resumed.status_code == 200, resumed.text
+        assert harness.transfer_state(token, transfer) == "STARTED"
+        # In a state that admits no resume, the state error comes first whatever the catalogue holds.
+        harness.republish(TWO)
+        again = harness.client.post(path, json=resume, headers=_bearer(token))
+        assert again.status_code == 400
+        assert _validated_error(again)["code"] == "invalid-transition"
 
 
 def test_identical_transfer_replay_survives_a_catalogue_change() -> None:
@@ -901,7 +1026,7 @@ class _Misbehaving:
 
 
 def _internal_errors(authenticator: _Misbehaving) -> None:
-    """Every negotiation request answers 500 without a challenge, and nothing is created.
+    """Every negotiation request answers the JSON 500 without a challenge, and nothing is created.
 
     The authenticator is fixed at construction, so the misbehaving one gets its own
     provider, seeded with one negotiation through the Python API.
@@ -927,10 +1052,12 @@ def _internal_errors(authenticator: _Misbehaving) -> None:
                 headers=_bearer("token"),
             ),
         ]
-    for response in responses:
+    for response, route_pid in zip(responses, (pid, ""), strict=True):
         assert response.status_code == 500, response.text
         assert "www-authenticate" not in response.headers
-        assert pid not in response.text
+        # The body reveals nothing beyond the route's own provider process segment.
+        assert _validated_error(response) == _internal_error("ContractNegotiationError", route_pid)
+        assert response.headers["cache-control"] == "no-store"
     assert list(provider._state._negotiations) == [pid]
 
 

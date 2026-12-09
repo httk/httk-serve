@@ -317,13 +317,22 @@ class DspState:
             return updated
 
     async def receive_transfer(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        check: Callable[[TransferRecord], None] | None = None,
     ) -> TransferRecord:
         """Commit an inbound transfer transition atomically.
 
         :param provider_pid: Provider transfer-process identifier to update.
         :param expected_states: States from which the inbound transition is valid.
         :param state: Newly received DSP state.
+        :param check: Optional validation of the current snapshot, run under the
+            lock after the transition is known to be valid; any exception it raises
+            propagates and leaves the process unchanged. It blocks every other
+            state operation while it runs, so it must be brief.
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
@@ -337,6 +346,8 @@ class DspState:
                 expected_states,
                 allow_out_of_sync=state == "TERMINATED",
             )
+            if check is not None:
+                check(record)
             updated = replace(
                 record, state=state, delivery=DeliveryStatus() if state == "TERMINATED" else record.delivery
             )

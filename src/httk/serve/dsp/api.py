@@ -10,7 +10,9 @@ from functools import partial
 from typing import Any
 
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from httk.serve.http import ServeApp
@@ -27,8 +29,15 @@ from httk.serve.http.openapi import (
 
 from .catalogue import DCAT_MEDIA_TYPE, DCAT_PROFILE
 from .config import DSP_VERSION
-from .errors import authentication_failed, classify_route, process_not_found, route_path
-from .models import DspProtocolError, ErrorKind
+from .errors import (
+    _has_control_character,
+    authentication_failed,
+    classify_route,
+    process_error_document,
+    process_not_found,
+    route_path,
+)
+from .models import DspProtocolError, ErrorKind, error_document
 from .provider import DspProvider
 from .validation import dsp_contract
 
@@ -276,13 +285,76 @@ class _ConsumerGate:
             _CONSUMER.reset(token)
 
 
+def _route_error(scope: Scope, status_code: int, code: str, reason: str, headers: Mapping[str, str]) -> Response:
+    """Answer a request that reached no operation with the DSP error document of its route's area.
+
+    Under the negotiation and transfer areas the document echoes no request
+    value, a ``404`` is the uniform :func:`~httk.serve.dsp.errors.process_not_found`
+    document, a ``405`` on a creation path allows only ``POST``, and the
+    response carries ``Cache-Control: no-store``; elsewhere it is a ``CatalogError``.
+    """
+    route = classify_route(scope["path"], scope.get("root_path", ""))
+    if route.kind == "catalog":
+        return JSONResponse(error_document("catalog", reason, code=code), status_code, headers=dict(headers))
+    if status_code == 404:
+        document = process_not_found(route.kind, route.provider_pid).as_document()
+    else:
+        document = process_error_document(route.kind, reason, code, route.provider_pid)
+    if status_code == 405 and route.creation:
+        # The router reports the methods of the provider-process route that shadows this path.
+        headers = {**headers, "Allow": "POST"}
+    return JSONResponse(document, status_code, headers={**headers, "Cache-Control": "no-store"})
+
+
+async def _not_found(request: Request, _error: Exception) -> Response:
+    """Answer an unrouted path."""
+    return _route_error(request.scope, 404, "not-found", "not found", {})
+
+
+async def _method_not_allowed(request: Request, error: Exception) -> Response:
+    """Answer a routed path with a method it does not serve, keeping ``Allow`` in a stable order."""
+    headers = dict(error.headers or {}) if isinstance(error, HTTPException) else {}
+    if "Allow" in headers:
+        # The router joins a set of methods, whose order varies between processes.
+        headers["Allow"] = ", ".join(sorted(method.strip() for method in headers["Allow"].split(",")))
+    return _route_error(request.scope, 405, "method-not-allowed", "method not allowed", headers)
+
+
+async def _internal_error(request: Request, _error: Exception) -> Response:
+    """Answer an unexpected failure, wherever in the application it arose, without revealing its detail.
+
+    Starlette re-raises the exception after this response, so the server logs it.
+    """
+    return _route_error(request.scope, 500, "internal-error", "internal error", {})
+
+
+class _RejectControlCharacters:
+    """Answer a decoded path holding a C0 control character or DEL with the DSP ``404`` before routing.
+
+    Starlette route patterns end in ``$``, which also matches before a final
+    newline, so such a path could otherwise reach an operation, the gate or an
+    ``endpoints`` application under a name that is not the route's.
+
+    :param app: Downstream ASGI application.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and _has_control_character(scope["path"]):
+            await _route_error(scope, 404, "not-found", "not found", {})(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 def _endpoint_segment(key: object) -> str:
     """Validate one ``endpoints`` key as a single route-relative path segment."""
     if (
         not isinstance(key, str)
         or key in {"", ".", "..", ".well-known", DSP_VERSION}
         or "/" in key
-        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in key)
+        or _has_control_character(key)
         or not is_json_encodable_text(key)
     ):
         raise ValueError(
@@ -351,6 +423,19 @@ def create_dsp_app(
     response carries ``Cache-Control: no-store``. A malformed answer from the
     authenticator is an internal error.
 
+    A request that reaches no operation answers with the ``application/json``
+    DSP error document of its path's area: an unrouted path, including any
+    trailing-slash variant of a route (no redirects), with ``404``; a method
+    the route does not serve with ``405`` and a sorted ``Allow`` (``POST`` on
+    the two creation paths); and an unexpected failure anywhere in the
+    application, including the authentication gate, with a ``500`` that
+    reveals no detail, unless ``debug`` is set. The exception is then re-raised
+    to the server, which logs it. Under the negotiation and transfer areas
+    these are the uniform not-found document and documents with an empty
+    ``consumerPid``, with ``Cache-Control: no-store``. A decoded path
+    containing a C0 control character or DEL answers the ``404`` before
+    routing, authentication or ``endpoints``.
+
     Each ``endpoints`` entry serves its application at exactly the path
     ``/<key>`` below the DSP root, ahead of authentication and DSP routing; any
     other path, such as ``/<key>/``, is DSP's. The anonymous-session protocol of
@@ -360,7 +445,7 @@ def create_dsp_app(
     ``endpoints={"session": create_anonymous_session_app(sessions)}``.
 
     :param provider: In-memory provider whose business operations are exposed.
-    :param debug: Whether Starlette debug responses are enabled for unexpected failures.
+    :param debug: Whether Starlette debug responses replace the JSON ``500`` for unexpected failures.
     :param endpoints: Applications to serve at single route-relative path
         segments below the DSP root, keyed by segment.
     :return: Mountable serving application with the provider on ``app.state``.
@@ -406,9 +491,14 @@ def create_dsp_app(
         debug=debug,
         path_converters={"id": "path"},
     )
+    app.router.redirect_slashes = False
+    app.add_exception_handler(404, _not_found)
+    app.add_exception_handler(405, _method_not_allowed)
+    app.add_exception_handler(Exception, _internal_error)
     app.add_middleware(_ConsumerGate, provider=provider)
     if served:
         app.add_middleware(_Endpoints, endpoints=served)
+    app.add_middleware(_RejectControlCharacters)
     app.state.dsp_provider = provider
     return app
 

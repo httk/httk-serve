@@ -4,8 +4,9 @@ from typing import Literal, NamedTuple
 
 from httk.serve.http.identifiers import is_json_encodable_text
 
+from ..jsondata import JsonValue
 from .config import DSP_VERSION
-from .models import DspProtocolError, ErrorKind
+from .models import DspProtocolError, ErrorKind, error_document
 
 type ProcessKind = Literal["negotiation", "transfer"]
 """The DSP areas whose endpoints address stateful processes."""
@@ -31,12 +32,15 @@ def route_path(path: str, root_path: str = "") -> str:
     """Return a request path relative to the mount prefix of the serving application.
 
     The prefix is removed only when it ends at a segment boundary of ``path``; a
-    server that already passes the route-relative path keeps it unchanged.
+    server that already passes the route-relative path keeps it unchanged. A
+    trailing ``/`` of the prefix is ignored: Starlette's ``Mount`` sets one when
+    the path ends in a newline, which its ``$`` pattern anchor admits.
 
     :param path: Decoded request path.
     :param root_path: Mount prefix of the serving application.
     :return: The route-relative path.
     """
+    root_path = root_path.rstrip("/")
     if root_path and (path == root_path or path.startswith(root_path + "/")):
         return path[len(root_path) :]
     return path
@@ -66,11 +70,32 @@ def classify_route(path: str, root_path: str = "") -> DspRoute:
     return DspRoute("catalog", "", False)
 
 
+def _has_control_character(text: str) -> bool:
+    """Return whether ``text`` contains a C0 control character or DEL."""
+    return any(ord(character) < 0x20 or ord(character) == 0x7F for character in text)
+
+
 def _route_provider_pid(provider_pid: str) -> str:
     """Return the provider process identifier a uniform process error may carry."""
-    if provider_pid == "request" or not is_json_encodable_text(provider_pid):
+    if provider_pid == "request" or _has_control_character(provider_pid) or not is_json_encodable_text(provider_pid):
         return ""
     return provider_pid
+
+
+def process_error_document(kind: ProcessKind, reason: str, code: str, provider_pid: str = "") -> dict[str, JsonValue]:
+    """Build a negotiation or transfer error document that carries only the route's provider segment.
+
+    ``providerPid`` is the route's provider process segment, or ``""`` when it is
+    absent, is ``request``, holds a control character or cannot be encoded;
+    ``consumerPid`` is always ``""``.
+
+    :param kind: Process area.
+    :param reason: Safe human-readable failure reason.
+    :param code: Machine-readable DSP error code.
+    :param provider_pid: Provider process segment of the route, if any.
+    :return: Fresh error document.
+    """
+    return error_document(kind, reason, code=code, provider_pid=_route_provider_pid(provider_pid), consumer_pid="")
 
 
 def process_not_found(kind: ProcessKind, provider_pid: str = "") -> DspProtocolError:
@@ -126,6 +151,7 @@ __all__ = [
     "ProcessKind",
     "authentication_failed",
     "classify_route",
+    "process_error_document",
     "process_not_found",
     "route_path",
 ]
