@@ -5,7 +5,7 @@ import os
 import socket
 
 import pytest
-from test_dsp_config import config, publication
+from test_dsp_config import PartyAuthenticator, config, party, publication
 
 from httk.serve.dsp import (
     CallbackTransportError,
@@ -16,6 +16,8 @@ from httk.serve.dsp import (
     callback_url,
 )
 from httk.serve.dsp.callbacks import DefaultCallbackSender, _CallbackTarget, _ResolvedAddress, _validate_callback_url
+
+ALICE = party("alice")
 
 
 def offer() -> dict[str, object]:
@@ -66,13 +68,15 @@ def test_provider_rejects_callback_bases_with_query_components() -> None:
 
     async def exercise() -> None:
         provider = DspProvider(
-            config(automatic_progression=False),
+            config(),
             publications=(DspPublicationRecord(dataset=publication()),),
+            authenticator=PartyAuthenticator(),
+            automatic_progression=False,
         )
         message = request()
         message["callbackAddress"] = "https://consumer.example/callback?token=secret"
         with pytest.raises(Exception, match="HTTPS URL"):
-            await provider.request_negotiation(message)
+            await provider.request_negotiation(message, consumer=ALICE)
 
     asyncio.run(exercise())
 
@@ -324,15 +328,17 @@ def test_callback_failure_retries_then_acknowledges_termination_only() -> None:
             return next(responses)
 
         provider = DspProvider(
-            config(automatic_progression=False),
+            config(),
             publications=(DspPublicationRecord(dataset=publication()),),
+            authenticator=PartyAuthenticator(),
+            automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,
         )
-        created = await provider.request_negotiation(request())
+        created = await provider.request_negotiation(request(), consumer=ALICE)
         with pytest.raises(Exception, match="callback delivery failed"):
             await provider.send_offer(str(created["providerPid"]))
-        state = await provider.get_negotiation(str(created["providerPid"]))
+        state = await provider.get_negotiation(str(created["providerPid"]), consumer=ALICE)
 
         assert state["state"] == "TERMINATED"
         assert [item[1] for item in sent] == [
@@ -358,12 +364,14 @@ def test_injected_sender_can_raise_transport_error() -> None:
             raise CallbackTransportError("offline")
 
         provider = DspProvider(
-            config(automatic_progression=False),
+            config(),
             publications=(DspPublicationRecord(dataset=publication()),),
+            authenticator=PartyAuthenticator(),
+            automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,
         )
-        created = await provider.request_negotiation(request())
+        created = await provider.request_negotiation(request(), consumer=ALICE)
         with pytest.raises(Exception, match="callback delivery failed"):
             await provider.send_offer(str(created["providerPid"]))
         assert calls == 4  # Two failed offers and two failed best-effort terminations.
@@ -388,12 +396,14 @@ def test_superseded_termination_does_not_mask_callback_delivery_error(monkeypatc
             return next(responses)
 
         provider = DspProvider(
-            config(automatic_progression=False),
+            config(),
             publications=(DspPublicationRecord(dataset=publication()),),
+            authenticator=PartyAuthenticator(),
+            automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,
         )
-        created = await provider.request_negotiation(request())
+        created = await provider.request_negotiation(request(), consumer=ALICE)
 
         # The offer callback delivery fails before its commit, so commit_negotiation is
         # only reached on the best-effort termination path. Forcing it to report the

@@ -2,14 +2,14 @@
 
 import pytest
 from starlette.testclient import TestClient
-from test_dsp_config import companion, config, publication
+from test_dsp_config import PartyAuthenticator, as_party, companion, config, party, publication
 
 from httk.serve.dsp import DSP_CONTEXT, EU_FILE_TYPE_JSON, DspProvider, DspPublicationRecord, create_dsp_app
 from httk.serve.dsp.api import DCAT_MEDIA_TYPE, DCAT_PROFILE
 from httk.serve.dsp.validation import dsp_contract
 
 
-def provider(*, alternate: bool = False) -> DspProvider:
+def provider(*, alternate: bool = False, identity: bool = False) -> DspProvider:
     return DspProvider(
         config(
             dcat_ap_content_negotiation=alternate,
@@ -18,6 +18,8 @@ def provider(*, alternate: bool = False) -> DspProvider:
             DspPublicationRecord(dataset=publication()),
             *((DspPublicationRecord(service=companion()),) if alternate else ()),
         ),
+        authenticator=PartyAuthenticator() if identity else None,
+        automatic_progression=False,
     )
 
 
@@ -124,9 +126,10 @@ def test_catalogue_http_contract_rejects_duplicate_profile_parameters() -> None:
 def test_negotiation_request_http_contract_responds_201() -> None:
     """A valid initial negotiation request over HTTP responds with the DSP-mandated 201."""
     pub = publication()
-    with TestClient(create_dsp_app(provider()), base_url="https://provider.example") as client:
+    with TestClient(create_dsp_app(provider(identity=True)), base_url="https://provider.example") as client:
         response = client.post(
             "/2025-1/negotiations/request",
+            headers=as_party("alice"),
             json={
                 "@context": [DSP_CONTEXT],
                 "@type": "ContractRequestMessage",
@@ -141,3 +144,7 @@ def test_negotiation_request_http_contract_responds_201() -> None:
             },
         )
     assert response.status_code == 201
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["state"] == "REQUESTED"
+    assert response.json()["consumerPid"] == "consumer"
+    assert party("alice") not in response.text

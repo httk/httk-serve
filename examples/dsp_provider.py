@@ -1,7 +1,10 @@
 """Run a small inline DSP provider advertising two public datasets.
 
-For a durable, live catalogue backed by ``SqlStore``, see
-``examples/dsp_store_catalogue/server.py``.
+Consumers negotiate and transfer under anonymous sessions: a client obtains a
+bearer token with ``POST /dsp/session`` and sends it as ``Authorization: Bearer
+<token>`` on every negotiation and transfer request. Mount ``app`` at
+``/dsp`` (the configured ``dsp_mount``). For a durable, live catalogue backed
+by ``SqlStore``, see ``examples/dsp_store_catalogue/server.py``.
 """
 
 from httk.core import Dataset, DatasetDistribution
@@ -13,6 +16,7 @@ from httk.serve.dsp import (
     DspPublicationRecord,
     create_dsp_app,
 )
+from httk.serve.http import AnonymousSessions, create_anonymous_session_app
 
 PUBLISHER_ID = "https://provider.example/participants/provider"
 
@@ -41,11 +45,15 @@ config = DspProviderConfig(
     catalog_description="Two example JSON datasets.",
 )
 
+# Without an authenticator the provider would be catalogue-only: discovery and
+# the catalogue, but no negotiation or transfer.
+sessions = AnonymousSessions()
 provider = DspProvider(
     config,
     publications=(
         DspPublicationRecord(dataset=publication("structures", "Crystal structures")),
         DspPublicationRecord(dataset=publication("calculations", "Example calculations")),
     ),
+    authenticator=sessions,
 )
-app = create_dsp_app(provider)
+app = create_dsp_app(provider, endpoints={"session": create_anonymous_session_app(sessions)})

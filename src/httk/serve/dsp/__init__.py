@@ -1,6 +1,7 @@
 """Serve the DSP 2025-1 minimal public-catalogue profile."""
 
 from .api import create_dsp_app
+from .authentication import AuthenticatedParty, AuthenticationChallenge, ConsumerAuthenticator
 from .callbacks import CallbackSender, CallbackTransportError, DefaultCallbackSender, callback_url
 from .catalogue import (
     DCAT_MEDIA_TYPE,
@@ -44,6 +45,7 @@ from .models import (
     TransferRecord,
 )
 from .provider import DspProvider, UtcClock, UuidFactory
+from .state import TransitionRejected
 
 __all__ = [
     "DCAT_AP_3_0_1_PROFILE",
@@ -62,9 +64,12 @@ __all__ = [
     "IANA_MEDIA_TYPE_JSON",
     "SPDX_SHA256",
     "AgreementRecord",
+    "AuthenticatedParty",
+    "AuthenticationChallenge",
     "CallbackSender",
     "CallbackTransportError",
     "CatalogueProfile",
+    "ConsumerAuthenticator",
     "DataServiceProfile",
     "DatasetProfile",
     "DcatDataServiceProfile",
@@ -85,6 +90,7 @@ __all__ = [
     "NegotiationRecord",
     "OfferProfile",
     "TransferRecord",
+    "TransitionRejected",
     "UtcClock",
     "UuidFactory",
     "callback_url",

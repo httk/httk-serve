@@ -2,7 +2,13 @@ openapi: 3.1.0
 info:
   title: httk DSP provider control plane
   version: 2025-1
-  description: Provider-side DSP 2025-1 control-plane subset and local DCAT-AP projection.
+  description: >-
+    Provider-side DSP 2025-1 control-plane subset and local DCAT-AP projection. Every contract negotiation and
+    transfer operation requires exactly one Authorization header that the provider's consumer authenticator
+    accepts. A request that authenticates no party answers 401 (400 for a malformed authorization, such as more
+    than one Authorization header) with an RFC 6750 WWW-Authenticate challenge and the operation's error document;
+    an authenticated party addressing a process or agreement of another party, or an unknown one, gets 404 with
+    the operation's error document.
 paths:
   /.well-known/dspace-version:
     get:
@@ -84,6 +90,8 @@ paths:
             application/json:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-schema.json
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404':
           $ref: '#/components/responses/NegotiationError'
   /2025-1/negotiations/request:
@@ -98,8 +106,8 @@ paths:
             application/json:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-schema.json
-        '400':
-          $ref: '#/components/responses/NegotiationError'
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '502':
           $ref: '#/components/responses/NegotiationError'
   /2025-1/negotiations/{providerPid}/request:
@@ -111,7 +119,8 @@ paths:
         $ref: '#/components/requestBodies/ContractRequest'
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/NegotiationError'}
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/events:
     post:
@@ -126,7 +135,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-event-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/NegotiationError'}
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/agreement/verification:
     post:
@@ -141,7 +151,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/negotiation/contract-agreement-verification-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/NegotiationError'}
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
         '502': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/termination:
@@ -157,7 +168,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-termination-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/NegotiationError'}
+        '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/transfers/{providerPid}:
     get:
@@ -171,6 +183,8 @@ paths:
             application/json:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/transfer/transfer-process-schema.json
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/request:
     post:
@@ -188,7 +202,8 @@ paths:
             application/json:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/transfer/transfer-process-schema.json
-        '400': {$ref: '#/components/responses/TransferError'}
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
         '502': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/start:
@@ -204,7 +219,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/transfer/transfer-start-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/TransferError'}
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/suspension:
     post:
@@ -219,7 +235,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/transfer/transfer-suspension-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/TransferError'}
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/completion:
     post:
@@ -234,7 +251,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/transfer/transfer-completion-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/TransferError'}
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/termination:
     post:
@@ -249,7 +267,8 @@ paths:
               $ref: https://w3id.org/dspace/2025/1/transfer/transfer-termination-message-schema.json
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
-        '400': {$ref: '#/components/responses/TransferError'}
+        '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
 components:
   parameters:
@@ -280,3 +299,56 @@ components:
         application/json:
           schema:
             $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
+    NegotiationBadRequest:
+      description: >-
+        Invalid message, or an invalid_request authorization (for example more than one Authorization field), which
+        also carries an RFC 6750 challenge that does not depend on the addressed process.
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticateOnInvalidRequest'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
+    NegotiationUnauthenticated:
+      description: >-
+        No party authenticated: a missing, foreign-scheme, invalid or expired authorization. The RFC 6750 challenge
+        does not depend on the addressed process.
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticate'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
+    TransferBadRequest:
+      description: >-
+        Invalid message, or an invalid_request authorization (for example more than one Authorization field), which
+        also carries an RFC 6750 challenge that does not depend on the addressed process.
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticateOnInvalidRequest'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
+    TransferUnauthenticated:
+      description: >-
+        No party authenticated: a missing, foreign-scheme, invalid or expired authorization. The RFC 6750 challenge
+        does not depend on the addressed process.
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticate'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
+  headers:
+    WWWAuthenticate:
+      description: RFC 6750 challenge chosen by the provider's consumer authenticator.
+      required: true
+      schema: {type: string}
+    WWWAuthenticateOnInvalidRequest:
+      description: RFC 6750 challenge with error="invalid_request", present only for an invalid authorization.
+      required: false
+      schema: {type: string}

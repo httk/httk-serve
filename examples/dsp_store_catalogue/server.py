@@ -2,7 +2,9 @@
 
 This example needs ``httk-store[db]`` and assumes the application is deployed
 behind HTTPS at ``https://provider.example``.  The file routes are public: DSP
-negotiation advertises them but does not gate access to them.
+negotiation advertises them but does not gate access to them. Negotiation and
+transfer are bound to anonymous sessions, whose tokens a consumer obtains with
+``POST /dsp/session``.
 """
 
 import hashlib
@@ -23,7 +25,14 @@ from httk.serve.dsp import (
     DspPublicationRecord,
     create_dsp_app,
 )
-from httk.serve.http import create_file_map_app, jsonld_get_app
+from httk.serve.http import (
+    AnonymousSessions,
+    create_anonymous_session_app,
+    create_file_map_app,
+    jsonld_get_app,
+)
+
+HTTK_EXAMPLE_NO_AUTORUN = True
 
 HERE = Path(__file__).parent
 DATASET1 = HERE / "dataset1.csv"
@@ -106,8 +115,9 @@ config = DspProviderConfig(
 # DSP minimal uses the representation's EU file-type IRI as each transfer value, so
 # CSV and JSON deliberately negotiate different values.
 files_app = create_file_map_app({"/dataset1.csv": DATASET1, "/dataset2.json": DATASET2})
-provider = DspProvider(config, store=store)
-dsp_app = create_dsp_app(provider)
+sessions = AnonymousSessions()
+provider = DspProvider(config, store=store, authenticator=sessions)
+dsp_app = create_dsp_app(provider, endpoints={"session": create_anonymous_session_app(sessions)})
 dcat_ap_app = jsonld_get_app(
     provider.dcat_catalogue,
     media_type=f'application/ld+json; profile="{DCAT_AP_3_0_1_PROFILE}"',

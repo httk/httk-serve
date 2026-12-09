@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 import pytest
 from starlette.testclient import TestClient
-from test_dsp_config import config, publication
+from test_dsp_config import PartyAuthenticator, config, publication
 
 from httk.serve.dsp import (
     DSP_CONTEXT,
@@ -27,14 +27,18 @@ class VisiblePolicy:
     def __init__(self) -> None:
         self.delegate = MinimalDspCataloguePolicy()
         self.profile_builds = 0
+        self.dsp_conformant: list[bool] = []
 
     def build_profile(
         self,
         provider_config: DspProviderConfig,
         publications: tuple[DspPublicationRecord, ...],
+        *,
+        dsp_conformant: bool,
     ) -> CatalogueProfile:
         self.profile_builds += 1
-        return self.delegate.build_profile(provider_config, publications)
+        self.dsp_conformant.append(dsp_conformant)
+        return self.delegate.build_profile(provider_config, publications, dsp_conformant=dsp_conformant)
 
     def validate_catalogue_request(
         self,
@@ -102,6 +106,15 @@ def test_external_policy_owns_live_profiles_documents_and_http_representation() 
     assert response.json()["dct:title"] == "Policy-owned catalogue"
     assert dataset.json()["dct:title"] == "Policy-owned dataset"
     assert policy.profile_builds == 2
+    assert policy.dsp_conformant == [False, False]
+    identity_bound = DspProvider(
+        config(),
+        publications=(DspPublicationRecord(dataset=publication()),),
+        catalogue_policy=policy,
+        authenticator=PartyAuthenticator(),
+    )
+    assert identity_bound.dsp_dataset(publication().dataset.id)["dct:title"] == "Policy-owned dataset"
+    assert policy.dsp_conformant == [False, False, True]
 
 
 def test_policy_and_representation_contracts_reject_invalid_objects() -> None:

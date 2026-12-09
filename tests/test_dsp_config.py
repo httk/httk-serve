@@ -1,5 +1,9 @@
 """Shared fixtures and focused tests for the current DSP configuration API."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
 import pytest
 from httk.core import Dataset, DatasetDistribution, DatasetRecord, Service, ServiceRecord
 
@@ -48,6 +52,65 @@ def config(**changes: object) -> DspProviderConfig:
     }
     values.update(changes)
     return DspProviderConfig(**values)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True)
+class Party:
+    """An authenticated party as a test authenticator returns it."""
+
+    party: str
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Challenge:
+    """A fixed RFC 6750-shaped answer of the test authenticator."""
+
+    status_code: int
+    www_authenticate: str
+    code: str
+    reason: str
+
+
+class PartyAuthenticator:
+    """Minimal consumer authenticator: ``Party <name>`` authenticates ``urn:example:party:<name>``.
+
+    It stands in for a real authenticator wherever token handling does not
+    matter; the anonymous-session tests use :class:`httk.serve.http.AnonymousSessions`.
+    """
+
+    def __init__(self, expires_at: datetime | None = None) -> None:
+        self.expires_at = expires_at
+
+    @property
+    def auth(self) -> dict[str, str]:
+        return {"protocol": "urn:example:party-auth", "version": "1"}
+
+    def authenticate(self, authorization: str) -> Party | None:
+        scheme, _, name = authorization.partition(" ")
+        if scheme != "Party" or not name.isalnum():
+            return None
+        return Party(party(name), self.expires_at)
+
+    def challenge(self, authorizations: Sequence[str]) -> Challenge:
+        if len(authorizations) > 1:
+            return Challenge(400, 'Party realm="test", error="invalid_request"', "invalid_request", "one field")
+        return Challenge(401, 'Party realm="test"', "authentication-required", "authenticate as a party")
+
+
+def party(name: str) -> str:
+    """Return the party identifier the test authenticator assigns to ``name``."""
+    return f"urn:example:party:{name}"
+
+
+def as_party(name: str) -> dict[str, str]:
+    """Return the ``Authorization`` header authenticating ``name`` with :class:`PartyAuthenticator`."""
+    return {"Authorization": f"Party {name}"}
+
+
+def test_automatic_progression_is_a_provider_setting_not_configuration() -> None:
+    with pytest.raises(TypeError, match="automatic_progression"):
+        config(automatic_progression=False)
 
 
 def multi_config(*_datasets: DspDatasetPublication, **changes: object) -> DspProviderConfig:

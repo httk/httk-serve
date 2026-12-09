@@ -56,21 +56,49 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 27  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 41  # non-trivial and exact: pins the contract's declared error-status count too
 
-    # Known, deliberate hole: version_discovery declares NO error response at all, so
-    # the loop above contributes zero assertions for it. _error_kind("version_discovery")
-    # still returns "transfer" by fall-through (it matches neither the "catalog" nor the
-    # "negotiation" prefixes/exceptions in _error_kind). That mismatch is unreachable
-    # today because GET /.well-known/dspace-version takes no body and no parameters, so
-    # the adapter can never raise an OpenAPIRequestError for it and _schema_error() is
-    # never called with operation_id="version_discovery". Pinned deliberately so this
-    # known-but-unreachable inconsistency cannot silently grow reachable without this
-    # test forcing a decision.
+    # version_discovery declares NO error response at all, so the loop above contributes
+    # zero assertions for it. _error_kind classifies it with the catalogue operations,
+    # which also keeps the request scope from treating it as a process operation that
+    # needs an authenticated party.
     version_discovery = contract.operation("version_discovery")
     declared_error_statuses = [status for status in version_discovery.responses if status >= 400]
     assert declared_error_statuses == []
-    assert _error_kind("version_discovery") == "transfer"
+    assert _error_kind("version_discovery") == "catalog"
+
+
+def test_every_process_operation_declares_the_authentication_challenges() -> None:
+    """All 12 negotiation and transfer operations declare the gate's 400 and 401 answers."""
+    contract = dsp_contract()
+    process = [operation for operation in contract.operations if _error_kind(operation.operation_id) != "catalog"]
+    assert len(process) == 12
+    for operation in process:
+        kind = _error_kind(operation.operation_id)
+        # The creation path skips the ownership check, so negotiation_request has no 404;
+        # transfer_request has one, for an unknown or foreign agreement.
+        statuses = (400, 401) if operation.operation_id == "negotiation_request" else (400, 401, 404)
+        assert operation.operation_id != "negotiation_request" or operation.response_contracts(404) == ()
+        for status in statuses:
+            assert {_schema_kind(schema_id) for _media, schema_id in operation.response_contracts(status)} == {kind}, (
+                operation.operation_id,
+                status,
+            )
+    for operation in contract.operations:
+        if _error_kind(operation.operation_id) == "catalog":
+            assert operation.response_contracts(401) == ()
+    document = contract.document()
+    components = document["components"]["responses"]
+    for name in (
+        "NegotiationBadRequest",
+        "NegotiationUnauthenticated",
+        "TransferBadRequest",
+        "TransferUnauthenticated",
+    ):
+        assert set(components[name]["headers"]) == {"WWW-Authenticate"}
+    headers = document["components"]["headers"]
+    assert headers["WWWAuthenticate"]["required"] is True
+    assert headers["WWWAuthenticateOnInvalidRequest"]["required"] is False
 
 
 def test_success_status_pins_the_dsp_mandated_201_and_200_statuses() -> None:
@@ -219,12 +247,14 @@ def test_every_raisable_protocol_error_pair_is_declared() -> None:
         "kind (e.g. a `kind` variable) alongside a literal status, confirming the status-only "
         "recovery path is exercised"
     )
-    # Pinned exactly: today every DspProtocolError(...) call site under httk.serve.dsp
-    # supplies at least a literal status, even where the kind is a runtime variable, so
-    # nothing is currently fully unchecked. If a call site is ever added whose status is
-    # ALSO computed at runtime, this assertion fails and forces a decision about how to
-    # check it, rather than letting it silently join an unbounded, unchecked pile.
-    assert fully_skipped == 0
+    # Pinned exactly: every DspProtocolError(...) call site under httk.serve.dsp supplies
+    # at least a literal status, even where the kind is a runtime variable, except the one
+    # in errors.authentication_failed. Its status is the consumer authenticator's answer,
+    # which the gate admits only as 400 or 401 (see the test below), and every process
+    # operation declares both. If another call site whose status is computed at runtime is
+    # ever added, this assertion fails and forces a decision about how to check it, rather
+    # than letting it silently join an unbounded, unchecked pile.
+    assert fully_skipped == 1
 
     contract = dsp_contract()
     declared: set[tuple[str, int]] = set()

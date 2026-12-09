@@ -7,6 +7,14 @@ from dataclasses import replace
 from .models import AgreementRecord, DeliveryStatus, NegotiationRecord, TransferRecord
 
 
+class TransitionRejected(RuntimeError):
+    """Report that a process is not in a state that admits the requested transition.
+
+    The process may have a callback pending, be out of sync, or be in a state
+    outside the transition's expected states.
+    """
+
+
 class DspState:
     """Own immutable DSP process snapshots behind one asynchronous lock.
 
@@ -20,6 +28,8 @@ class DspState:
         self._lock = asyncio.Lock()
         self._negotiations: dict[str, NegotiationRecord] = {}
         self._transfers: dict[str, TransferRecord] = {}
+        self._transfers_by_consumer: dict[tuple[str, str], str] = {}
+        self._agreements: dict[tuple[str, str], str] = {}
         self._next_token = 0
 
     async def create_negotiation(self, record: NegotiationRecord) -> NegotiationRecord:
@@ -35,70 +45,52 @@ class DspState:
             self._negotiations[record.provider_pid] = record
             return record
 
-    async def create_transfer(self, record: TransferRecord) -> TransferRecord:
-        """Store a new transfer process.
-
-        :param record: Initial transfer record to store.
-        :return: Stored immutable snapshot.
-        :raises ValueError: If its provider process identifier already exists.
-        """
-        async with self._lock:
-            if record.provider_pid in self._transfers:
-                raise ValueError("transfer providerPid already exists")
-            self._transfers[record.provider_pid] = record
-            return record
-
-    async def create_or_transfer_for_consumer(self, record: TransferRecord) -> tuple[TransferRecord, bool]:
-        """Atomically create a transfer or recover one with the same consumer PID.
-
-        :param record: Candidate initial transfer record.
-        :return: ``(record, True)`` when stored, otherwise the existing record
-            and ``False``.
-        :raises ValueError: If its provider process identifier already exists.
-        """
-        async with self._lock:
-            existing = next(
-                (candidate for candidate in self._transfers.values() if candidate.consumer_pid == record.consumer_pid),
-                None,
-            )
-            if existing is not None:
-                return existing, False
-            if record.provider_pid in self._transfers:
-                raise ValueError("transfer providerPid already exists")
-            self._transfers[record.provider_pid] = record
-            return record, True
-
     async def get_or_create_transfer_for_consumer(
         self,
+        consumer: str,
         consumer_pid: str,
         create: Callable[[], TransferRecord],
     ) -> tuple[TransferRecord, bool]:
-        """Atomically recover or construct one transfer for a consumer process ID.
+        """Atomically recover or construct one transfer for a party's consumer process ID.
 
-        ``create`` runs only when no existing consumer process is found and is
-        called while the lock is held. It must perform no I/O; this lets callers
-        defer ID allocation until an idempotent retry is known to be new.
+        This is the only way a transfer is stored. Recovery is scoped to the
+        party: two parties using the same consumer process identifier never see
+        each other's transfer. ``create`` runs only when no existing process is
+        found and is called while the lock is held. It must perform no I/O; this
+        lets callers defer ID allocation until an idempotent retry is known to be
+        new.
 
+        :param consumer: Authenticated party identifier owning the transfer.
         :param consumer_pid: Consumer transfer-process identifier to recover.
         :param create: Zero-argument constructor for a new immutable record.
         :return: ``(record, True)`` when stored, otherwise the existing record
             and ``False``.
-        :raises ValueError: If the constructed record conflicts or uses a different consumer PID.
+        :raises ValueError: If the constructed record conflicts or uses a different
+            party or consumer PID.
         """
         async with self._lock:
-            existing = next(
-                (candidate for candidate in self._transfers.values() if candidate.consumer_pid == consumer_pid),
-                None,
-            )
+            existing = self._transfers_by_consumer.get((consumer, consumer_pid))
             if existing is not None:
-                return existing, False
+                return self._transfers[existing], False
             record = create()
-            if record.consumer_pid != consumer_pid:
-                raise ValueError("constructed transfer consumerPid does not match the requested consumerPid")
+            if record.consumer != consumer or record.consumer_pid != consumer_pid:
+                raise ValueError("constructed transfer does not match the requested party and consumerPid")
             if record.provider_pid in self._transfers:
                 raise ValueError("transfer providerPid already exists")
             self._transfers[record.provider_pid] = record
+            self._transfers_by_consumer[(consumer, consumer_pid)] = record.provider_pid
             return record, True
+
+    async def transfer_for_consumer(self, consumer: str, consumer_pid: str) -> TransferRecord | None:
+        """Return a party's transfer identified by its consumer process ID.
+
+        :param consumer: Authenticated party identifier owning the transfer.
+        :param consumer_pid: Consumer transfer-process identifier.
+        :return: Current immutable snapshot, or ``None`` when the party has none.
+        """
+        async with self._lock:
+            provider_pid = self._transfers_by_consumer.get((consumer, consumer_pid))
+            return None if provider_pid is None else self._transfers[provider_pid]
 
     async def negotiation(self, provider_pid: str) -> NegotiationRecord:
         """Return one negotiation snapshot.
@@ -120,39 +112,25 @@ class DspState:
         async with self._lock:
             return self._transfers[provider_pid]
 
-    async def transfer_for_consumer(self, consumer_pid: str) -> TransferRecord | None:
-        """Return an existing transfer identified by its consumer process ID.
+    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
+        """Return a party's acknowledged agreement and its negotiation state.
 
-        :param consumer_pid: Consumer transfer-process identifier to find.
-        :return: Matching immutable snapshot, or ``None`` when absent.
-        """
-        async with self._lock:
-            return next((record for record in self._transfers.values() if record.consumer_pid == consumer_pid), None)
+        Agreements are indexed by the party that negotiated them, so another
+        party's agreement is indistinguishable from an unknown one.
 
-    async def finalized_agreement(self, agreement_id: str) -> AgreementRecord | None:
-        """Return an agreement only if its negotiation has reached ``FINALIZED``.
-
+        :param consumer: Authenticated party identifier the agreement was made with.
         :param agreement_id: Agreement identifier to resolve.
-        :return: Finalized agreement record, or ``None`` when unavailable.
+        :return: Agreement record paired with its negotiation's current state, or
+            ``None`` when the party has no such agreement.
         """
         async with self._lock:
-            for record in self._negotiations.values():
-                if record.state == "FINALIZED" and record.agreement is not None and record.agreement.id == agreement_id:
-                    return record.agreement
-        return None
-
-    async def agreement(self, agreement_id: str) -> tuple[AgreementRecord, str] | None:
-        """Return an agreement and its negotiation state regardless of finalization.
-
-        :param agreement_id: Agreement identifier to resolve.
-        :return: Agreement record paired with its current negotiation state, or
-            ``None`` when no process owns the identifier.
-        """
-        async with self._lock:
-            for record in self._negotiations.values():
-                if record.agreement is not None and record.agreement.id == agreement_id:
-                    return record.agreement, record.state
-        return None
+            provider_pid = self._agreements.get((consumer, agreement_id))
+            if provider_pid is None:
+                return None
+            record = self._negotiations[provider_pid]
+            if record.agreement is None or record.agreement.id != agreement_id:
+                return None
+            return record.agreement, record.state
 
     async def reserve_negotiation(
         self,
@@ -168,7 +146,7 @@ class DspState:
         :param transition: Descriptive local transition name.
         :return: Pre-transition snapshot and unique reservation token.
         :raises KeyError: If no such process exists.
-        :raises RuntimeError: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
         async with self._lock:
             record = self._negotiations[provider_pid]
@@ -197,7 +175,7 @@ class DspState:
         :param transition: Descriptive local transition name.
         :return: Pre-transition snapshot and unique reservation token.
         :raises KeyError: If no such process exists.
-        :raises RuntimeError: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
         async with self._lock:
             record = self._transfers[provider_pid]
@@ -239,6 +217,8 @@ class DspState:
                 pending_transition=None,
                 delivery=DeliveryStatus(),
             )
+            if agreement is not None:
+                self._agreements[(record.consumer, agreement.id)] = provider_pid
             return True
 
     async def commit_transfer(self, provider_pid: str, token: str, *, state: str) -> bool:
@@ -299,16 +279,25 @@ class DspState:
             return True
 
     async def receive_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        check: Callable[[NegotiationRecord], None] | None = None,
     ) -> NegotiationRecord:
         """Commit an inbound negotiation transition atomically.
 
         :param provider_pid: Provider process identifier to update.
         :param expected_states: States from which the inbound transition is valid.
         :param state: Newly received DSP state.
+        :param check: Optional validation of the current snapshot, run under the
+            lock after the transition is known to be valid; any exception it raises
+            propagates and leaves the process unchanged. It blocks every other
+            state operation while it runs, so it must be brief.
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
-        :raises RuntimeError: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
         async with self._lock:
             record = self._negotiations[provider_pid]
@@ -319,6 +308,8 @@ class DspState:
                 expected_states,
                 allow_out_of_sync=state == "TERMINATED",
             )
+            if check is not None:
+                check(record)
             updated = replace(
                 record, state=state, delivery=DeliveryStatus() if state == "TERMINATED" else record.delivery
             )
@@ -335,7 +326,7 @@ class DspState:
         :param state: Newly received DSP state.
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
-        :raises RuntimeError: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
         async with self._lock:
             record = self._transfers[provider_pid]
@@ -368,11 +359,11 @@ class DspState:
     ) -> None:
         """Raise a stable local failure for pending or illegal transitions."""
         if pending is not None:
-            raise RuntimeError("a callback transition is already pending")
+            raise TransitionRejected("a callback transition is already pending")
         if delivery.out_of_sync and not allow_out_of_sync:
-            raise RuntimeError("process is out of sync; termination is required")
+            raise TransitionRejected("process is out of sync; termination is required")
         if state not in expected_states:
-            raise RuntimeError(f"transition is invalid from state {state}")
+            raise TransitionRejected(f"transition is invalid from state {state}")
 
 
-__all__ = ["DspState"]
+__all__ = ["DspState", "TransitionRejected"]

@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
-from test_dsp_config import config, publication
+from test_dsp_config import PartyAuthenticator, config, party, publication
 
 from httk.serve.dsp import DSP_CONTEXT, DspProtocolError, DspProvider, DspPublicationRecord
 
@@ -16,6 +16,9 @@ class Sender:
     async def __call__(self, url: str, document: dict[str, object]) -> int:
         self.calls.append((url, document))
         return 204
+
+
+ALICE = party("alice")
 
 
 def offer(pub) -> dict[str, object]:
@@ -36,8 +39,10 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
         first, second = publication("one"), publication("two")
         sender = Sender()
         provider = DspProvider(
-            config(automatic_progression=False),
+            config(),
             publications=tuple(DspPublicationRecord(dataset=item) for item in (first, second)),
+            authenticator=PartyAuthenticator(),
+            automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation", "agreement", "transfer"]).__next__,
             utc_clock=lambda: datetime(2026, 8, 14, tzinfo=UTC),
@@ -48,7 +53,8 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
                 consumerPid="consumer",
                 callbackAddress="https://consumer.example/callback",
                 offer=offer(second),
-            )
+            ),
+            consumer=ALICE,
         )
         negotiation_pid = str(negotiation["providerPid"])
         await provider.send_agreement(negotiation_pid)
@@ -59,6 +65,7 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
                 providerPid=negotiation_pid,
                 consumerPid="consumer",
             ),
+            consumer=ALICE,
         )
         await provider.finalize_negotiation(negotiation_pid)
 
@@ -70,7 +77,7 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
             format="https://schemas.httk.org/dsp/2025-1/transfer/HttpData-PULL",
         )
         with pytest.raises(DspProtocolError, match="format"):
-            await provider.request_transfer(wrong)
+            await provider.request_transfer(wrong, consumer=ALICE)
 
         transfer = await provider.request_transfer(
             message(
@@ -79,7 +86,8 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
                 callbackAddress="https://consumer.example/callback",
                 agreementId="urn:uuid:agreement",
                 format=second.file_format,
-            )
+            ),
+            consumer=ALICE,
         )
         await provider.start_transfer(str(transfer["providerPid"]))
         assert sender.calls[-1][1]["dataAddress"] == {

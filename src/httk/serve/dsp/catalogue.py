@@ -82,8 +82,15 @@ class DspCataloguePolicy(Protocol):
         self,
         config: DspProviderConfig,
         publications: tuple[DspPublicationRecord, ...],
+        *,
+        dsp_conformant: bool,
     ) -> CatalogueProfile:
-        """Build and validate one immutable live catalogue snapshot."""
+        """Build and validate one immutable live catalogue snapshot.
+
+        ``dsp_conformant`` is true when the provider serves identity-bound
+        negotiation and transfer, so that its access service may claim the DSP
+        specification; a catalogue-only provider passes false.
+        """
         ...
 
     def validate_catalogue_request(
@@ -128,8 +135,15 @@ class MinimalDspCataloguePolicy:
         self,
         config: DspProviderConfig,
         publications: tuple[DspPublicationRecord, ...],
+        *,
+        dsp_conformant: bool,
     ) -> CatalogueProfile:
-        """Build and cross-validate the built-in immutable snapshot."""
+        """Build and cross-validate the built-in immutable snapshot.
+
+        The access service conforms to ``config.dsp_profile``, and also to
+        :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION` when
+        ``dsp_conformant`` is true.
+        """
         declarations = tuple(item.dataset for item in publications if item.dataset is not None)
         services = tuple(item.service for item in publications if item.service is not None)
         if not declarations:
@@ -149,7 +163,9 @@ class MinimalDspCataloguePolicy:
                 label = "dataset IDs" if attribute == "id" else attribute.replace("_", " ") + "s"
                 raise ValueError(f"{label} must be unique within the catalogue")
         dataset_ids = tuple(publication.dataset.id for publication in declarations)
-        service_conformance = [config.dsp_profile, DSP_2025_1_SPECIFICATION]
+        service_conformance = [config.dsp_profile]
+        if dsp_conformant:
+            service_conformance.append(DSP_2025_1_SPECIFICATION)
         if config.dcat_ap_content_negotiation:
             service_conformance.extend((config.dcat_ap_content_negotiation_profile, DCAT_AP_3_0_1_PROFILE))
         data_service = DataServiceProfile(

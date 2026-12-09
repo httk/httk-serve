@@ -281,7 +281,6 @@ class DspProviderConfig:
     catalog_title: str
     catalog_description: str
     dsp_mount: str = "/dsp"
-    automatic_progression: bool = True
     dcat_ap_content_negotiation: bool = False
     dsp_profile: str = DSP_MINIMAL_PROFILE
     dcat_ap_profile: str = DCAT_AP_MINIMAL_PROFILE
@@ -296,8 +295,6 @@ class DspProviderConfig:
             object.__setattr__(self, name, _nonempty(name, getattr(self, name)))
         for name in ("dsp_profile", "dcat_ap_profile", "dcat_ap_content_negotiation_profile"):
             object.__setattr__(self, name, _absolute_iri(name, getattr(self, name)))
-        if not isinstance(self.automatic_progression, bool):
-            raise TypeError("automatic_progression must be a bool")
         if not isinstance(self.dcat_ap_content_negotiation, bool):
             raise TypeError("dcat_ap_content_negotiation must be a bool")
 

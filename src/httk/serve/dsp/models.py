@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 from httk.core import Dataset
@@ -144,7 +145,8 @@ class AgreementRecord:
     :param policy: Immutable agreement policy JSON.
     :param target: Dataset identifier covered by the agreement.
     :param assigner: Provider participant identifier.
-    :param assignee: Consumer participant identifier.
+    :param assignee: Authenticated identifier of the consumer party that
+        negotiated the agreement.
     :param timestamp: UTC XML Schema date-time at which the agreement was created.
     """
 
@@ -165,6 +167,10 @@ class NegotiationRecord:
     :param callback_address: Consumer callback base URL.
     :param state: Last state acknowledged by both protocol processing and callback delivery.
     :param policy: Immutable message offer accepted for the negotiation.
+    :param consumer: Authenticated identifier of the party that requested the
+        negotiation and owns it.
+    :param consumer_expires_at: Aware time from which ``consumer`` can no longer
+        authenticate, or ``None`` if it never expires.
     :param agreement: Created agreement after an agreement callback is acknowledged.
     :param pending_transition: Reserved transition token, if a callback is currently in flight.
     :param delivery: Local delivery health for the latest callback.
@@ -175,6 +181,8 @@ class NegotiationRecord:
     callback_address: str
     state: str
     policy: Mapping[str, FrozenJsonValue]
+    consumer: str
+    consumer_expires_at: datetime | None
     agreement: AgreementRecord | None = None
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
@@ -190,6 +198,10 @@ class TransferRecord:
     :param agreement_id: Finalized agreement authorizing this transfer.
     :param format: Requested transfer format.
     :param state: Last state acknowledged by both protocol processing and callback delivery.
+    :param consumer: Authenticated identifier of the party that requested the
+        transfer and owns it, the ``assignee`` of its agreement.
+    :param consumer_expires_at: Aware time from which ``consumer`` can no longer
+        authenticate, or ``None`` if it never expires.
     :param pending_transition: Reserved transition token, if a callback is currently in flight.
     :param delivery: Local delivery health for the latest callback.
     """
@@ -200,6 +212,8 @@ class TransferRecord:
     agreement_id: str
     format: str
     state: str
+    consumer: str
+    consumer_expires_at: datetime | None
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
 
@@ -226,7 +240,7 @@ class DspProtocolError(Exception):
         consumer_pid: str | None = None,
     ) -> None:
         super().__init__(detail)
-        self.kind = kind
+        self.kind: ErrorKind = kind
         self.status_code = status_code
         self.detail = detail
         self.code = code
@@ -238,23 +252,49 @@ class DspProtocolError(Exception):
 
         :return: Error document for the exception's DSP area.
         """
-        type_name = {
-            "catalog": "CatalogError",
-            "negotiation": "ContractNegotiationError",
-            "transfer": "TransferError",
-        }[self.kind]
-        document: dict[str, JsonValue] = {
-            "@context": [DSP_CONTEXT],
-            "@type": type_name,
-            "reason": [self.detail],
-        }
-        if self.code is not None:
-            document["code"] = self.code
-        if self.provider_pid is not None:
-            document["providerPid"] = self.provider_pid
-        if self.consumer_pid is not None:
-            document["consumerPid"] = self.consumer_pid
-        return document
+        return error_document(
+            self.kind,
+            self.detail,
+            code=self.code,
+            provider_pid=self.provider_pid,
+            consumer_pid=self.consumer_pid,
+        )
+
+
+def error_document(
+    kind: ErrorKind,
+    reason: str,
+    *,
+    code: str | None = None,
+    provider_pid: str | None = None,
+    consumer_pid: str | None = None,
+) -> dict[str, JsonValue]:
+    """Build the official DSP JSON error document of one area.
+
+    :param kind: DSP area whose error document is built.
+    :param reason: Safe human-readable failure reason.
+    :param code: Optional machine-readable DSP error code.
+    :param provider_pid: Provider process identifier, when one is included.
+    :param consumer_pid: Consumer process identifier, when one is included.
+    :return: Fresh error document.
+    """
+    type_name = {
+        "catalog": "CatalogError",
+        "negotiation": "ContractNegotiationError",
+        "transfer": "TransferError",
+    }[kind]
+    document: dict[str, JsonValue] = {
+        "@context": [DSP_CONTEXT],
+        "@type": type_name,
+        "reason": [reason],
+    }
+    if code is not None:
+        document["code"] = code
+    if provider_pid is not None:
+        document["providerPid"] = provider_pid
+    if consumer_pid is not None:
+        document["consumerPid"] = consumer_pid
+    return document
 
 
 class DspTransitionSuperseded(RuntimeError):
@@ -285,6 +325,7 @@ __all__ = [
     "NegotiationRecord",
     "OfferProfile",
     "TransferRecord",
+    "error_document",
     "freeze_json",
     "thaw_json",
 ]

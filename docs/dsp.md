@@ -4,7 +4,9 @@
 Publications can be declared inline or stored under the non-OPTIMADE
 `DspPublicationEntry` family. Negotiation and transfer state remains in
 memory, while every catalogue request reads a fresh snapshot from the
-caller-owned store.
+caller-owned store. A provider is either catalogue-only or, given a consumer
+authenticator, also negotiates and transfers on behalf of authenticated
+parties; see [Provider modes and consumer identity](#provider-modes-and-consumer-identity).
 
 Official DSP discovery uses:
 
@@ -83,6 +85,95 @@ publishers are rejected when a snapshot is built. For fixed declarations, use
 `DspProvider(config, publications=(DspPublicationRecord(dataset=publication),))`;
 exactly one source is required.
 
+## Provider modes and consumer identity
+
+`DspProvider` runs in one of two modes, selected by its `authenticator`
+argument:
+
+- **Catalogue-only** (no authenticator). The application serves version
+  discovery, catalogue requests and dataset requests. Every negotiation and
+  transfer path answers the DSP `404` error document without any lookup, the
+  access service conforms only to `config.dsp_profile` (it does not claim
+  `DSP_2025_1_SPECIFICATION`, since negotiation and transfer are not served),
+  the version entry carries no `auth` object, and the Python negotiation and
+  transfer methods raise `RuntimeError`.
+- **Provider** (authenticator given). Every negotiation, agreement and transfer
+  is bound to the party the authenticator identifies from the request's
+  `Authorization` header. The access service also claims
+  `DSP_2025_1_SPECIFICATION`, and the version entry carries the
+  authenticator's `auth` object.
+
+An authenticator is any object with an `auth` mapping and `authenticate` and
+`challenge` methods (the structural `ConsumerAuthenticator` protocol).
+`httk.serve.http.AnonymousSessions` is one; see
+[Anonymous sessions](http/sessions.md). Its protocol places the token endpoint
+at `POST <DSP root>/session`, which `create_dsp_app` serves through its
+`endpoints` argument:
+
+```python
+from httk.serve.dsp import DspProvider, create_dsp_app
+from httk.serve.http import AnonymousSessions, create_anonymous_session_app
+
+sessions = AnonymousSessions()
+provider = DspProvider(config, store=store, authenticator=sessions)
+app = create_dsp_app(provider, endpoints={"session": create_anonymous_session_app(sessions)})
+```
+
+Each `endpoints` key is one route-relative path segment below the DSP root
+(not `.well-known`, not the DSP version, without `/` or control characters),
+and its application is served at exactly that path, ahead of authentication and
+DSP routing. Any other path, including `session/`, stays DSP's.
+
+In provider mode, the HTTP application authenticates every negotiation and
+transfer request before anything about the addressed process is looked up:
+
+- The request must carry exactly one `Authorization` field that the
+  authenticator accepts. Otherwise it answers as the authenticator's
+  `challenge` says: `401`, or `400` for a malformed request such as two
+  `Authorization` fields, with an RFC 6750 `WWW-Authenticate` challenge. The
+  answer depends only on the authorization and the route.
+- An authenticated party that addresses a process it does not own gets the
+  same `404` document as for an unknown process, before the method or body is
+  examined. Only the two creation paths, `negotiations/request` and
+  `transfers/request`, skip this check. A transfer request under another
+  party's agreement also answers `404`, indistinguishable from an unknown
+  agreement.
+- Every DSP answer on a negotiation or transfer path, success or error,
+  carries `Cache-Control: no-store`. The exception, for now, is the plain
+  internal error that answers a misbehaving authenticator (a malformed party or
+  challenge).
+
+DSP 2025-1 requires `404` when "the client is not authorized". `httk.serve.dsp`
+reads that as covering authorization, which processes an identified party may
+reach, and answers authentication failures with RFC 6750 `401` and `400`
+instead, so that a client can tell a missing or expired token from a foreign
+process. The `401` and `400` bodies are still schema-valid DSP error documents
+of the addressed area, with an empty `consumerPid`, and the packaged OpenAPI
+contract declares them on all twelve negotiation and transfer operations. The
+Eclipse DSP TCK does not exercise this path.
+
+An agreement's `assignee` is the authenticated party, and a negotiation or
+transfer belongs to the party that created it; `NegotiationRecord.consumer`
+and `TransferRecord.consumer` record it, together with the party's
+authentication expiry. Transfer requests are idempotent per party: repeating
+a request with the same party and `consumerPid` returns the original transfer,
+a reuse with a different agreement, callback or format answers
+`400 duplicate-process`, and other parties' `consumerPid` values are never
+considered. The Python process methods take the party as `consumer=` (and
+`consumer_expires_at=` on the two creation methods), so an application that
+drives the provider directly binds processes the same way.
+
+Provider transitions (agreement, finalization, transfer start) run
+automatically after each accepted request while the public, mutable
+`automatic_progression` attribute is true (the constructor default). Set it to
+false to drive them through `send_agreement`, `finalize_negotiation`,
+`start_transfer` and the other provider methods. When the offered dataset has
+left the catalogue, `send_agreement` terminates the negotiation with code
+`invalid-offer`, and agreement verification answers `invalid-agreement`; a
+publication source without any dataset counts as having withdrawn them all.
+Rejected state transitions raise `TransitionRejected` inside the state
+repository and answer `400 invalid-transition` over HTTP.
+
 ## Replaceable catalogue policy
 
 `DspProvider` keeps storage access, DSP message validation, negotiation and
@@ -102,7 +193,8 @@ provider = DspProvider(
 ```
 
 The policy receives the current `DspPublicationRecord` values whenever a live
-snapshot is requested. It builds the public `CatalogueProfile`, validates
+snapshot is requested, together with `dsp_conformant`, which is true for an
+identity-bound provider whose access service may claim the DSP specification. It builds the public `CatalogueProfile`, validates
 profile-specific catalogue-request constraints, serializes catalogues,
 datasets, and offers, and selects the ordinary or alternate catalogue
 representation. `DspCatalogueRepresentation` carries the selected media type,
@@ -142,5 +234,6 @@ distribution.
 
 The package vendors pinned DSP schemas, DCAT-AP 3.0.1 SHACL material, EU
 CSV/JSON vocabulary concepts, and the SPDX ontology with provenance and
-integrity hashes. The complete runnable example is in
-`examples/dsp_store_catalogue/`.
+integrity hashes. The complete runnable examples are
+`examples/dsp_provider.py` and `examples/dsp_store_catalogue/`, both serving
+anonymous sessions at `/dsp/session`.
