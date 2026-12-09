@@ -83,8 +83,16 @@ class DistributionProfile:
 
     :param id: Stable distribution identifier.
     :param format: DSP transfer format advertised for the distribution.
+    :param file_format: EU file-type IRI serialized as ``dct:format``.
+    :param media_type: IANA media-type IRI serialized as ``dcat:mediaType``.
     :param access_url: HTTPS URL from which data are pulled.
     :param data_service: Embedded service description for DSP catalogue output.
+    :param download_url: Required keyword: the direct download URL, or
+        ``None`` for a protected distribution obtained only through a transfer
+        at this provider, whose own data plane serves ``access_url`` to the
+        transfer's credential.
+    :param byte_size: Optional publisher-supplied size in bytes.
+    :param sha256: Optional publisher-supplied lowercase hexadecimal SHA-256 checksum.
     """
 
     id: str
@@ -93,6 +101,7 @@ class DistributionProfile:
     media_type: str
     access_url: str
     data_service: DataServiceProfile
+    download_url: str | None = field(kw_only=True)
     byte_size: int | None = None
     sha256: str | None = None
 
@@ -202,6 +211,12 @@ class TransferRecord:
         transfer and owns it, the ``assignee`` of its agreement.
     :param consumer_expires_at: Aware time from which ``consumer`` can no longer
         authenticate, or ``None`` if it never expires.
+    :param data_credential_sha256: SHA-256 hex digest of the data credential
+        of the latest acknowledged provider start of a transfer of a protected
+        dataset, or ``None``; credentials themselves are never stored.
+    :param pending_data_credential_sha256: SHA-256 hex digest of the data
+        credential carried by a provider start still being delivered, or ``None``.
+    :param data_credential_reservation: Reservation token of that start, or ``None``.
     :param pending_transition: Reserved transition token, if a callback is currently in flight.
     :param delivery: Local delivery health for the latest callback.
     """
@@ -214,6 +229,9 @@ class TransferRecord:
     state: str
     consumer: str
     consumer_expires_at: datetime | None
+    data_credential_sha256: str | None = None
+    pending_data_credential_sha256: str | None = None
+    data_credential_reservation: str | None = None
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
 

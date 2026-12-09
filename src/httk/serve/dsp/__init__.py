@@ -29,6 +29,7 @@ from .config import (
     DspPublicationEntry,
     DspPublicationRecord,
 )
+from .data_plane import DATA_PLANE_REALM, create_data_plane_app
 from .models import (
     AgreementRecord,
     CatalogueProfile,
@@ -48,6 +49,7 @@ from .provider import DspProvider, UtcClock, UuidFactory
 from .state import TransitionRejected
 
 __all__ = [
+    "DATA_PLANE_REALM",
     "DCAT_AP_3_0_1_PROFILE",
     "DCAT_AP_MINIMAL_CONTENT_NEGOTIATION",
     "DCAT_AP_MINIMAL_PROFILE",
@@ -94,5 +96,6 @@ __all__ = [
     "UtcClock",
     "UuidFactory",
     "callback_url",
+    "create_data_plane_app",
     "create_dsp_app",
 ]

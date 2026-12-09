@@ -48,7 +48,7 @@
       "type": "object",
       "required": [
         "@id", "@type", "format", "dct:format", "dcat:accessURL",
-        "dcat:downloadURL", "dcat:mediaType", "accessService"
+        "dcat:mediaType", "accessService"
       ],
       "properties": {
         "@id": {"$ref": "#/$defs/iri"},

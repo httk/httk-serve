@@ -637,13 +637,15 @@ def test_transfers_are_bound_to_the_agreements_session() -> None:
         second = harness.transfer(bob, bobs, "1")
         assert first.status_code == second.status_code == 201
         assert first.json()["providerPid"] != second.json()["providerPid"]
-        # An identical retry by the same session recovers its original process; another session's
-        # transfer with the same consumerPid is never recovered.
+        # An identical retry by the same session recovers its original process and repeats its start;
+        # another session's transfer with the same consumerPid is never recovered.
         callbacks = len(harness.callbacks)
         retry = harness.transfer(alice, alices, "1")
         assert retry.status_code == 201
         assert retry.json() == {**first.json(), "state": "STARTED"}
-        assert len(harness.callbacks) == callbacks
+        assert len(harness.callbacks) == callbacks + 1
+        assert harness.callbacks[-1][1]["@type"] == "TransferStartMessage"
+        assert harness.callbacks[-1][1]["providerPid"] == first.json()["providerPid"]
         assert harness.transfer(bob, alices, "2").status_code == 404
         # Reusing one's own consumerPid for different values is a conflicting duplicate.
         _again, alices_second = harness.finalize(alice, "c2")

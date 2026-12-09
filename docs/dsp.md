@@ -195,6 +195,137 @@ publication source without any dataset counts as having withdrawn them all.
 Rejected state transitions raise `TransitionRejected` inside the state
 repository and answer `400 invalid-transition` over HTTP.
 
+An identical repeated transfer request (same party, `consumerPid`, agreement,
+callback and format) answers `201` with the transfer's current state. With
+automatic progression it also repeats the provider's start, which the
+consumer may have lost (DSP 2025-1 asks a provider to answer a repeated
+request as the first one): a transfer still `REQUESTED` is started, and a
+`STARTED` one gets its `TransferStartMessage` again, built from the live
+catalogue as `start_transfer` builds it. For a protected dataset the repeated
+start carries a new data credential that replaces the previous one once the
+consumer acknowledges it; until then both are accepted. The repeated start is
+not a transition: when the consumer refuses it (for instance because it has
+already received the start and only lost the `201`) or cannot be reached, the
+failure is logged at `INFO`, the transfer stays `STARTED` and in sync, the
+previous credential stays valid and the new one is dropped. A
+repeated request for a transfer that is `SUSPENDED`, `COMPLETED`, `TERMINATED`
+or out of sync is only answered: it still gets `201` with the transfer's
+document, and nothing is sent.
+
+## Protected datasets and the data plane
+
+A dataset can be obtainable only through a transfer at this provider: publish
+it with `access_service_id` set to the provider's own `service_id`, and with
+an `access_url` at which the provider's data plane serves its file. Its
+distribution then has no `dcat:downloadURL`, only that `dcat:accessURL`, and
+the provider's access service lists it in `dcat:servesDataset` like every
+dataset served here. Only a provider with an authenticator accepts such a
+publication, its media type must be an IANA media-type IRI
+(`https://www.iana.org/assignments/media-types/<type>/<subtype>`), and another
+`access_service_id` is not supported; each of these fails the catalogue
+snapshot with `ValueError`. A published catalogue service without explicit
+`serves_dataset_ids` serves only the directly downloadable datasets. The
+catalogue service that qualifies for `dcat_ap_content_negotiation` must still
+serve every catalogue dataset, so with protected datasets it lists them all
+explicitly in `serves_dataset_ids`.
+
+`access_service_id` is a new field of the stored publication record. A
+publication store saved before it refuses to reopen, also with
+`upgrade=True`, and must be rebuilt from its publications: the store accepts
+an added field as an upgrade only when it is excluded from content identity
+(`IdentitySkip` or `IdentitySkipWhenNone`), and `access_service_id`
+deliberately takes part in it, since a protected and a plain publication of
+one dataset are different content that skipping it would merge.
+
+```python
+from pathlib import Path
+
+from httk.serve import ASGIAppMount, compose_asgi_apps
+from httk.serve.dsp import DspDatasetPublication, create_data_plane_app
+
+secret = DspDatasetPublication(
+    dataset=Dataset(
+        id="https://provider.example/datasets/secret",
+        title="Negotiated-access dataset",
+        description="Obtained only through a transfer at this provider.",
+        publisher_id="https://provider.example/participants/provider",
+        publisher_name="Provider",
+        distributions=(DatasetDistribution(access_url="/data/secret.csv"),),
+    ),
+    access_service_id=config.service_id,
+)
+app = compose_asgi_apps([
+    ASGIAppMount("/data", create_data_plane_app(provider, {
+        "/secret.csv": ("https://provider.example/datasets/secret", Path("secret.csv")),
+    })),
+    ASGIAppMount("/dsp", create_dsp_app(provider, endpoints={"session": session_app})),
+])
+```
+
+`create_data_plane_app(provider, files)` maps each mount-relative request
+path (such as `/secret.csv`) to the identifier of the dataset it belongs to
+and the file served. Mount it so that each protected `access_url`, resolved
+against `public_base_url`, is its mount point followed by its path. Requests
+are matched exactly; there is no directory listing and no path resolution.
+
+Each provider start of a transfer of a protected dataset, including a provider
+resume and a repeated start for a replayed request, mints a new credential
+(`secrets.token_urlsafe(32)`) and sends it in the data address as DSP 2025-1
+endpoint properties:
+
+```json
+{"@type": "DataAddress", "endpointType": "https://w3id.org/idsa/v4.1/HTTP",
+ "endpoint": "https://provider.example/data/secret.csv",
+ "endpointProperties": [
+   {"@type": "EndpointProperty", "name": "authorization", "value": "<credential>"},
+   {"@type": "EndpointProperty", "name": "authType", "value": "bearer"}]}
+```
+
+Only the credential's SHA-256 digest is kept, on the transfer. A new
+credential replaces the previous one once the consumer acknowledges its
+start, and is dropped if the start is not delivered. The consumer
+pulls the file with `Authorization: Bearer <credential>`.
+`DspProvider.authorize_data_access` accepts the credential only while all of
+these hold:
+
+- the transfer is `STARTED`, or the start carrying this credential is still
+  being delivered (during a repeated start, the previous credential as well);
+- no provider suspension, completion or termination is being delivered;
+- the transfer is not out of sync after an undelivered callback;
+- the provider's clock is before the consumer's `consumer_expires_at`;
+- the agreement is finalized and its target is the requested dataset;
+- that dataset is still served here, in the transfer's format, and still
+  protected.
+
+Nothing is revoked explicitly: suspension, completion and termination (the
+provider's from the moment they are initiated), expiry, an undelivered or
+cancelled callback, an acknowledged newer start and a change of the
+publication end the access as they happen, and a consumer resume after a
+suspension restores it. A first start or provider resume whose delivery fails
+or is cancelled leaves the transfer out of sync, and its credential is
+dropped, so it never grants anything.
+
+The data plane is not a DSP endpoint. It answers `GET` and `HEAD` with the
+whole regular file (`Range` is ignored), exactly the media type named by the
+distribution's IANA media-type IRI as its `Content-Type`, and
+answers every failure as an RFC 6750 protected resource with a `Bearer`
+challenge of realm `DATA_PLANE_REALM`
+(`https://schemas.httk.org/protocols/dsp-data-plane`):
+
+- other methods: `405` with `Allow: GET, HEAD`, before any authentication;
+- no `Authorization`, or another scheme: `401` with the bare challenge;
+- more than one `Authorization`, or `Bearer` without a credential: `400`
+  `invalid_request`;
+- a credential not accepted for the path, for whatever reason, including an
+  unknown path: the same `401` `invalid_token`, so that the answer reveals
+  neither why nor which files exist;
+- a mapped file that is missing or not a regular file, or any other failure
+  before the response starts: a JSON `500`. A file that disappears or fails
+  after the headers were sent ends the response early.
+
+Every response carries `Cache-Control: no-store`, and a WebSocket connection
+is closed at once with code `1008`.
+
 ## Expired consumers
 
 A party whose authentication has expired can no longer reach its processes, so
@@ -274,8 +405,9 @@ or process state machines.
 
 Every DSP Distribution uses its full EU File Type IRI as both its DSP transfer
 format and its DCAT `dct:format` resource. CSV and JSON therefore have distinct
-transfer values. `dcat:mediaType`, direct access and download URLs, explicitly
-typed byte size, and SPDX SHA-256 metadata are included in the common payload.
+transfer values. `dcat:mediaType`, direct access and download URLs (no
+download URL for a protected dataset), explicitly typed byte size, and SPDX
+SHA-256 metadata are included in the common payload.
 
 Ordinary catalogue requests use `application/json` and the protected DSP
 context. When `dcat_ap_content_negotiation=True`, an explicit

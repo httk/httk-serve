@@ -1,6 +1,7 @@
 """Store-native DSP catalogue, profile, and file-metadata coverage."""
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from httk.core import Dataset, DatasetDistribution, DatasetRecord, Service, ServiceRecord
@@ -23,6 +24,7 @@ from httk.serve.dsp import (
     DspPublicationRecord,
     create_dsp_app,
 )
+from httk.serve.http import AnonymousSessions
 
 
 def publication(
@@ -199,3 +201,27 @@ def test_minimal_catalogue_uses_per_distribution_file_formats() -> None:
         "endpointType": HTTP_ENDPOINT_TYPE,
         "endpoint": "https://provider.example/files/one.csv",
     }
+
+
+def test_a_protected_publication_round_trips_through_a_reopened_store(tmp_path: Path) -> None:
+    path = tmp_path / "publications.sqlite"
+    plain = publication("one")
+    protected = DspDatasetPublication(publication("secret").dataset, access_service_id=config().service_id)
+    store = SqlStore(Backend.sqlite(path), entry_records={DspPublicationEntry: DspPublicationRecord})
+    store.save(DspPublicationRecord(dataset=plain))
+    store.save(DspPublicationRecord(dataset=protected))
+    store.close()
+
+    reopened = SqlStore(Backend.sqlite(path), entry_records={DspPublicationEntry: DspPublicationRecord})
+    try:
+        provider = DspProvider(config(), store=reopened, authenticator=AnonymousSessions(key=bytes(32)))
+        stored = {item.dataset.id: item for item in provider.profile.datasets}
+        assert stored[protected.dataset.id].distribution.download_url is None
+        assert stored[plain.dataset.id].distribution.download_url == plain.access_url
+        searcher = reopened.searcher()
+        envelope = searcher.variable(DspPublicationRecord)
+        values = {row.envelope.dataset.dataset.id: row.envelope.dataset for row in searcher.results(envelope=envelope)}
+        assert values[protected.dataset.id] == protected
+        assert values[plain.dataset.id].access_service_id is None
+    finally:
+        reopened.close()

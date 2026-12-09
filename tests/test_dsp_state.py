@@ -175,3 +175,87 @@ def test_out_of_sync_transfer_allows_only_termination_recovery() -> None:
         assert (await state.transfer("transfer")).delivery.out_of_sync is False
 
     asyncio.run(exercise())
+
+
+def test_a_start_credential_is_promoted_on_commit_and_dropped_on_failure_or_release() -> None:
+    """The index follows the reservation: commit replaces the old digest, fail and release drop the new one."""
+
+    async def exercise() -> None:
+        state = DspState()
+        await state.get_or_create_transfer_for_consumer(ALICE, "consumer-transfer", transfer)
+        started = frozenset({"REQUESTED", "STARTED"})
+        _record, token = await state.reserve_transfer(
+            "transfer", expected_states=started, transition="start", data_credential_sha256="a" * 64
+        )
+        assert await state.data_credential_transfer("a" * 64) is not None
+        assert (await state.data_credential_transfer("a" * 64))[1] is True  # type: ignore[index]
+        assert await state.commit_transfer("transfer", token, state="STARTED")
+        record = await state.transfer("transfer")
+        assert (record.data_credential_sha256, record.pending_data_credential_sha256) == ("a" * 64, None)
+        assert record.data_credential_reservation is None
+        assert (await state.data_credential_transfer("a" * 64))[1] is False  # type: ignore[index]
+
+        for settle in ("commit", "fail", "release"):
+            _record, token = await state.reserve_transfer(
+                "transfer", expected_states=started, transition="start", data_credential_sha256="b" * 64
+            )
+            assert await state.data_credential_transfer("a" * 64) is not None  # the old one stays until commit
+            assert await state.data_credential_transfer("b" * 64) is not None
+            if settle == "commit":
+                assert await state.commit_transfer("transfer", token, state="STARTED")
+                assert await state.data_credential_transfer("a" * 64) is None
+                assert (await state.transfer("transfer")).data_credential_sha256 == "b" * 64
+                # Restore the first credential for the next round.
+                _record, token = await state.reserve_transfer(
+                    "transfer", expected_states=started, transition="start", data_credential_sha256="a" * 64
+                )
+                assert await state.commit_transfer("transfer", token, state="STARTED")
+                continue
+            if settle == "fail":
+                assert await state.fail_transfer("transfer", token, detail="failed", retries=1)
+            else:
+                assert await state.release_transfer("transfer", token)
+            record = await state.transfer("transfer")
+            assert await state.data_credential_transfer("b" * 64) is None
+            assert record.data_credential_sha256 == "a" * 64
+            assert (record.pending_data_credential_sha256, record.data_credential_reservation) == (None, None)
+            assert record.pending_transition is None
+            assert record.delivery.out_of_sync is (settle == "fail")
+            assert record.state == "STARTED"
+            assert set(state._data_credentials) == {"a" * 64}
+            if settle == "fail":
+                state._transfers["transfer"] = replace(record, delivery=type(record.delivery)())
+
+    asyncio.run(exercise())
+
+
+def test_a_transition_without_a_credential_leaves_the_credentials_alone() -> None:
+    async def exercise() -> None:
+        state = DspState()
+        await state.get_or_create_transfer_for_consumer(ALICE, "consumer-transfer", transfer)
+        _record, token = await state.reserve_transfer(
+            "transfer", expected_states=frozenset({"REQUESTED"}), transition="start", data_credential_sha256="a" * 64
+        )
+        assert await state.commit_transfer("transfer", token, state="STARTED")
+        before = await state.transfer("transfer")
+        for settle in ("commit", "fail", "release"):
+            _record, token = await state.reserve_transfer(
+                "transfer", expected_states=frozenset({"STARTED"}), transition="suspension"
+            )
+            assert (await state.transfer("transfer")).data_credential_reservation is None
+            if settle == "commit":
+                assert await state.commit_transfer("transfer", token, state="STARTED")
+            elif settle == "fail":
+                assert await state.fail_transfer("transfer", token, detail="failed", retries=1)
+                state._transfers["transfer"] = replace(
+                    await state.transfer("transfer"), delivery=type(before.delivery)()
+                )
+            else:
+                assert await state.release_transfer("transfer", token)
+            after = await state.transfer("transfer")
+            assert (after.data_credential_sha256, after.pending_data_credential_sha256) == ("a" * 64, None)
+            assert set(state._data_credentials) == {"a" * 64}
+        assert await state.data_credential_transfer("a" * 64) is not None
+        assert await state.data_credential_transfer("b" * 64) is None
+
+    asyncio.run(exercise())

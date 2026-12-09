@@ -97,6 +97,8 @@ def serialize_data_service(service: DataServiceProfile) -> dict[str, JsonValue]:
 def serialize_distribution(distribution: DistributionProfile) -> dict[str, JsonValue]:
     """Serialize the DSP distribution with its embedded service and access URL.
 
+    ``dcat:downloadURL`` is omitted for a protected distribution, which has none.
+
     :param distribution: Distribution profile to serialize.
     :return: Fresh DSP distribution object.
     """
@@ -106,10 +108,11 @@ def serialize_distribution(distribution: DistributionProfile) -> dict[str, JsonV
         "format": distribution.format,
         "dct:format": {"@id": distribution.file_format, "@type": "dct:MediaTypeOrExtent"},
         "dcat:accessURL": {"@id": distribution.access_url},
-        "dcat:downloadURL": {"@id": distribution.access_url},
-        "dcat:mediaType": {"@id": distribution.media_type, "@type": "dct:MediaType"},
-        "accessService": serialize_data_service(distribution.data_service),
     }
+    if distribution.download_url is not None:
+        document["dcat:downloadURL"] = {"@id": distribution.download_url}
+    document["dcat:mediaType"] = {"@id": distribution.media_type, "@type": "dct:MediaType"}
+    document["accessService"] = serialize_data_service(distribution.data_service)
     if distribution.byte_size is not None:
         document["dcat:byteSize"] = {
             "@value": str(distribution.byte_size),

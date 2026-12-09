@@ -1,7 +1,9 @@
 """In-memory business implementation of the constrained DSP provider."""
 
 import asyncio
+import hashlib
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -145,6 +147,12 @@ class DspProvider:
     access service then also claims
     :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION`, and the version
     entry advertises the authenticator's ``auth`` object.
+
+    A dataset published with the provider's own ``service_id`` as its
+    ``access_service_id`` is protected: it has no download URL, and each start
+    of a transfer of it carries a new per-transfer data credential that the
+    data plane of :func:`~httk.serve.dsp.data_plane.create_data_plane_app`
+    accepts through :meth:`authorize_data_access`.
 
     All process state is in memory and is lost on restart. Callback transitions
     are never committed until a peer acknowledges a 2xx response, except the
@@ -527,6 +535,72 @@ class DspProvider:
         """
         return self.catalogue_policy.serialize_catalogue(self.profile, alternate=True)
 
+    async def authorize_data_access(self, credential: str, dataset_id: str | None) -> DatasetProfile | None:
+        """Return the protected dataset a data credential currently grants, if it is ``dataset_id``.
+
+        The credential is the one most recently sent in a start of a transfer of
+        a protected dataset (see :meth:`start_transfer`); it is looked up by its
+        SHA-256 digest, compared in constant time. It is accepted only while all
+        of these hold:
+
+        - the transfer is ``STARTED``, or the start carrying it is still being
+          delivered; while a repeated start is being delivered, both the
+          previous credential and the new one are accepted;
+        - no other provider callback (a suspension, completion or termination)
+          is being delivered;
+        - the transfer is not out of sync after an undelivered callback;
+        - the consumer's authentication has not expired by the provider's clock
+          (the clock is before ``consumer_expires_at``);
+        - the transfer's agreement is ``FINALIZED`` and its target is ``dataset_id``;
+        - that dataset is still served here, in the transfer's format, and still
+          protected (without a download URL).
+
+        Nothing is revoked explicitly: suspension, completion and termination
+        (a provider's from the moment it is initiated), expiry, an undelivered
+        callback, an acknowledged newer start and a change of the publication
+        end the access as they happen, and a consumer resume after a suspension
+        restores it.
+
+        :param credential: Credential as presented.
+        :param dataset_id: Dataset the request addresses, or ``None`` for an
+            unknown resource, which is never granted.
+        :return: The live dataset profile, or ``None`` when the credential grants nothing here.
+        :raises TypeError: If the provider's clock does not return an aware datetime.
+        :raises RuntimeError: If the provider has no authenticator.
+        """
+        self._require_authenticator()
+        digest = hashlib.sha256(credential.encode("utf-8", "surrogatepass")).hexdigest()
+        found = await self._state.data_credential_transfer(digest)
+        now = self._utc_clock()
+        if not isinstance(now, datetime) or now.utcoffset() is None:
+            raise TypeError("utc_clock must return an aware datetime")
+        if found is None or dataset_id is None:
+            return None
+        transfer, pending = found
+        starting = (
+            transfer.pending_transition is not None
+            and transfer.pending_transition == transfer.data_credential_reservation
+        )
+        if transfer.pending_transition is not None and not starting:
+            return None
+        if (transfer.state != "STARTED" and not pending) or transfer.delivery.out_of_sync:
+            return None
+        if transfer.consumer_expires_at is not None and not now < transfer.consumer_expires_at:
+            return None
+        agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
+        if agreement_with_state is None or agreement_with_state[1] != "FINALIZED":
+            return None
+        if agreement_with_state[0].target != dataset_id:
+            return None
+        publication = self._served_dataset(dataset_id)
+        if (
+            publication is None
+            or publication.distribution.format != transfer.format
+            or publication.distribution.download_url is not None
+        ):
+            return None
+        return publication
+
     async def owns(self, kind: ProcessKind, provider_pid: str, consumer: str) -> bool:
         """Report whether a party owns one negotiation or transfer process.
 
@@ -766,6 +840,18 @@ class DspProvider:
         finalized and its target a catalogue dataset offered in the requested
         format. Other parties' consumer process IDs are never considered.
 
+        With automatic progression, an identical repeated request also gets the
+        provider's start, which the consumer may have lost: a transfer still
+        ``REQUESTED`` is started, and a ``STARTED`` one gets its start message
+        again, built as by :meth:`start_transfer` (DSP 2025-1 transfer request
+        idempotency); for a protected dataset it carries a new data credential,
+        which replaces the previous one once the consumer acknowledges it. That
+        repeated start is not a transition: a consumer that refuses it or
+        cannot be reached leaves the transfer ``STARTED``, in sync and with its
+        previous credential, and the failure is only logged at ``INFO``. A repeated request for a transfer that
+        is out of sync, ``SUSPENDED``, ``COMPLETED`` or ``TERMINATED`` is only
+        answered with the transfer's current state, and nothing is sent.
+
         :param message: Transfer request message JSON.
         :param consumer: Authenticated party identifier.
         :param consumer_expires_at: Aware time from which ``consumer`` can no
@@ -837,8 +923,14 @@ class DspProvider:
                 raise DspProtocolError(
                     "transfer", 400, "consumerPid is already used by a conflicting transfer", code="duplicate-process"
                 )
-            if self.automatic_progression and stored.state == "REQUESTED" and not stored.delivery.out_of_sync:
-                self._queue_automatic(_automatic_batch, lambda: self.start_transfer(stored.provider_pid))
+            if self.automatic_progression and not stored.delivery.out_of_sync:
+                if stored.state == "REQUESTED":
+                    self._queue_automatic(_automatic_batch, lambda: self.start_transfer(stored.provider_pid))
+                elif stored.state == "STARTED":
+                    self._queue_automatic(
+                        _automatic_batch,
+                        lambda: self._repeat_start(stored.provider_pid),
+                    )
             return serialize_transfer(stored)
         if self.automatic_progression:
             self._queue_automatic(_automatic_batch, lambda: self.start_transfer(stored.provider_pid))
@@ -1080,6 +1172,17 @@ class DspProvider:
         access URL. Otherwise nothing is sent, the transfer keeps its state and
         the error is ``invalid-agreement``.
 
+        A protected distribution, which has no download URL, is served only by
+        the provider's own data plane (see
+        :func:`~httk.serve.dsp.data_plane.create_data_plane_app`). Each start of
+        such a transfer, including a provider resume, mints a new data
+        credential and sends it in the data address's ``endpointProperties`` as
+        ``authorization``, with ``authType`` ``bearer`` (DSP 2025-1). Only its
+        SHA-256 digest is kept. It replaces the transfer's previous credential
+        once the consumer acknowledges the start, and is dropped if the start
+        is not delivered; see :meth:`authorize_data_access` for when it is
+        accepted.
+
         :param provider_pid: Provider transfer-process identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the agreement or its
             dataset no longer authorize the transfer, or state or callback delivery is invalid.
@@ -1087,6 +1190,27 @@ class DspProvider:
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
+        await self._start_transfer(provider_pid)
+
+    async def _repeat_start(self, provider_pid: str) -> None:
+        """Send a started transfer's start again; that it is not sent is an expected outcome, logged at ``INFO``."""
+        try:
+            await self._start_transfer(provider_pid, repeat=True)
+        except DspProtocolError as error:
+            _LOGGER.info(
+                "repeated DSP transfer start was not sent or not acknowledged: code=%s providerPid=%s consumerPid=%s",
+                error.code,
+                error.provider_pid,
+                error.consumer_pid,
+            )
+
+    async def _start_transfer(self, provider_pid: str, *, repeat: bool = False) -> None:
+        """Send a start; with ``repeat``, send a started transfer's start again for a replayed request.
+
+        A repeated start is not a transition: when it is not delivered, for
+        whatever reason, the transfer stays ``STARTED`` and in sync, and its
+        previous data credential stays valid.
+        """
         transfer = await self._transfer(provider_pid)
         agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
         if agreement_with_state is None:
@@ -1095,12 +1219,22 @@ class DspProvider:
         data_address = thaw_json(publication.data_address)
         if not isinstance(data_address, dict):
             raise TypeError("configured data_address must be a JSON object")
+        credential_sha256: str | None = None
+        if publication.distribution.download_url is None:
+            credential = secrets.token_urlsafe(32)
+            credential_sha256 = hashlib.sha256(credential.encode("ascii")).hexdigest()
+            data_address["endpointProperties"] = [
+                {"@type": "EndpointProperty", "name": "authorization", "value": credential},
+                {"@type": "EndpointProperty", "name": "authType", "value": "bearer"},
+            ]
         await self._send_transfer(
             provider_pid,
-            expected_states=frozenset({"REQUESTED", "SUSPENDED"}),
+            expected_states=frozenset({"STARTED"}) if repeat else frozenset({"REQUESTED", "SUSPENDED"}),
             target_state="STARTED",
             path_part="start",
             transition="start",
+            data_credential_sha256=credential_sha256,
+            repeat=repeat,
             build=lambda record: {
                 "@context": [DSP_CONTEXT],
                 "@type": "TransferStartMessage",
@@ -1293,19 +1427,34 @@ class DspProvider:
         build: Callable[[TransferRecord], dict[str, JsonValue]],
         termination: bool = False,
         abandon: bool = False,
+        data_credential_sha256: str | None = None,
+        repeat: bool = False,
     ) -> None:
         """Reserve, deliver, and conditionally commit one transfer callback.
 
         With ``abandon``, delivery waits for one of the expiry slots, and a failed
         delivery still enters ``target_state``, out of sync. A cancelled delivery,
         or any other failure between reservation and acknowledgement, is
-        recorded as failed, so that the reservation never outlives it.
+        recorded as failed, so that the reservation never outlives it, and a
+        data credential it carries is no longer accepted. With ``repeat`` the
+        callback is no transition: any failure only releases the reservation,
+        leaving state and delivery health as they were, and nothing is terminated.
         """
+
+        async def failed(detail: str, retries: int) -> None:
+            if repeat:
+                await self._state.release_transfer(provider_pid, token)
+            else:
+                await self._state.fail_transfer(
+                    provider_pid, token, detail=detail, retries=retries, state=target_state if abandon else None
+                )
+
         try:
             record, token = await self._state.reserve_transfer(
                 provider_pid,
                 expected_states=expected_states,
                 transition=transition,
+                data_credential_sha256=data_credential_sha256,
             )
         except KeyError as error:
             raise process_not_found("transfer", provider_pid) from error
@@ -1321,19 +1470,11 @@ class DspProvider:
                     build(record),
                 )
         except asyncio.CancelledError:
-            await self._state.fail_transfer(
-                provider_pid,
-                token,
-                detail="callback delivery was cancelled",
-                retries=0,
-                state=target_state if abandon else None,
-            )
+            await failed("callback delivery was cancelled", 0)
             raise
         except CallbackTransportError as error:
-            await self._state.fail_transfer(
-                provider_pid, token, detail=error.detail, retries=2, state=target_state if abandon else None
-            )
-            if not termination:
+            await failed(error.detail, 2)
+            if not termination and not repeat:
                 try:
                     await self.terminate_transfer(provider_pid, code="callback-failed", reason=error.detail)
                 except (DspProtocolError, DspTransitionSuperseded):
@@ -1347,13 +1488,7 @@ class DspProvider:
                 consumer_pid=record.consumer_pid,
             ) from error
         except BaseException as error:
-            await self._state.fail_transfer(
-                provider_pid,
-                token,
-                detail=f"callback failed: {type(error).__name__}",
-                retries=0,
-                state=target_state if abandon else None,
-            )
+            await failed(f"callback failed: {type(error).__name__}", 0)
             raise
         if not await self._state.commit_transfer(provider_pid, token, state=target_state):
             raise DspTransitionSuperseded("callback transition was superseded")

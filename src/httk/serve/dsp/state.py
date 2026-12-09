@@ -1,6 +1,7 @@
 """Locked, non-durable state repository for DSP negotiations and transfers."""
 
 import asyncio
+import hmac
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -34,6 +35,7 @@ class DspState:
         self._transfers: dict[str, TransferRecord] = {}
         self._transfers_by_consumer: dict[tuple[str, str], str] = {}
         self._agreements: dict[tuple[str, str], str] = {}
+        self._data_credentials: dict[str, str] = {}
         self._next_token = 0
 
     async def create_negotiation(self, record: NegotiationRecord) -> NegotiationRecord:
@@ -195,12 +197,20 @@ class DspState:
         *,
         expected_states: frozenset[str],
         transition: str,
+        data_credential_sha256: str | None = None,
     ) -> tuple[TransferRecord, str]:
         """Reserve an outbound transfer transition without holding the lock for I/O.
+
+        This is the only place a data credential is recorded.
 
         :param provider_pid: Provider transfer-process identifier to transition.
         :param expected_states: States from which the transition is valid.
         :param transition: Descriptive local transition name.
+        :param data_credential_sha256: Digest of a data credential this
+            transition carries, bound to this reservation as the pending
+            credential. The transfer's previous credential keeps resolving
+            until :meth:`commit_transfer` replaces it; :meth:`fail_transfer`
+            and :meth:`release_transfer` drop the pending one instead.
         :return: Pre-transition snapshot and unique reservation token.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
@@ -215,8 +225,73 @@ class DspState:
                 allow_out_of_sync=transition == "termination",
             )
             token = self._new_token(transition)
-            self._transfers[provider_pid] = replace(record, pending_transition=token)
+            if data_credential_sha256 is None:
+                self._transfers[provider_pid] = replace(record, pending_transition=token)
+                return record, token
+            self._data_credentials[data_credential_sha256] = provider_pid
+            self._transfers[provider_pid] = replace(
+                record,
+                pending_transition=token,
+                pending_data_credential_sha256=data_credential_sha256,
+                data_credential_reservation=token,
+            )
             return record, token
+
+    async def data_credential_transfer(self, data_credential_sha256: str) -> tuple[TransferRecord, bool] | None:
+        """Return the transfer one of whose data credentials has this digest.
+
+        :param data_credential_sha256: SHA-256 hex digest of a presented credential.
+        :return: Snapshot of that transfer, paired with whether the digest is
+            that of the credential of a start still being delivered rather than
+            the acknowledged one; ``None`` when no credential has it.
+        """
+        async with self._lock:
+            provider_pid = self._data_credentials.get(data_credential_sha256)
+            if provider_pid is None:
+                return None
+            record = self._transfers[provider_pid]
+            for stored, pending in (
+                (record.pending_data_credential_sha256, True),
+                (record.data_credential_sha256, False),
+            ):
+                if stored is not None and hmac.compare_digest(stored, data_credential_sha256):
+                    return record, pending
+            return None
+
+    def _settle_credential(self, record: TransferRecord, token: str, *, acknowledged: bool) -> TransferRecord:
+        """Promote or drop the pending data credential of a settled reservation, under the lock."""
+        pending = record.pending_data_credential_sha256
+        if record.data_credential_reservation != token or pending is None:
+            return record
+        if acknowledged:
+            if record.data_credential_sha256 is not None:
+                self._data_credentials.pop(record.data_credential_sha256, None)
+            return replace(
+                record,
+                data_credential_sha256=pending,
+                pending_data_credential_sha256=None,
+                data_credential_reservation=None,
+            )
+        self._data_credentials.pop(pending, None)
+        return replace(record, pending_data_credential_sha256=None, data_credential_reservation=None)
+
+    async def release_transfer(self, provider_pid: str, token: str) -> bool:
+        """End an outbound transfer reservation that changes nothing, as if it was never made.
+
+        For a callback that is not a transition (a repeated start): the state and
+        delivery health are kept, and a pending data credential is dropped.
+
+        :param provider_pid: Provider transfer-process identifier to update.
+        :param token: Reservation token returned by :meth:`reserve_transfer`.
+        :return: Whether this reservation was still current and was released.
+        """
+        async with self._lock:
+            record = self._transfers.get(provider_pid)
+            if record is None or record.pending_transition != token:
+                return False
+            record = self._settle_credential(record, token, acknowledged=False)
+            self._transfers[provider_pid] = replace(record, pending_transition=None)
+            return True
 
     async def commit_negotiation(
         self,
@@ -252,6 +327,8 @@ class DspState:
     async def commit_transfer(self, provider_pid: str, token: str, *, state: str) -> bool:
         """Commit an acknowledged transfer callback when its token still matches.
 
+        A data credential the callback carried replaces the transfer's previous one.
+
         :param provider_pid: Provider transfer-process identifier to update.
         :param token: Reservation token returned by :meth:`reserve_transfer`.
         :param state: Newly acknowledged DSP state.
@@ -261,6 +338,7 @@ class DspState:
             record = self._transfers.get(provider_pid)
             if record is None or record.pending_transition != token:
                 return False
+            record = self._settle_credential(record, token, acknowledged=True)
             self._transfers[provider_pid] = replace(
                 record, state=state, pending_transition=None, delivery=DeliveryStatus()
             )
@@ -296,6 +374,8 @@ class DspState:
     ) -> bool:
         """Record an unacknowledged transfer callback failure.
 
+        A data credential the callback carried is dropped.
+
         :param provider_pid: Provider transfer-process identifier to update.
         :param token: Reservation token returned by :meth:`reserve_transfer`.
         :param detail: Safe callback failure detail.
@@ -308,6 +388,7 @@ class DspState:
             record = self._transfers.get(provider_pid)
             if record is None or record.pending_transition != token:
                 return False
+            record = self._settle_credential(record, token, acknowledged=False)
             self._transfers[provider_pid] = replace(
                 record,
                 state=record.state if state is None else state,

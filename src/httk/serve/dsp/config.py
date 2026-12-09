@@ -1,5 +1,6 @@
 """Validated configuration and durable publication records for DSP serving."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, fields
 from typing import Any, ClassVar, Self
@@ -27,6 +28,19 @@ EU_FILE_TYPE_JSON = "http://publications.europa.eu/resource/authority/file-type/
 IANA_MEDIA_TYPE_CSV = "https://www.iana.org/assignments/media-types/text/csv"
 IANA_MEDIA_TYPE_JSON = "https://www.iana.org/assignments/media-types/application/json"
 SPDX_SHA256 = "https://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+
+_IANA_MEDIA_TYPES = "https://www.iana.org/assignments/media-types/"
+_RESTRICTED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}", re.ASCII)
+
+
+def _iana_media_type(iri: str) -> str | None:
+    """Return the ``<type>/<subtype>`` media type an IANA media-type IRI names, if it names one."""
+    if not iri.startswith(_IANA_MEDIA_TYPES):
+        return None
+    parts = iri[len(_IANA_MEDIA_TYPES) :].split("/")
+    if len(parts) != 2 or not all(_RESTRICTED_NAME.fullmatch(part) for part in parts):
+        return None
+    return "/".join(parts)
 
 
 def _nonempty(field_name: str, value: object) -> str:
@@ -105,6 +119,17 @@ class DspDatasetPublication:
     format/media-type IRIs only when either is absent.  Other representations
     must provide both IRIs in the neutral distribution.  No file is opened,
     measured, or hashed by this envelope.
+
+    :param dataset: Neutral dataset with exactly one distribution.
+    :param offer_id: Absolute offer IRI; defaults to ``<dataset id>#offer``.
+    :param access_service_id: Absolute IRI of the DSP access service through
+        which alone the distribution is obtained, or ``None`` for a directly
+        downloadable distribution. Only the provider's own
+        :attr:`DspProviderConfig.service_id` is supported: the dataset is then
+        protected, its distribution has no download URL, and its ``access_url``
+        is the URL at which the provider's own data plane (see
+        :func:`~httk.serve.dsp.data_plane.create_data_plane_app`) serves it to
+        a started transfer's credential.
     """
 
     __httk_storage__: ClassVar[StorageInfo] = StorageInfo(
@@ -114,10 +139,20 @@ class DspDatasetPublication:
 
     dataset: DatasetRecord
     offer_id: str | None = None
+    # Deliberately part of content identity (not IdentitySkip/IdentitySkipWhenNone): a protected and
+    # a plain publication of one dataset are different content, and skipping it would merge them.
+    # Stores saved before this field existed must therefore be rebuilt, not upgraded.
+    access_service_id: str | None = None
 
-    def __init__(self, dataset: Dataset | DatasetRecord, offer_id: str | None = None) -> None:
+    def __init__(
+        self,
+        dataset: Dataset | DatasetRecord,
+        offer_id: str | None = None,
+        access_service_id: str | None = None,
+    ) -> None:
         object.__setattr__(self, "dataset", DatasetRecord.from_obj(dataset))
         object.__setattr__(self, "offer_id", offer_id)
+        object.__setattr__(self, "access_service_id", access_service_id)
         self.__post_init__()
 
     def __post_init__(self) -> None:
@@ -143,6 +178,8 @@ class DspDatasetPublication:
             "offer_id",
             _absolute_iri("offer_id", self.offer_id or f"{self.dataset.id}#offer"),
         )
+        if self.access_service_id is not None:
+            _absolute_iri("access_service_id", self.access_service_id)
 
     @property
     def distribution(self) -> DatasetDistribution:

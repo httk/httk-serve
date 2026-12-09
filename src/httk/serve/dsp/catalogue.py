@@ -13,6 +13,7 @@ from .config import (
     DspProviderConfig,
     DspPublicationRecord,
     _https_url,
+    _iana_media_type,
 )
 from .models import (
     CatalogueProfile,
@@ -142,7 +143,18 @@ class MinimalDspCataloguePolicy:
 
         The access service conforms to ``config.dsp_profile``, and also to
         :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION` when
-        ``dsp_conformant`` is true.
+        ``dsp_conformant`` is true. It serves every dataset of the catalogue.
+
+        A publication whose ``access_service_id`` is ``config.service_id`` is
+        protected: its distribution has no download URL, and its access URL is
+        where the provider's own data plane serves it. Only a
+        ``dsp_conformant`` provider, which issues the transfer credentials, can
+        publish one, and its media type must be an IANA media-type IRI so that
+        the data plane can answer with it. A catalogue service published
+        without explicit ``serves_dataset_ids`` serves only the directly
+        downloadable datasets. A service qualifying for
+        ``dcat_ap_content_negotiation`` must serve every catalogue dataset, so
+        it lists any protected dataset explicitly.
         """
         declarations = tuple(item.dataset for item in publications if item.dataset is not None)
         services = tuple(item.service for item in publications if item.service is not None)
@@ -162,7 +174,21 @@ class MinimalDspCataloguePolicy:
             if len(values) != len(set(values)):
                 label = "dataset IDs" if attribute == "id" else attribute.replace("_", " ") + "s"
                 raise ValueError(f"{label} must be unique within the catalogue")
+        protected_ids: set[str] = set()
+        for publication in declarations:
+            if publication.access_service_id is None:
+                continue
+            if publication.access_service_id != config.service_id:
+                raise ValueError(
+                    "a dataset access_service_id other than the provider's own service_id is not supported"
+                )
+            if not dsp_conformant:
+                raise ValueError("protected datasets require a provider with an authenticator")
+            if _iana_media_type(publication.media_type) is None:
+                raise ValueError("protected datasets require an IANA media-type IRI")
+            protected_ids.add(publication.dataset.id)
         dataset_ids = tuple(publication.dataset.id for publication in declarations)
+        downloadable_ids = tuple(dataset_id for dataset_id in dataset_ids if dataset_id not in protected_ids)
         service_conformance = [config.dsp_profile]
         if dsp_conformant:
             service_conformance.append(DSP_2025_1_SPECIFICATION)
@@ -191,6 +217,7 @@ class MinimalDspCataloguePolicy:
                 data_service,
                 publication.byte_size,
                 publication.sha256,
+                download_url=None if publication.dataset.id in protected_ids else access_url,
             )
             datasets.append(
                 DatasetProfile(
@@ -215,7 +242,7 @@ class MinimalDspCataloguePolicy:
                 endpoint_url = _https_url("service endpoint_url", service.endpoint_url, reject_query=True)
             except ValueError as error:
                 raise ValueError("catalogue service endpoint_url must be an absolute HTTPS URL") from error
-            served_ids = dataset_ids if service.serves_dataset_ids is None else service.serves_dataset_ids
+            served_ids = downloadable_ids if service.serves_dataset_ids is None else service.serves_dataset_ids
             unknown = sorted(set(served_ids).difference(dataset_id_set))
             if unknown:
                 raise ValueError(f"catalogue service references unknown dataset IDs: {', '.join(unknown)}")
@@ -238,7 +265,11 @@ class MinimalDspCataloguePolicy:
                 )
             )
         if config.dcat_ap_content_negotiation and not qualifying_service:
-            raise ValueError("dcat_ap_content_negotiation requires a qualifying published catalogue service")
+            raise ValueError(
+                "dcat_ap_content_negotiation requires a qualifying published catalogue service that serves every"
+                " catalogue dataset; without explicit serves_dataset_ids a service serves only the directly"
+                " downloadable datasets, so protected datasets must be listed"
+            )
         return CatalogueProfile(
             config.catalog_id,
             config.catalog_title,
