@@ -195,6 +195,47 @@ publication source without any dataset counts as having withdrawn them all.
 Rejected state transitions raise `TransitionRejected` inside the state
 repository and answer `400 invalid-transition` over HTTP.
 
+## Expired consumers
+
+A party whose authentication has expired can no longer reach its processes, so
+the provider ends them. `DspProvider.terminate_expired()` terminates, as the
+provider, every negotiation and transfer that is not terminal, has no callback
+in flight, and whose `consumer_expires_at` is at or before the provider's
+`utc_clock`. Each gets a termination callback with code
+`authorization-expired`, at most four at a time, so that the callbacks of live
+processes keep their capacity. When that callback fails or is cancelled at
+shutdown, the process is still `TERMINATED`, recorded as out of sync. Finalized
+negotiations and their agreements stay, but their party can no longer use
+them; transfers under them are terminated like any other. A process skipped for
+a callback in flight is handled by a later run. Processes created without an
+expiry never expire. A process another transition settled first is logged at
+`INFO`, and a termination the consumer was not told of as a warning.
+
+The sweep relies on the authenticator's contract that
+`AuthenticatedParty.expires_at` is final for the party (see
+{py:class}`~httk.serve.dsp.authentication.AuthenticatedParty`). A custom
+authenticator must not report the expiry of one renewable credential, or the
+party's processes are terminated while it can still authenticate.
+
+`DspProvider.sweep_expired()` runs `terminate_expired()` every
+`expiry_sweep_interval` (a positive `timedelta`, one minute by default),
+logging a failing run and continuing. In provider mode the lifespan of
+`create_dsp_app` runs the sweep while the application runs and stops it at
+shutdown. Two applications created for one provider run two sweeps, which is
+harmless.
+
+Each termination is reserved before it waits for one of the four delivery
+slots. With many expired processes, a request for a process whose termination
+is still waiting therefore answers `400 invalid-transition` until the
+termination has been sent. Its party can no longer authenticate by then, unless
+the authenticator and the provider disagree on the time. To keep them agreeing,
+give both the same clock:
+
+```python
+sessions = AnonymousSessions(clock=clock)
+provider = DspProvider(config, store=store, authenticator=sessions, utc_clock=sessions.clock)
+```
+
 ## Replaceable catalogue policy
 
 `DspProvider` keeps storage access, DSP message validation, negotiation and

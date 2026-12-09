@@ -328,6 +328,8 @@ def test_a_catalogue_only_provider_refuses_every_process_method() -> None:
             provider.suspend_transfer("p"),
             provider.complete_transfer("p"),
             provider.terminate_transfer("p"),
+            provider.terminate_expired(),
+            provider.sweep_expired(),
         ]
         for call in calls:
             with pytest.raises(RuntimeError, match="require a provider created with an authenticator"):

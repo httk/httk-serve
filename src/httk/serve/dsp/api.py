@@ -1,8 +1,9 @@
 """Adapt the bundled DSP OpenAPI contract through the public OpenAPI adapter."""
 
+import asyncio
 import re
 from collections.abc import Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -423,6 +424,12 @@ def create_dsp_app(
     response carries ``Cache-Control: no-store``. A malformed answer from the
     authenticator is an internal error.
 
+    In provider mode, while the application runs, its lifespan runs
+    :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates
+    the open processes of parties whose authentication has expired. Shutdown
+    stops the sweep and cancels the provider's pending callbacks. Two
+    applications created for one provider run two sweeps, which is harmless.
+
     A request that reaches no operation answers with the ``application/json``
     DSP error document of its path's area: an unrouted path, including any
     trailing-slash variant of a route (no redirects), with ``404``; a method
@@ -470,9 +477,14 @@ def create_dsp_app(
 
     @asynccontextmanager
     async def lifespan(_app: ServeApp):
+        sweep = None if provider.authenticator is None else asyncio.create_task(provider.sweep_expired())
         try:
             yield
         finally:
+            if sweep is not None:
+                sweep.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sweep
             await provider.cancel_automatic()
 
     contract = dsp_contract()
