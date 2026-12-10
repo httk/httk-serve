@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from types import MethodType
@@ -42,13 +42,16 @@ from .errors import (
     route_path,
 )
 from .models import DspProtocolError, ErrorKind, error_document
-from .provider import DspProvider
+from .provider import DspProvider, _AutomaticBatch
 from .validation import dsp_contract
 
 _LOGGER = logging.getLogger(__name__)
 
 _PROCESS = ("consumer",)
 _CREATION = ("_automatic_batch", "consumer", "consumer_expires_at")
+
+_RETRY_AFTER_SECONDS = 30
+"""``Retry-After`` value, in seconds, of a ``429`` answered when a limit of the provider refuses a request."""
 
 _OPERATIONS: Mapping[str, OperationBinding] = {
     "version_discovery": operation(DspProvider.version_document),
@@ -160,12 +163,20 @@ async def _scope(provider: DspProvider, request: OpenAPIRequest):
         extras["consumer_expires_at"] = consumer.expires_at
     batch = provider.automatic_batch()
     extras["_automatic_batch"] = batch
+    consumer = _CONSUMER.get()
+    if consumer is not None:
+        # The gate gives back the admissions of callbacks whose response is never sent.
+        consumer.batches.append(batch)
     context = OperationContext(extras=extras)
     if request.operation.operation_id == "catalog_request":
         representation = provider.select_catalogue_representation(request.header("accept"))
         context.extras["representation"] = representation
         context.media_type = representation.media_type
-    yield context
+    try:
+        yield context
+    except BaseException:
+        provider._discard_automatic(batch)
+        raise
     if provider.has_automatic_actions(batch):
         context.after_response = partial(provider.release_automatic, batch)
 
@@ -177,8 +188,11 @@ def _request_error(error: OpenAPIRequestError) -> OpenAPIResponse:
 
 
 def _protocol_error(error: DspProtocolError, _request: OpenAPIRequest) -> OpenAPIResponse:
-    """Convert a DSP protocol exception to the neutral response contract."""
-    return OpenAPIResponse(error.status_code, _complete_error_document(error), media_type="application/json")
+    """Convert a DSP protocol exception to the neutral response contract; a ``429`` carries ``Retry-After``."""
+    headers = {"Retry-After": str(_RETRY_AFTER_SECONDS)} if error.status_code == 429 else {}
+    return OpenAPIResponse(
+        error.status_code, _complete_error_document(error), media_type="application/json", headers=headers
+    )
 
 
 def _adapt_protocol_error(error: Exception, request: OpenAPIRequest) -> OpenAPIResponse:
@@ -199,12 +213,15 @@ class _Party:
 
     ``process`` holds the stored ``providerPid`` and ``consumerPid`` of the
     process the request addresses, once the gate has resolved it as the
-    party's own; it is ``None`` on the creation paths.
+    party's own; it is ``None`` on the creation paths. ``batches`` collects the
+    request's automatic-callback holders, whose admissions the gate gives
+    back if the response never releases them.
     """
 
     party: str
     expires_at: datetime | None
     process: tuple[str, str] | None = None
+    batches: list[_AutomaticBatch] = field(default_factory=list)
 
 
 _CONSUMER: ContextVar[_Party | None] = ContextVar("httk_serve_dsp_consumer", default=None)
@@ -331,6 +348,10 @@ class _ConsumerGate:
             await self.app(scope, receive, send_no_store)
         finally:
             _CONSUMER.reset(token)
+            # A response's post-send hook releases its callbacks inside the call above;
+            # those of a response that failed or was never sent are given back here.
+            for batch in party.batches:
+                self.provider._discard_automatic(batch)
 
 
 def _route_error(scope: Scope, status_code: int, code: str, reason: str, headers: Mapping[str, str]) -> Response:
@@ -488,7 +509,12 @@ def create_dsp_app(
 
     The request body is bounded by the ``request_body_bytes`` and
     ``json_depth`` of :attr:`~httk.serve.dsp.provider.DspProvider.limits`: a
-    larger body answers ``413`` and a deeper one ``400``.
+    larger body answers ``413`` and a deeper one ``400``. A request that the
+    provider's process or pending-callback limits refuse answers ``429`` with
+    ``Retry-After: 30`` (see
+    :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`); the
+    automatic callbacks of a response that fails or is never sent are not
+    scheduled, and their admission is given back.
 
     In provider mode, while the application runs, its lifespan runs
     :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates

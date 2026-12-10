@@ -135,6 +135,7 @@ paths:
                 $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-schema.json
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
         '413': {$ref: '#/components/responses/NegotiationTooLarge'}
+        '429': {$ref: '#/components/responses/NegotiationTooManyRequests'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '502':
           $ref: '#/components/responses/NegotiationError'
@@ -183,6 +184,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
         '413': {$ref: '#/components/responses/NegotiationTooLarge'}
+        '429': {$ref: '#/components/responses/NegotiationTooManyRequests'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
         '502': {$ref: '#/components/responses/NegotiationError'}
@@ -236,6 +238,7 @@ paths:
                 $ref: https://w3id.org/dspace/2025/1/transfer/transfer-process-schema.json
         '400': {$ref: '#/components/responses/TransferBadRequest'}
         '413': {$ref: '#/components/responses/TransferTooLarge'}
+        '429': {$ref: '#/components/responses/TransferTooManyRequests'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
         '502': {$ref: '#/components/responses/TransferError'}
@@ -353,6 +356,17 @@ components:
         application/json:
           schema:
             $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
+    NegotiationTooManyRequests:
+      description: >-
+        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks) and
+        nothing was stored.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
     NegotiationUnauthenticated:
       description: >-
         No party authenticated: a missing, foreign-scheme, invalid or expired authorization. The RFC 6750 challenge
@@ -381,6 +395,17 @@ components:
         application/json:
           schema:
             $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
+    TransferTooManyRequests:
+      description: >-
+        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks) and
+        nothing was stored.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
     TransferUnauthenticated:
       description: >-
         No party authenticated: a missing, foreign-scheme, invalid or expired authorization. The RFC 6750 challenge
@@ -401,3 +426,7 @@ components:
       description: RFC 6750 challenge with error="invalid_request", present only for an invalid authorization.
       required: false
       schema: {type: string}
+    RetryAfter:
+      description: Seconds after which the request may be retried (RFC 9110).
+      required: true
+      schema: {type: integer, minimum: 0}

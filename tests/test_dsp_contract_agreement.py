@@ -56,7 +56,7 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 53  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 56  # non-trivial and exact: pins the contract's declared error-status count too
 
     # version_discovery declares NO error response at all, so the loop above contributes
     # zero assertions for it. _error_kind classifies it with the catalogue operations,
@@ -308,3 +308,29 @@ def test_every_body_operation_declares_the_statuses_the_adapter_can_emit() -> No
             assert [(media, _schema_kind(schema)) for media, schema in contracts if schema is not None] == [
                 ("application/json", kind)
             ], (operation.operation_id, status)
+
+
+def test_exactly_the_operations_that_store_or_schedule_declare_429_with_retry_after() -> None:
+    """A provider limit answers 429 with ``Retry-After`` only where a process is stored or a callback scheduled.
+
+    These are the two creation operations (process limits and the first automatic
+    callback) and the agreement verification (the finalization callback). No other
+    operation schedules an automatic callback, so none other may answer 429.
+    """
+    contract = dsp_contract()
+    declaring = {operation.operation_id for operation in contract.operations if operation.response_contracts(429)}
+    assert declaring == {"negotiation_request", "agreement_verification", "transfer_request"}
+    for operation_id in declaring:
+        operation = contract.operation(operation_id)
+        kind = _error_kind(operation_id)
+        contracts = operation.response_contracts(429)
+        assert [(media, _schema_kind(schema)) for media, schema in contracts if schema is not None] == [
+            ("application/json", kind)
+        ]
+    document = contract.document()
+    responses = document["components"]["responses"]
+    for name in ("NegotiationTooManyRequests", "TransferTooManyRequests"):
+        assert responses[name]["headers"] == {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}}
+    retry_after = document["components"]["headers"]["RetryAfter"]
+    assert retry_after["required"] is True
+    assert retry_after["schema"] == {"type": "integer", "minimum": 0}

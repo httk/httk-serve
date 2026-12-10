@@ -412,6 +412,28 @@ def check_callback_url(url: str, *, allow_private_addresses: bool = False) -> No
         raise WebhookTransportError("callback URL host names the local host")
 
 
+def _host_key(target: _WebhookTarget) -> str:
+    """Return the key of a parsed target's host for the per-host slots: its lowercase IDNA name or address literal."""
+    return target.hostname.lower()
+
+
+def callback_host(url: str) -> str:
+    """Return the key under which :class:`PinnedHttpsJsonPoster` counts a URL's host for its per-host slots.
+
+    The key is the host's lowercase IDNA name or address literal, as the
+    poster's own parse yields it; two URLs share per-host slots exactly when
+    their keys are equal. A scheduler that keeps its own per-host bound, such
+    as the DSP provider's callback scheduler, uses it to count hosts the way
+    the poster does. The address policy is not applied.
+
+    :param url: Callback URL.
+    :return: The host key.
+    :raises WebhookTransportError: If the URL is not one the poster can parse;
+        the detail is fixed text that never repeats the URL.
+    """
+    return _host_key(_parse_callback_url(url, allow_private_addresses=True))
+
+
 async def _resolve_public_addresses(
     target: _WebhookTarget,
     timeout: float,
@@ -608,7 +630,7 @@ class PinnedHttpsJsonPoster:
         """
         target = _parse_callback_url(url, allow_private_addresses=self._allow_private_addresses)
         payload = json.dumps(document, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-        hold = await self._acquire(target.hostname.lower())
+        hold = await self._acquire(_host_key(target))
         try:
             async with asyncio.timeout(self._total_timeout):
                 return await self._send(target, payload, hold)
@@ -909,6 +931,7 @@ __all__ = [
     "PinnedHttpsJsonPoster",
     "WebhookSender",
     "WebhookTransportError",
+    "callback_host",
     "check_callback_url",
     "deliver_with_retries",
     "is_public_unicast_address",

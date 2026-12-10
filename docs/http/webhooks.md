@@ -67,8 +67,10 @@ networks; answers must still be numeric addresses of their family.
 ## Capacity and timeouts
 
 A delivery waits first for a per-host slot, when `max_concurrency_per_host`
-is set (hosts are keyed by their lowercase IDNA name or address literal), and
-then for one of `max_concurrency` global slots. Per-host entries exist only
+is set (hosts are keyed by their lowercase IDNA name or address literal, the
+key `callback_host(url)` returns, so that a scheduler in front of the poster
+can count hosts the same way), and then for one of `max_concurrency` global
+slots. Per-host entries exist only
 while a delivery holds or awaits them. The wait does not count against
 `total_timeout`, which starts once the slots are held: a slow host does not
 make the deliveries queued behind it fail. With `queue_timeout=None`, the

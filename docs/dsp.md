@@ -238,15 +238,15 @@ than ten levels):
 | `json_depth` | 64 | deepest nesting of JSON arrays and objects in a DSP request body (a top-level object is depth 1); a deeper one answers `400` |
 | `identifier_length` | 1024 | most characters of a `consumerPid` and an `agreementId` |
 | `url_length` | 2048 | most characters of a `callbackAddress` |
-| `callback_concurrency` | 32 | concurrent deliveries of the provider's default callback sender |
-| `callback_concurrency_per_host` | 4 | concurrent deliveries of the default callback sender to one host |
-| `processes_per_party` | 1000 | *reserved, not yet enforced*: retained negotiations and transfers of one party, in any state |
-| `processes` | 100 000 | *reserved, not yet enforced*: retained negotiations and transfers in total |
-| `pending_callbacks_per_party` | 16 | *reserved, not yet enforced*: automatic callbacks of one party waiting for delivery |
-| `pending_callbacks` | 1024 | *reserved, not yet enforced*: automatic callbacks waiting for delivery in total |
-| `terminal_retention_seconds` | 604 800 (7 days) | *reserved, not yet enforced*: how long a terminated or completed process is retained |
-| `agreement_retention_seconds` | 2 592 000 (30 days) | *reserved, not yet enforced*: how long a finalized negotiation and its agreement are retained for a party that never expires |
-| `expired_party_grace_seconds` | 3600 (1 hour) | *reserved, not yet enforced*: how long the records of an expired party are retained after its expiry |
+| `callback_concurrency` | 32 | automatic callbacks being delivered at once, by the provider's scheduler; also the concurrent deliveries of the provider's default callback sender |
+| `callback_concurrency_per_host` | 4 | automatic callbacks being delivered at once to one callback host, by the provider's scheduler; also the concurrent deliveries of the default callback sender to one host |
+| `processes_per_party` | 1000 | retained negotiations and transfers of one party, in any state, terminal and finalized ones included; a creation beyond it answers `429` |
+| `processes` | 100 000 | retained negotiations and transfers in total; a creation beyond it answers `429` |
+| `pending_callbacks_per_party` | 16 | automatic callbacks of one party admitted and not yet delivered (waiting or being delivered); a request that would schedule one more answers `429`. Expiry terminations of one party are bounded by the same number, counted separately |
+| `pending_callbacks` | 1024 | automatic callbacks admitted and not yet delivered in total; a request that would schedule one more answers `429`. Expiry terminations are bounded by the same number, counted separately |
+| `terminal_retention_seconds` | 604 800 (7 days) | how long a terminated or completed process is retained after it became terminal |
+| `agreement_retention_seconds` | 2 592 000 (30 days) | how long a finalized negotiation and its agreement are retained after finalization, for a party that never expires |
+| `expired_party_grace_seconds` | 3600 (1 hour) | how long the records of an expired party are retained after its expiry |
 
 ```python
 from httk.serve.dsp import DspProvider, create_dsp_app
@@ -263,8 +263,10 @@ holding every key. `create_dsp_app` passes its `request_body_bytes` and
 `json_depth` to the shared OpenAPI adapter, whose
 [body handling](http/untrusted_input.md#limits) answers the DSP `413` or
 `400` error document of the request's area. The data plane serves only `GET`
-and `HEAD` and reads no request body. The reserved keys are validated now so
-that a configuration stays valid when they are enforced.
+and `HEAD` and reads no request body. The process, callback and retention
+limits are described below, under
+[Process and callback limits](#process-and-callback-limits) and
+[Retention and eviction](#retention-and-eviction).
 
 Without a `callback_sender`, the provider builds its own
 `PinnedHttpsJsonPoster` with `max_concurrency=callback_concurrency` and
@@ -274,7 +276,8 @@ last one shuts down does it close that poster, putting a fresh one in its
 place so that a restarted application still delivers; a delivery in flight
 through one application is not cut off when another application of the same
 provider shuts down. A caller-supplied `callback_sender` is used as given: no
-limit is injected into it, and it is never closed by the provider.
+limit is injected into it, and it is never closed by the provider; the
+provider's scheduler still bounds the automatic callbacks it is given.
 
 ### Consumer identifiers
 
@@ -353,6 +356,146 @@ the provider's operator.
 
 `debug=True` makes Starlette render request data in its error page; it is for
 local development only.
+
+### Process and callback limits
+
+Every process a party creates is retained, and every automatic callback it
+causes is sent by the provider, so both are bounded per party and in total.
+A refused request answers `429` with the DSP error document of its area, a
+fixed reason, `providerPid` and `consumerPid` only of the party's own process
+(otherwise `""`), and `Retry-After: 30`; it stores and schedules nothing.
+
+- **Processes.** `negotiations/request` and a `transfers/request` for a new
+  transfer are refused with code `too-many-processes` when the party already
+  holds `processes_per_party` retained processes (negotiations and transfers,
+  in any state) or the provider holds `processes`. Terminal processes and
+  finalized negotiations count until they are evicted (see
+  [Retention and eviction](#retention-and-eviction)), so a party that
+  finalizes many agreements reaches its limit until they expire or are
+  evicted. An identical repeated transfer request is not a new process and is
+  never refused for this.
+- **Pending callbacks.** With automatic progression, a request that would
+  schedule an automatic callback is refused with code `too-many-callbacks`
+  when the party already has `pending_callbacks_per_party` callbacks pending
+  (admitted and not yet delivered) or the provider has `pending_callbacks`.
+  Three requests schedule one: `negotiations/request` (the agreement),
+  `negotiations/{providerPid}/agreement/verification` (the finalization) and
+  `transfers/request` (the start), including an identical repeated transfer
+  request that is answered with the provider's start again; such a refused
+  repetition changes nothing and sends nothing, exactly as if no start had
+  been due. A repetition while the transfer's start is still waiting or being
+  sent schedules nothing more and needs no admission. The admission is taken atomically with the state change it
+  follows, so a refused request leaves the process as it was. Every other
+  consumer message (a counter-request, an `ACCEPTED` event, a resume,
+  suspension, completion or termination) schedules nothing and never answers
+  `429`.
+
+Automatic callbacks are delivered by a scheduler that the provider owns:
+pending callbacks wait in one queue per party, and whenever one of the
+`callback_concurrency` delivery slots is free, the next party in turn that has
+a callback able to start sends its oldest such callback. A callback can start
+when fewer than `callback_concurrency_per_host` callbacks are being delivered
+to its callback host (the lowercase host name or address literal, the key
+`httk.serve.http.webhook.callback_host` returns, as the default sender counts
+it) and, for a background delivery (see below), when a background slot is
+free; and when no older callback of the same process still waits. The
+callbacks of one process thus keep their order, while a callback that cannot
+start does not hold up its party's callbacks of other processes. A party with
+none that can start is passed over, keeping its order, and moves behind the
+others, so that free slots go to callbacks that can proceed. Finding a party's
+callback scans its queue, which holds at most its pending callbacks
+(`pending_callbacks_per_party`) and its background deliveries. Since the scheduler keeps to the
+default sender's per-host and total bounds, a scheduled callback never waits
+inside the default sender, and a party that fills its queue with callbacks to
+a host that answers slowly (or never) occupies at most
+`callback_concurrency_per_host` slots, not the provider's.
+
+The provider also sends terminations on its own: those of expired consumers'
+processes (see [Expired consumers](#expired-consumers)) and the termination
+that follows a failed callback (code `callback-failed`). These *background*
+deliveries wait in their party's queue too, but are counted apart from the
+consumers' callbacks, so that they never make a consumer's request answer
+`429`, and at most half of the delivery slots (at least one) deliver them at
+once. The other slots are left to consumers' callbacks, including those of a
+party whose own termination waits for a background slot; with
+`callback_concurrency` 1, background deliveries and consumers' callbacks take
+turns. `terminate_expired()`
+takes an expired process only while fewer than `pending_callbacks` background
+deliveries are pending, and fewer than `pending_callbacks_per_party` of its
+party; a later run takes the rest. The termination after a failed callback
+is never refused: it is queued as a delivery of its own, behind the party's
+other callbacks, instead of holding the failed callback's slot for a second
+delivery, so the background count can exceed its bounds only by such
+terminations, of which there are at most as many as consumers' callbacks.
+
+When a callback sender raises `CallbackCapacityError` (the default sender
+never does: it is built with `queue_timeout=None`, so it waits for its slots),
+the callback was not attempted, which is not the consumer's fault: it goes to
+the back of its party's queue, at most three times, and is then given up and
+logged as a warning, leaving the process in its state, in sync and not
+terminated. A repeated transfer start is queued again in the same way.
+
+*Accepted limitation:* parties still share the global capacity, and every
+anonymous session is a new party. A delivery of the default sender holds its
+slot for at most `2 × total_timeout` (two attempts of at most `total_timeout`,
+20 seconds by default, each), and each slot that frees goes to the next party
+in turn that can proceed. A party's oldest callback to a host that no other
+party's callbacks are using therefore starts at once when a slot is free, and
+otherwise within `⌈P / callback_concurrency⌉ × 2 × total_timeout`, where `P`
+is the number of parties with waiting callbacks; its `k`-th waiting callback
+within `k` times that. With the defaults, a handful of flooding sessions do not
+delay it at all unless they use many host names; `P` itself is bounded only by
+the pending limits, so in the worst case (1024 sessions with one waiting
+callback each, every one to a different host that never answers) it waits
+about `32 × 40` seconds, about 21 minutes. Callbacks to a host other parties
+also use wait for that host's slots as well. The default sender keeps a host's
+slot while a timed-out name resolution of it still runs in the resolver thread
+(see [Capacity and timeouts](http/webhooks.md#capacity-and-timeouts)), so a
+callback to that host can also wait for the system resolver to return. A provider method called directly
+(such as `send_offer()`) is not scheduled and uses the default sender's slots
+alongside the scheduler. A deployment that issues sessions freely should
+rate-limit session issuance per client at its reverse proxy, which alone knows
+the client's address.
+
+### Retention and eviction
+
+Process state is in memory only: a restart loses every process and agreement,
+and agreements are not durable. Each run of the expiry sweep (see
+[Expired consumers](#expired-consumers)) also calls
+`DspProvider.evict_records()`, which evicts, by the provider's `utc_clock`:
+
+1. every process of a consumer that expired at least
+   `expired_party_grace_seconds` ago, in any state, with its agreements and
+   data credentials; its waiting automatic callbacks are dropped and its
+   running ones cancelled first, since the party can no longer authenticate;
+2. a terminated negotiation, and a completed or terminated transfer, terminal
+   for at least `terminal_retention_seconds`;
+3. a finalized negotiation and its agreement as soon as its consumer has
+   expired, or, for a consumer that never expires, finalized for at least
+   `agreement_retention_seconds`. A finalized negotiation of a consumer that
+   has not expired yet is kept.
+
+Rules 2 and 3 never evict a process with a callback reserved, waiting or being
+delivered, nor a finalized negotiation whose agreement a transfer that is not
+terminal still uses. Before the grace period of rule 1 ends, an expired
+party's open processes are kept, so that their terminations can be sent.
+Eviction removes a
+process together with every index entry pointing at it: its agreement, its
+consumer process identifier entry and its current and pending data credentials.
+Afterwards the evicted process answers the uniform `404`, a transfer request
+naming an evicted agreement answers the `404` of an unknown agreement, and a
+data credential of an evicted transfer answers the data plane's uniform `401`.
+The consumer process identifier of an evicted transfer goes with it, so a
+repeated transfer request after the eviction is a new request: it creates a new
+transfer, with a new `providerPid`, and gets a new start.
+
+Records store `terminal_at`, the time they became terminal by the provider's
+`utc_clock`, read before the process settles. A clock that fails then does not keep the process from
+settling: the failure is logged as an error and `terminal_at` is left unset,
+and the next `evict_records()` sets it to its own time, from which the process
+is retained as usual. `evict_records()` finds and evicts the records of rule 1
+in one step, after dropping their waiting callbacks, so none gets a new
+callback in between.
 
 ## Protected datasets and the data plane
 
@@ -541,14 +684,23 @@ the provider ends them. `DspProvider.terminate_expired()` terminates, as the
 provider, every negotiation and transfer that is not terminal, has no callback
 in flight, and whose `consumer_expires_at` is at or before the provider's
 `utc_clock`. Each gets a termination callback with code
-`authorization-expired`, at most four at a time, so that the callbacks of live
-processes keep their capacity. When that callback fails or is cancelled at
-shutdown, the process is still `TERMINATED`, recorded as out of sync. Finalized
-negotiations and their agreements stay, but their party can no longer use
-them; transfers under them are terminated like any other. A process skipped for
-a callback in flight is handled by a later run. Processes created without an
-expiry never expire. A process another transition settled first is logged at
-`INFO`, and a termination the consumer was not told of as a warning.
+`authorization-expired`, sent by the provider's callback scheduler in the
+expired party's queue as a background delivery (see
+[Process and callback limits](#process-and-callback-limits)), so that the
+callbacks of live parties keep their turn and their admission. One run takes
+at most `pending_callbacks_per_party` processes of a party and
+`pending_callbacks` in total, counting the terminations still pending from
+earlier runs, transfers first; later runs take the rest, and the records of
+the party are evicted in any case once its grace period ends. When that callback fails or is
+cancelled at shutdown, also while it still waits, the process is still
+`TERMINATED`, recorded as out of sync; when the sender repeatedly has no
+capacity, the termination is given up in sync and a later run starts it again.
+Finalized negotiations and their agreements stay until they are evicted (see
+[Retention and eviction](#retention-and-eviction)), but their party can no
+longer use them; transfers under them are terminated like any other. A process
+skipped for a callback in flight is handled by a later run. Processes created
+without an expiry never expire. A termination the consumer was not told of is
+logged as a warning.
 
 The sweep relies on the authenticator's contract that
 `AuthenticatedParty.expires_at` is final for the party (see
@@ -556,18 +708,18 @@ The sweep relies on the authenticator's contract that
 authenticator must not report the expiry of one renewable credential, or the
 party's processes are terminated while it can still authenticate.
 
-`DspProvider.sweep_expired()` runs `terminate_expired()` every
-`expiry_sweep_interval` (a positive `timedelta`, one minute by default),
-logging a failing run and continuing. In provider mode the lifespan of
+`DspProvider.sweep_expired()` runs `evict_records()` and then
+`terminate_expired()` every `expiry_sweep_interval` (a positive `timedelta`,
+one minute by default), logging a failing run of either and continuing. In provider mode the lifespan of
 `create_dsp_app` runs the sweep while the application runs and stops it at
 shutdown; any application's shutdown also cancels the provider's pending
 automatic callbacks. Two applications created for one provider run two sweeps, which is
 harmless.
 
-Each termination is reserved before it waits for one of the four delivery
-slots. With many expired processes, a request for a process whose termination
-is still waiting therefore answers `400 invalid-transition` until the
-termination has been sent. Its party can no longer authenticate by then, unless
+`terminate_expired()` reserves every termination it takes at once, before any
+waits for a delivery slot. With many expired processes, a request for a process
+whose termination is still waiting therefore answers `400 invalid-transition`
+until the termination has been sent. Its party can no longer authenticate by then, unless
 the authenticator and the provider disagree on the time. To keep them agreeing,
 give both the same clock:
 

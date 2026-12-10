@@ -7,10 +7,8 @@ import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -19,12 +17,15 @@ from httk.store import EntryStore
 from httk.serve.http.identifiers import is_visible_ascii_identifier, urn_uuid, xsd_utc_timestamp
 from httk.serve.http.limits import resolve_limits
 from httk.serve.http.webhook import (
+    CallbackCapacityError,
     PinnedHttpsJsonPoster,
     WebhookTransportError,
+    callback_host,
     check_callback_url,
     deliver_with_retries,
 )
 
+from ._scheduler import CallbackScheduler, DeferredDelivery, Delivery, running_delivery
 from .authentication import ConsumerAuthenticator
 from .callbacks import CallbackSender, CallbackTransportError, DefaultCallbackSender, callback_url
 from .catalogue import (
@@ -61,7 +62,7 @@ from .serializers import (
     serialize_transfer,
     version_document,
 )
-from .state import DspState, TransitionRejected
+from .state import DspState, ProcessLimitReached, TransitionRejected
 
 type UuidFactory = Callable[[], UUID | str]
 type UtcClock = Callable[[], datetime]
@@ -69,8 +70,10 @@ type _AutomaticCallback = Callable[[], Awaitable[None]]
 
 _EXPIRED_CODE = "authorization-expired"
 _EXPIRED_REASON = "the consumer's authorization expired"
-_EXPIRY_DELIVERIES = 4
-"""Most termination callbacks to expired consumers in flight at once."""
+
+_PROCESSES_REASON = "too many processes are retained; retry later"
+_CALLBACKS_REASON = "too many callbacks are pending; retry later"
+_CAPACITY_REASON = "callback delivery capacity is exhausted"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +81,11 @@ _PAGE_NUMBER = re.compile(r"0|[1-9][0-9]{0,17}", re.ASCII)
 """A canonical page number, short enough to convert without hitting the integer-string limit."""
 
 _CALLBACK_REASON = "callbackAddress must be an admissible HTTPS URL of bounded length"
+
+_TERMINAL_STATES: Mapping[ProcessKind, frozenset[str]] = {
+    "negotiation": frozenset({"FINALIZED", "TERMINATED"}),
+    "transfer": frozenset({"COMPLETED", "TERMINATED"}),
+}
 
 
 def catalogue_fingerprint(document: Mapping[str, JsonValue]) -> str:
@@ -92,9 +100,45 @@ def catalogue_fingerprint(document: Mapping[str, JsonValue]) -> str:
 
 @dataclass(slots=True)
 class _AutomaticBatch:
-    """Hold callback actions reserved for one response's post-send hook."""
+    """Hold admitted automatic callbacks for one response's post-send hook, with the scheduler that admitted them."""
 
-    actions: list[_AutomaticCallback] = field(default_factory=list)
+    deliveries: list[tuple[CallbackScheduler, Delivery]] = field(default_factory=list)
+
+
+class _Admission:
+    """One automatic callback's admission to the scheduler, taken just before the state change it follows.
+
+    :param scheduler: Scheduler of the running event loop.
+    :param kind: DSP area of the request, for the refusal.
+    :param party: Party whose callback it is.
+    """
+
+    __slots__ = ("_kind", "held", "party", "scheduler")
+
+    def __init__(self, scheduler: CallbackScheduler, kind: ErrorKind, party: str) -> None:
+        self.scheduler = scheduler
+        self._kind: ErrorKind = kind
+        self.party = party
+        self.held = False
+
+    def take(self, provider_pid: str | None = None, consumer_pid: str | None = None) -> None:
+        """Count the callback as pending, or refuse with ``429 too-many-callbacks``; synchronous."""
+        if not self.scheduler.admit(self.party):
+            raise DspProtocolError(
+                self._kind,
+                429,
+                _CALLBACKS_REASON,
+                code="too-many-callbacks",
+                provider_pid=provider_pid,
+                consumer_pid=consumer_pid,
+            )
+        self.held = True
+
+    def withdraw(self) -> None:
+        """Give the admission back when its callback will not be scheduled after all; idempotent."""
+        if self.held:
+            self.held = False
+            self.scheduler.withdraw(self.party)
 
 
 def _message_object(message: object, kind: ErrorKind) -> dict[str, object]:
@@ -141,6 +185,19 @@ def _expiry(value: object) -> datetime | None:
     if value is not None and (not isinstance(value, datetime) or value.utcoffset() is None):
         raise TypeError("consumer_expires_at must be None or an aware datetime")
     return value
+
+
+def _callback_host(address: str) -> str:
+    """Return the host of a stored callback address as the default callback sender keys its per-host limit.
+
+    That key is the lowercase IDNA host name or address literal. Every stored
+    address passed the same parse at admission; the address itself serves as
+    the key should it not.
+    """
+    try:
+        return callback_host(address)
+    except WebhookTransportError:
+        return address
 
 
 def _path_segment(text: str) -> bool:
@@ -195,9 +252,28 @@ class DspProvider:
     data plane of :func:`~httk.serve.dsp.data_plane.create_data_plane_app`
     accepts through :meth:`authorize_data_access`.
 
-    All process state is in memory and is lost on restart. Callback transitions
-    are never committed until a peer acknowledges a 2xx response, except the
-    termination of an expired consumer's process.
+    All process state is in memory and is lost on restart; agreements are not
+    durable either. Callback transitions are never committed until a peer
+    acknowledges a 2xx response, except the termination of an expired
+    consumer's process.
+
+    Untrusted parties are bounded by :attr:`limits`. A request that would
+    store a process beyond ``processes_per_party`` retained processes of its
+    party or ``processes`` in total, or schedule an automatic callback beyond
+    ``pending_callbacks_per_party`` pending callbacks of its party or
+    ``pending_callbacks`` in total, is refused with ``429`` and stores nothing.
+    Automatic callbacks wait in per-party queues and are delivered round-robin
+    over the parties, at most ``callback_concurrency`` at a time and at most
+    ``callback_concurrency_per_host`` to one callback host. In its turn a
+    party sends its oldest callback that can start and waits behind no
+    callback of the same process, so that callbacks to a slow host hold up
+    neither other parties nor the party's callbacks of other processes. The
+    terminations the provider makes on its own (of an expired consumer's
+    process, or after a failed callback) are counted apart from the
+    consumers' callbacks and hold at most half of the delivery slots (at
+    least one), leaving the others to consumers' callbacks.
+    :meth:`evict_records` removes old terminal processes, and every record of
+    a party some time after it expired.
 
     A process created with ``consumer_expires_at`` belongs to a party that can
     no longer authenticate from that time on, and so can no longer reach it.
@@ -205,7 +281,8 @@ class DspProvider:
     process and sends the consumer the termination message, and when that
     callback fails or is cancelled, the process is terminated locally all the
     same and recorded as out of sync. Finalized negotiations and their
-    agreements stay, but their party can no longer use them. This relies on
+    agreements stay until :meth:`evict_records` removes them, but their party
+    can no longer use them. This relies on
     the authenticator's contract that
     :attr:`~httk.serve.dsp.authentication.AuthenticatedParty.expires_at` is
     final for the party: an authenticator must not report the expiry of one
@@ -227,8 +304,9 @@ class DspProvider:
         :attr:`automatic_progression` attribute may be changed between requests.
     :param callback_sender: Optional asynchronous callback transport. Supplying
         one bypasses default network policy and is useful for deterministic tests;
-        it is used as given, and no limit is applied to it. Without one, the
-        provider builds a :class:`~httk.serve.http.webhook.PinnedHttpsJsonPoster`
+        it is used as given, and only the provider's scheduler bounds what it
+        is given to send. Without one, the provider builds a
+        :class:`~httk.serve.http.webhook.PinnedHttpsJsonPoster`
         bounded by the ``callback_concurrency`` and
         ``callback_concurrency_per_host`` limits, which is closed (and
         replaced) when the last running application of
@@ -237,12 +315,13 @@ class DspProvider:
         A provider process identifier it yields must be usable as one request
         path segment; otherwise the request that needs it fails with
         :class:`RuntimeError` before anything is stored.
-    :param utc_clock: Optional UTC clock used for agreement timestamps and to
-        decide which consumers have expired.
+    :param utc_clock: Optional UTC clock, returning aware datetimes, used for
+        agreement timestamps, for the time a process becomes terminal, and to
+        decide which consumers have expired and which records are evicted.
     :param expiry_sweep_interval: Positive time between two runs of
-        :meth:`terminate_expired` in :meth:`sweep_expired`. Each run walks
-        every process record under the state lock, so very short intervals
-        cost CPU.
+        :meth:`evict_records` and :meth:`terminate_expired` in
+        :meth:`sweep_expired`. Each run walks every process record under the
+        state lock, so very short intervals cost CPU.
     :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
         keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
     :param allow_private_callback_addresses: Admit callback addresses whose
@@ -318,8 +397,11 @@ class DspProvider:
         self.catalogue_policy = MinimalDspCataloguePolicy() if catalogue_policy is None else catalogue_policy
         self._store = store
         self._inline_publications = inline
-        self._state = DspState()
         self._limits = resolved_limits
+        self._state = DspState(
+            processes_per_party=resolved_limits["processes_per_party"],
+            processes=resolved_limits["processes"],
+        )
         self._allow_private_callback_addresses = allow_private_callback_addresses
         self._default_sender: PinnedHttpsJsonPoster | None = None
         if callback_sender is None:
@@ -329,9 +411,8 @@ class DspProvider:
         self._running_applications = 0
         self._uuid_factory = uuid_factory
         self._utc_clock = utc_clock if utc_clock is not None else lambda: datetime.now(UTC)
-        self._automatic_tasks: set[asyncio.Task[None]] = set()
         self._expiry_sweep_seconds = expiry_sweep_interval.total_seconds()
-        self._expiry_slots_by_loop: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+        self._callback_scheduler: CallbackScheduler | None = None
 
     @property
     def limits(self) -> Mapping[str, int]:
@@ -382,12 +463,56 @@ class DspProvider:
             allow_private_addresses=self._allow_private_callback_addresses,
         )
 
-    def _expiry_slots(self) -> asyncio.Semaphore:
-        """Return the expiry delivery slots of the running event loop, created on first use there."""
-        loop = asyncio.get_running_loop()
-        if self._expiry_slots_by_loop is None or self._expiry_slots_by_loop[0] is not loop:
-            self._expiry_slots_by_loop = (loop, asyncio.Semaphore(_EXPIRY_DELIVERIES))
-        return self._expiry_slots_by_loop[1]
+    def _scheduler(self) -> CallbackScheduler:
+        """Return the automatic-callback scheduler of the running event loop, created on first use there.
+
+        A scheduler belongs to one loop; one of a previous loop is dropped with
+        whatever it still held, which that loop can no longer run.
+        """
+        scheduler = self._current_scheduler()
+        if scheduler is None:
+            scheduler = self._callback_scheduler = CallbackScheduler(
+                concurrency=self._limits["callback_concurrency"],
+                per_host=self._limits["callback_concurrency_per_host"],
+                per_party=self._limits["pending_callbacks_per_party"],
+                total=self._limits["pending_callbacks"],
+            )
+        return scheduler
+
+    def _current_scheduler(self) -> CallbackScheduler | None:
+        """Return the scheduler of the running event loop, if one was created there."""
+        scheduler = self._callback_scheduler
+        if scheduler is None or scheduler.loop is not asyncio.get_running_loop():
+            return None
+        return scheduler
+
+    def _admission(self, kind: ErrorKind, consumer: str) -> _Admission | None:
+        """Prepare the admission of one automatic callback, or ``None`` without automatic progression."""
+        return _Admission(self._scheduler(), kind, consumer) if self.automatic_progression else None
+
+    def _now(self) -> datetime:
+        """Read the provider's clock, requiring an aware datetime."""
+        now = self._utc_clock()
+        if not isinstance(now, datetime) or now.utcoffset() is None:
+            raise TypeError("utc_clock must return an aware datetime")
+        return now
+
+    def _settled_at(self, kind: ProcessKind, state: str | None) -> datetime | None:
+        """Return the time to record for a process settling into ``state``: the clock's, on entry to a terminal state.
+
+        Read before the settlement, so that a failing clock never keeps it
+        from happening: the failure is logged and the process's terminal time
+        is left unset, until :meth:`evict_records` sets it.
+        """
+        if state not in _TERMINAL_STATES[kind]:
+            return None
+        try:
+            return self._now()
+        except Exception:
+            _LOGGER.exception(
+                "utc_clock failed while a DSP %s process became terminal; its terminal time is left unset", kind
+            )
+            return None
 
     def _next_identifier(self) -> str:
         """Render the next process identifier, restating the DSP factory contract on failure."""
@@ -474,8 +599,8 @@ class DspProvider:
 
         The HTTP adapter uses the returned private holder to release callbacks
         only from that response's background hook.  Ordinary callers do not
-        need this seam: their automatic callbacks are managed immediately after
-        the business method returns.
+        need this seam: their automatic callbacks are scheduled immediately
+        after the business method returns.
 
         :return: An empty response-local automatic callback holder.
         """
@@ -487,47 +612,72 @@ class DspProvider:
         :param batch: Holder returned by :meth:`automatic_batch`.
         :return: Whether the holder contains at least one action.
         """
-        return bool(batch.actions)
+        return bool(batch.deliveries)
 
     async def release_automatic(self, batch: _AutomaticBatch) -> None:
-        """Start one response's automatic callbacks after its body was sent.
+        """Schedule one response's automatic callbacks after its body was sent.
 
         :param batch: Holder returned by :meth:`automatic_batch`.
         """
-        actions = tuple(batch.actions)
-        batch.actions.clear()
-        for action in actions:
-            self._start_automatic(action)
+        deliveries = tuple(batch.deliveries)
+        batch.deliveries.clear()
+        for scheduler, delivery in deliveries:
+            scheduler.submit(delivery, admitted=True)
+            scheduler.release_process(delivery.process)
+
+    def _discard_automatic(self, batch: _AutomaticBatch) -> None:
+        """Give back the admissions of a response's callbacks that will never be released.
+
+        For a response that failed or was never sent; after
+        :meth:`release_automatic` it does nothing.
+        """
+        deliveries = tuple(batch.deliveries)
+        batch.deliveries.clear()
+        for scheduler, delivery in deliveries:
+            scheduler.withdraw(delivery.party)
+            scheduler.release_process(delivery.process)
 
     async def drain_automatic(self) -> None:
-        """Wait until all provider-managed automatic callback tasks settle."""
-        while self._automatic_tasks:
-            await asyncio.gather(*tuple(self._automatic_tasks), return_exceptions=True)
+        """Wait until no automatic callback of the running event loop is queued or being delivered."""
+        scheduler = self._current_scheduler()
+        if scheduler is not None:
+            await scheduler.drain()
 
     async def cancel_automatic(self) -> None:
-        """Cancel and drain provider-managed automatic callbacks at shutdown."""
-        tasks = tuple(self._automatic_tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        """Cancel and drain the automatic callbacks of the running event loop at shutdown.
+
+        Queued callbacks are dropped and running ones cancelled; each releases
+        its reservation as a failed delivery would, except that an expiry
+        termination that never started is settled as a cancelled one.
+        """
+        scheduler = self._current_scheduler()
+        if scheduler is not None:
+            await scheduler.cancel()
 
     async def terminate_expired(self) -> int:
-        """Start terminating, as the provider, every open process of a consumer that has expired.
+        """Start terminating, as the provider, the open processes of consumers that have expired.
 
         A consumer has expired once the provider's clock reaches its
         ``consumer_expires_at``. Each such process that is not terminal and has
         no callback in flight is terminated with code ``authorization-expired``:
-        a background callback reserves the termination, so the process can make
-        no other transition, and then sends it, at most four at a time so that
-        callbacks of live processes keep their capacity. A consumer request to
-        a process whose termination waits for a slot answers ``400
-        invalid-transition``. When the callback fails, or is cancelled at
-        shutdown, the process is terminated locally all the same and its
-        delivery is recorded as out of sync. A process skipped for a callback in
-        flight is handled by a later run. Finalized negotiations are not
-        touched. A process another transition settled first is logged at
-        ``INFO``, a termination the consumer was not told of as a warning;
+        its termination is reserved, in one step for all the processes this run
+        takes, so that the process can make no other transition (a request to
+        it answers ``400 invalid-transition``), and then sent through the
+        provider's callback scheduler, in the expired party's queue. These
+        terminations are background deliveries: they never take the live
+        pending-callback counts that admit consumers' requests, and they hold
+        at most half of the ``callback_concurrency`` running slots (at least
+        one). A run takes a process only while the background deliveries
+        pending stay below ``pending_callbacks`` in total and below
+        ``pending_callbacks_per_party`` for its party, transfers first; the
+        others are left as they are and taken by a later run. When the callback
+        fails, or is cancelled at shutdown (also while still queued), the
+        process is terminated locally all the same and its delivery is recorded
+        as out of sync. When the callback sender repeatedly finds no capacity,
+        the reservation is released instead, and a later run starts the
+        termination again. A process skipped for a callback in flight is
+        handled by a later run. Finalized negotiations are not touched. A
+        termination the consumer was not told of is logged as a warning;
         :meth:`drain_automatic` waits for the started terminations.
 
         :return: Number of processes whose termination was started.
@@ -535,44 +685,157 @@ class DspProvider:
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
-        now = self._utc_clock()
-        if not isinstance(now, datetime) or now.utcoffset() is None:
-            raise TypeError("utc_clock must return an aware datetime")
-        negotiations, transfers = await self._state.expired(now)
-        for provider_pid in transfers:
-            self._start_automatic(partial(self._terminate_expired_process, "transfer", provider_pid))
-        for provider_pid in negotiations:
-            self._start_automatic(partial(self._terminate_expired_process, "negotiation", provider_pid))
+        now = self._now()
+        scheduler = self._scheduler()
+        negotiations, transfers = await self._state.reserve_expired(
+            now, admit=lambda party: scheduler.admit(party, background=True)
+        )
+        for transfer, token in transfers:
+            scheduler.submit(self._expiry_delivery("transfer", transfer, token), admitted=True)
+        for negotiation, token in negotiations:
+            scheduler.submit(self._expiry_delivery("negotiation", negotiation, token), admitted=True)
         return len(negotiations) + len(transfers)
 
-    async def _terminate_expired_process(self, kind: ProcessKind, provider_pid: str) -> None:
-        """Terminate one expired consumer's process, logging the expected outcomes at their level."""
-        terminate = self._terminate_transfer if kind == "transfer" else self._terminate_negotiation
-        try:
-            await terminate(provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True)
-        except DspProtocolError as error:
-            if error.code == "invalid-transition":
-                _LOGGER.info("expired DSP %s process already settled: providerPid=%r", kind, provider_pid)
-            elif error.code == "callback-failed":
-                _LOGGER.warning(
-                    "expired DSP %s process was terminated for expiry but the consumer was not notified "
-                    "(out of sync): providerPid=%r",
-                    kind,
-                    provider_pid,
+    def _expiry_delivery(self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, token: str) -> Delivery:
+        """Build the scheduled termination of an expired consumer's process whose termination is reserved."""
+        provider_pid = record.provider_pid
+        if isinstance(record, NegotiationRecord):
+            negotiation = (record, token)
+
+            async def run() -> None:
+                await self._run_automatic(
+                    self._terminate_expired_process(
+                        "negotiation",
+                        provider_pid,
+                        self._terminate_negotiation(
+                            provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=negotiation
+                        ),
+                    )
                 )
-            else:
+
+        else:
+            transfer = (record, token)
+
+            async def run() -> None:
+                await self._run_automatic(
+                    self._terminate_expired_process(
+                        "transfer",
+                        provider_pid,
+                        self._terminate_transfer(
+                            provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=transfer
+                        ),
+                    )
+                )
+
+        async def exhausted(deferred: DeferredDelivery) -> None:
+            await self._release_reservation(kind, provider_pid, token)
+            self._log_undelivered(deferred)
+
+        async def cancelled() -> None:
+            fail = self._state.fail_negotiation if kind == "negotiation" else self._state.fail_transfer
+            await fail(
+                provider_pid,
+                token,
+                detail="callback delivery was cancelled",
+                retries=0,
+                state="TERMINATED",
+                now=self._settled_at(kind, "TERMINATED"),
+            )
+
+        return Delivery(
+            party=record.consumer,
+            process=(kind, provider_pid),
+            host=_callback_host(record.callback_address),
+            run=run,
+            exhausted=exhausted,
+            cancelled=cancelled,
+            background=True,
+        )
+
+    async def _terminate_expired_process(
+        self, kind: ProcessKind, provider_pid: str, termination: Awaitable[None]
+    ) -> None:
+        """Await one expired consumer's process termination, logging an undelivered one as a warning."""
+        try:
+            await termination
+        except DeferredDelivery:
+            raise
+        except DspProtocolError as error:
+            if error.code != "callback-failed":
                 raise
+            _LOGGER.warning(
+                "expired DSP %s process was terminated for expiry but the consumer was not notified "
+                "(out of sync): providerPid=%r",
+                kind,
+                provider_pid,
+            )
+
+    async def evict_records(self) -> int:
+        """Evict the process records that the retention limits no longer keep.
+
+        In order, by the provider's clock (``now``) and its
+        :attr:`limits`:
+
+        - every process, in any state, of a consumer that expired at least
+          ``expired_party_grace_seconds`` ago, with its agreement and data
+          credentials; its queued automatic callbacks are dropped and its
+          running ones cancelled first, and the processes are found and evicted
+          in one step, so that none gets a new callback in between;
+        - a ``TERMINATED`` negotiation, and a ``COMPLETED`` or ``TERMINATED``
+          transfer, terminal for at least ``terminal_retention_seconds``;
+        - a ``FINALIZED`` negotiation and its agreement once its consumer has
+          expired, or, for a consumer that never expires, finalized for at
+          least ``agreement_retention_seconds``.
+
+        The last two never evict a process with a callback reserved, queued or
+        running, nor a negotiation whose agreement a transfer that is not
+        terminal still uses. A terminal process whose terminal time could not
+        be read (the clock failed when it settled) is given ``now`` as its
+        terminal time, and retained from then. An evicted process, its
+        agreement and its data credentials are unknown afterwards; so is the
+        consumer process identifier of an evicted transfer, so that a repeated
+        request for it is a new request. Before its grace period ends, the
+        processes of an expired consumer that are not terminal are kept, so
+        their expiry terminations can run.
+
+        :return: Number of processes evicted.
+        :raises TypeError: If the provider's clock does not return an aware datetime.
+        :raises RuntimeError: If the provider has no authenticator.
+        """
+        self._require_authenticator()
+        now = self._now()
+        limits = self._limits
+        cutoff = now - timedelta(seconds=limits["expired_party_grace_seconds"])
+        scheduler = self._current_scheduler()
+        busy = None if scheduler is None else scheduler.busy
+        evicted, kept = await self._state.evict_expired(cutoff, busy=busy)
+        while kept:
+            assert scheduler is not None
+            await scheduler.abandon(kept)
+            removed, kept = await self._state.evict_expired(cutoff, busy=busy)
+            evicted += removed
+        evicted += await self._state.evict_retained(
+            now,
+            terminal_retention=timedelta(seconds=limits["terminal_retention_seconds"]),
+            agreement_retention=timedelta(seconds=limits["agreement_retention_seconds"]),
+            busy=busy,
+        )
+        return evicted
 
     async def sweep_expired(self) -> None:
-        """Run :meth:`terminate_expired` once every sweep interval until cancelled.
+        """Run :meth:`evict_records` and :meth:`terminate_expired` once every sweep interval until cancelled.
 
-        A failing run is logged and the next run still takes place.
+        A failing run of either is logged and the next run still takes place.
 
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
         while True:
             await asyncio.sleep(self._expiry_sweep_seconds)
+            try:
+                await self.evict_records()
+            except Exception:
+                _LOGGER.exception("evicting retained DSP process records failed")
             try:
                 await self.terminate_expired()
             except Exception:
@@ -844,13 +1107,21 @@ class DspProvider:
         only after the returned process snapshot has been acknowledged to the
         caller.
 
+        A valid request is refused with ``429``, storing nothing, when the
+        party already holds ``processes_per_party`` processes or the provider
+        ``processes`` (code ``too-many-processes``), or, with automatic
+        progression, when the agreement callback cannot be admitted because
+        the party already has ``pending_callbacks_per_party`` callbacks pending
+        or the provider ``pending_callbacks`` (code ``too-many-callbacks``).
+
         :param message: Contract request message JSON.
         :param consumer: Authenticated party identifier.
         :param consumer_expires_at: Aware time from which ``consumer`` can no
             longer authenticate, or ``None`` if it never expires.
         :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
         :return: Newly created DSP negotiation document.
-        :raises httk.serve.dsp.models.DspProtocolError: If message validation fails.
+        :raises httk.serve.dsp.models.DspProtocolError: If message validation
+            fails, or a limit refuses the request.
         :raises TypeError: If ``consumer`` or ``consumer_expires_at`` is malformed.
         :raises RuntimeError: If the provider has no authenticator, or
             ``uuid_factory`` yields an unusable process identifier.
@@ -874,14 +1145,28 @@ class DspProvider:
             consumer=consumer,
             consumer_expires_at=consumer_expires_at,
         )
+        admission = self._admission("negotiation", consumer)
         try:
-            await self._state.create_negotiation(record)
+            await self._state.create_negotiation(record, admit=None if admission is None else admission.take)
         except ValueError as error:
             raise DspProtocolError(
                 "negotiation", 400, "the process identifier is already in use", code="duplicate-process"
             ) from error
-        if self.automatic_progression:
-            self._queue_automatic(_automatic_batch, lambda: self.send_agreement(record.provider_pid))
+        except ProcessLimitReached as error:
+            raise self._too_many_processes("negotiation") from error
+        except BaseException:
+            if admission is not None:
+                admission.withdraw()
+            raise
+        if admission is not None:
+            self._schedule(
+                _automatic_batch,
+                admission,
+                "negotiation",
+                record.provider_pid,
+                record.callback_address,
+                lambda: self.send_agreement(record.provider_pid),
+            )
         return serialize_negotiation(record)
 
     async def counter_request(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
@@ -945,7 +1230,10 @@ class DspProvider:
         ``VERIFIED``: its target must be a dataset that the live catalogue still
         offers (its ``assignee`` is ``consumer``, the process owner, by
         construction). Otherwise the process is left unchanged, no finalization
-        is scheduled and the error is ``invalid-agreement``.
+        is scheduled and the error is ``invalid-agreement``. With automatic
+        progression, a verification whose finalization callback cannot be
+        admitted (see :meth:`request_negotiation`) is refused with ``429
+        too-many-callbacks`` and leaves the process unchanged.
 
         :param provider_pid: Provider negotiation process identifier from the route.
         :param message: Agreement-verification message JSON.
@@ -977,9 +1265,28 @@ class DspProvider:
                     consumer_pid=snapshot.consumer_pid,
                 )
 
-        await self._receive_negotiation(provider_pid, frozenset({"AGREED"}), "VERIFIED", check=valid_agreement)
-        if self.automatic_progression:
-            self._queue_automatic(_automatic_batch, lambda: self.finalize_negotiation(provider_pid))
+        admission = self._admission("negotiation", consumer)
+
+        def admitted_agreement(snapshot: NegotiationRecord) -> None:
+            valid_agreement(snapshot)
+            if admission is not None:
+                admission.take(snapshot.provider_pid, snapshot.consumer_pid)
+
+        try:
+            await self._receive_negotiation(provider_pid, frozenset({"AGREED"}), "VERIFIED", check=admitted_agreement)
+        except BaseException:
+            if admission is not None:
+                admission.withdraw()
+            raise
+        if admission is not None:
+            self._schedule(
+                _automatic_batch,
+                admission,
+                "negotiation",
+                provider_pid,
+                record.callback_address,
+                lambda: self.finalize_negotiation(provider_pid),
+            )
 
     async def receive_negotiation_termination(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -1046,8 +1353,21 @@ class DspProvider:
         repeated start is not a transition: a consumer that refuses it or
         cannot be reached leaves the transfer ``STARTED``, in sync and with its
         previous credential, and the failure is only logged at ``INFO``. A repeated request for a transfer that
-        is out of sync, ``SUSPENDED``, ``COMPLETED`` or ``TERMINATED`` is only
-        answered with the transfer's current state, and nothing is sent.
+        is out of sync, ``SUSPENDED``, ``COMPLETED`` or ``TERMINATED``, or
+        whose start or repeated start is still queued or being sent, is only
+        answered with the transfer's current state, and nothing more is sent.
+        A transfer that has been evicted is unknown, together with its
+        consumer process ID: a repeated request for it creates a new transfer.
+
+        A request for a new transfer is refused with ``429``, storing nothing,
+        when the party already holds ``processes_per_party`` processes or the
+        provider ``processes`` (code ``too-many-processes``); an identical
+        repeated request is never refused for that. With automatic progression,
+        any request whose start, or repeated start, cannot be admitted to the
+        callback scheduler (see :meth:`request_negotiation`) is refused with
+        ``429 too-many-callbacks``: a new transfer is then not stored, and a
+        repeated request changes nothing and sends nothing, exactly as if the
+        repeated start had not been due.
 
         :param message: Transfer request message JSON.
         :param consumer: Authenticated party identifier.
@@ -1057,7 +1377,7 @@ class DspProvider:
         :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
         :return: Newly created or idempotently recovered transfer-process document.
         :raises httk.serve.dsp.models.DspProtocolError: If the party has no such
-            agreement, or request validation or callback delivery fails.
+            agreement, request validation fails, or a limit refuses the request.
         :raises TypeError: If ``consumer`` or ``consumer_expires_at`` is malformed.
         :raises RuntimeError: If the provider has no authenticator, or
             ``uuid_factory`` yields an unusable process identifier.
@@ -1092,6 +1412,7 @@ class DspProvider:
             transfer_format = publication.distribution.format
             if requested_format != transfer_format:
                 raise DspProtocolError("transfer", 400, "transfer format is not supported", code="unsupported-format")
+            admission = self._admission("transfer", consumer)
             try:
                 stored, created = await self._state.get_or_create_transfer_for_consumer(
                     consumer,
@@ -1106,33 +1427,55 @@ class DspProvider:
                         consumer=consumer,
                         consumer_expires_at=consumer_expires_at,
                     ),
+                    admit=None if admission is None else admission.take,
                 )
             except ValueError as error:
                 raise DspProtocolError(
                     "transfer", 400, "the process identifier is already in use", code="duplicate-process"
                 ) from error
-        else:
-            created = False
-        if not created:
-            if (
-                stored.callback_address != callback
-                or stored.agreement_id != agreement_id
-                or stored.format != requested_format
-            ):
-                raise DspProtocolError(
-                    "transfer", 400, "consumerPid is already used by a conflicting transfer", code="duplicate-process"
-                )
-            if self.automatic_progression and not stored.delivery.out_of_sync:
-                if stored.state == "REQUESTED":
-                    self._queue_automatic(_automatic_batch, lambda: self.start_transfer(stored.provider_pid))
-                elif stored.state == "STARTED":
-                    self._queue_automatic(
+            except ProcessLimitReached as error:
+                raise self._too_many_processes("transfer") from error
+            except BaseException:
+                if admission is not None:
+                    admission.withdraw()
+                raise
+            if created:
+                if admission is not None:
+                    self._schedule(
                         _automatic_batch,
-                        lambda: self._repeat_start(stored.provider_pid),
+                        admission,
+                        "transfer",
+                        stored.provider_pid,
+                        stored.callback_address,
+                        lambda: self.start_transfer(stored.provider_pid),
                     )
-            return serialize_transfer(stored)
-        if self.automatic_progression:
-            self._queue_automatic(_automatic_batch, lambda: self.start_transfer(stored.provider_pid))
+                return serialize_transfer(stored)
+        if (
+            stored.callback_address != callback
+            or stored.agreement_id != agreement_id
+            or stored.format != requested_format
+        ):
+            raise DspProtocolError(
+                "transfer", 400, "consumerPid is already used by a conflicting transfer", code="duplicate-process"
+            )
+        admission = self._admission("transfer", consumer)
+        if (
+            admission is not None
+            and not stored.delivery.out_of_sync
+            and stored.state in {"REQUESTED", "STARTED"}
+            and not admission.scheduler.busy("transfer", stored.provider_pid)
+        ):
+            admission.take()
+            provider_pid = stored.provider_pid
+            action = self.start_transfer if stored.state == "REQUESTED" else self._repeat_start
+            self._schedule(
+                _automatic_batch,
+                admission,
+                "transfer",
+                provider_pid,
+                stored.callback_address,
+                lambda: action(provider_pid),
+            )
         return serialize_transfer(stored)
 
     async def resume_transfer(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
@@ -1342,7 +1685,15 @@ class DspProvider:
         self._require_authenticator()
         await self._terminate_negotiation(provider_pid, code=code, reason=reason, abandon=False)
 
-    async def _terminate_negotiation(self, provider_pid: str, *, code: str, reason: str, abandon: bool) -> None:
+    async def _terminate_negotiation(
+        self,
+        provider_pid: str,
+        *,
+        code: str,
+        reason: str,
+        abandon: bool,
+        reserved: tuple[NegotiationRecord, str] | None = None,
+    ) -> None:
         """Send provider termination; with ``abandon``, terminate locally when delivery fails."""
         await self._send_negotiation(
             provider_pid,
@@ -1360,6 +1711,7 @@ class DspProvider:
             },
             termination=True,
             abandon=abandon,
+            reserved=reserved,
         )
 
     async def start_transfer(self, provider_pid: str) -> None:
@@ -1392,9 +1744,14 @@ class DspProvider:
         await self._start_transfer(provider_pid)
 
     async def _repeat_start(self, provider_pid: str) -> None:
-        """Send a started transfer's start again; that it is not sent is an expected outcome, logged at ``INFO``."""
+        """Send a started transfer's start again; that it is not sent is an expected outcome, logged at ``INFO``.
+
+        A start the sender found no capacity for raises :class:`DeferredDelivery`, so it is queued again.
+        """
         try:
             await self._start_transfer(provider_pid, repeat=True)
+        except DeferredDelivery:
+            raise
         except DspProtocolError as error:
             _LOGGER.info(
                 "repeated DSP transfer start was not sent or not acknowledged: code=%r providerPid=%r consumerPid=%r",
@@ -1518,7 +1875,15 @@ class DspProvider:
         self._require_authenticator()
         await self._terminate_transfer(provider_pid, code=code, reason=reason, abandon=False)
 
-    async def _terminate_transfer(self, provider_pid: str, *, code: str, reason: str, abandon: bool) -> None:
+    async def _terminate_transfer(
+        self,
+        provider_pid: str,
+        *,
+        code: str,
+        reason: str,
+        abandon: bool,
+        reserved: tuple[TransferRecord, str] | None = None,
+    ) -> None:
         """Send provider termination; with ``abandon``, terminate locally when delivery fails."""
         await self._send_transfer(
             provider_pid,
@@ -1536,6 +1901,7 @@ class DspProvider:
             },
             termination=True,
             abandon=abandon,
+            reserved=reserved,
         )
 
     async def _send_negotiation(
@@ -1550,51 +1916,76 @@ class DspProvider:
         agreement: AgreementRecord | None = None,
         termination: bool = False,
         abandon: bool = False,
+        reserved: tuple[NegotiationRecord, str] | None = None,
     ) -> None:
         """Reserve, deliver, and conditionally commit one negotiation callback.
 
-        With ``abandon``, delivery waits for one of the expiry slots, and a failed
-        delivery still enters ``target_state``, out of sync. A cancelled delivery,
-        or any other failure between reservation and acknowledgement, is
-        recorded as failed, so that the reservation never outlives it.
+        With ``abandon``, a failed delivery still enters ``target_state``, out
+        of sync. A cancelled delivery, or any other failure between reservation
+        and acknowledgement, is recorded as failed, so that the reservation
+        never outlives it; so is an acknowledged delivery whose commit fails or
+        is cancelled. A delivery the sender found no capacity for was
+        never attempted: it raises :class:`DeferredDelivery` and changes
+        nothing, releasing a reservation it made itself and keeping one
+        ``reserved`` by the caller (a snapshot and token of
+        :meth:`DspState.reserve_negotiation` or :meth:`DspState.reserve_expired`).
+        A non-termination callback that fails is followed by the provider's
+        termination of the process (see :meth:`_terminate_after_failure`).
         """
-        try:
-            record, token = await self._state.reserve_negotiation(
-                provider_pid,
-                expected_states=expected_states,
-                transition=transition,
-            )
-        except KeyError as error:
-            raise process_not_found("negotiation") from error
-        except TransitionRejected as error:
-            raise self._transition_error("negotiation", provider_pid, error) from error
-        try:
-            async with self._expiry_slots() if abandon else nullcontext():
-                await deliver_with_retries(
-                    self._sender,
-                    callback_url(
-                        record.callback_address, f"/negotiations/{quote(record.consumer_pid, safe='')}/{path_part}"
-                    ),
-                    build(record),
+        failed_state = target_state if abandon else None
+        if reserved is not None:
+            record, token = reserved
+        else:
+            try:
+                record, token = await self._state.reserve_negotiation(
+                    provider_pid,
+                    expected_states=expected_states,
+                    transition=transition,
                 )
+            except KeyError as error:
+                raise process_not_found("negotiation") from error
+            except TransitionRejected as error:
+                raise self._transition_error("negotiation", provider_pid, error) from error
+        try:
+            await deliver_with_retries(
+                self._sender,
+                callback_url(
+                    record.callback_address, f"/negotiations/{quote(record.consumer_pid, safe='')}/{path_part}"
+                ),
+                build(record),
+            )
+        except CallbackCapacityError as error:
+            if reserved is None:
+                await self._state.release_negotiation(provider_pid, token)
+            raise DeferredDelivery(
+                "negotiation",
+                503,
+                _CAPACITY_REASON,
+                code="callback-capacity",
+                provider_pid=record.provider_pid,
+                consumer_pid=record.consumer_pid,
+            ) from error
         except asyncio.CancelledError:
             await self._state.fail_negotiation(
                 provider_pid,
                 token,
                 detail="callback delivery was cancelled",
                 retries=0,
-                state=target_state if abandon else None,
+                state=failed_state,
+                now=self._settled_at("negotiation", failed_state),
             )
             raise
         except CallbackTransportError as error:
             await self._state.fail_negotiation(
-                provider_pid, token, detail=error.detail, retries=2, state=target_state if abandon else None
+                provider_pid,
+                token,
+                detail=error.detail,
+                retries=2,
+                state=failed_state,
+                now=self._settled_at("negotiation", failed_state),
             )
             if not termination:
-                try:
-                    await self.terminate_negotiation(provider_pid, code="callback-failed", reason=error.detail)
-                except (DspProtocolError, DspTransitionSuperseded):
-                    pass
+                await self._terminate_after_failure("negotiation", record, error.detail)
             raise DspProtocolError(
                 "negotiation",
                 502,
@@ -1609,10 +2000,30 @@ class DspProvider:
                 token,
                 detail=f"callback failed: {type(error).__name__}",
                 retries=0,
-                state=target_state if abandon else None,
+                state=failed_state,
+                now=self._settled_at("negotiation", failed_state),
             )
             raise
-        if not await self._state.commit_negotiation(provider_pid, token, state=target_state, agreement=agreement):
+        try:
+            committed = await self._state.commit_negotiation(
+                provider_pid,
+                token,
+                state=target_state,
+                agreement=agreement,
+                now=self._settled_at("negotiation", target_state),
+            )
+        except BaseException as error:
+            # Cancelled, say, while waiting for the state lock: the commit did not happen.
+            await self._state.fail_negotiation(
+                provider_pid,
+                token,
+                detail=f"acknowledged callback was not recorded: {type(error).__name__}",
+                retries=0,
+                state=failed_state,
+                now=self._settled_at("negotiation", failed_state),
+            )
+            raise
+        if not committed:
             raise DspTransitionSuperseded("callback transition was superseded")
 
     async def _send_transfer(
@@ -1628,56 +2039,77 @@ class DspProvider:
         abandon: bool = False,
         data_credential_sha256: str | None = None,
         repeat: bool = False,
+        reserved: tuple[TransferRecord, str] | None = None,
     ) -> None:
         """Reserve, deliver, and conditionally commit one transfer callback.
 
-        With ``abandon``, delivery waits for one of the expiry slots, and a failed
-        delivery still enters ``target_state``, out of sync. A cancelled delivery,
-        or any other failure between reservation and acknowledgement, is
-        recorded as failed, so that the reservation never outlives it, and a
-        data credential it carries is no longer accepted. With ``repeat`` the
-        callback is no transition: any failure only releases the reservation,
-        leaving state and delivery health as they were, and nothing is terminated.
+        With ``abandon``, a failed delivery still enters ``target_state``, out
+        of sync. A cancelled delivery, or any other failure between reservation
+        and acknowledgement, or of the commit after it, is recorded as failed,
+        so that the reservation never outlives it, and a data credential it
+        carries is no longer accepted. With ``repeat`` the callback is no transition: any failure
+        only releases the reservation, leaving state and delivery health as
+        they were, and nothing is terminated. A delivery the sender found no
+        capacity for was never attempted: it raises :class:`DeferredDelivery`
+        and changes nothing, releasing a reservation it made itself (with its
+        data credential) and keeping one ``reserved`` by the caller. A
+        callback that is neither a termination nor a repeat and fails is
+        followed by the provider's termination of the transfer (see
+        :meth:`_terminate_after_failure`).
         """
 
         async def failed(detail: str, retries: int) -> None:
             if repeat:
                 await self._state.release_transfer(provider_pid, token)
             else:
+                failed_state = target_state if abandon else None
                 await self._state.fail_transfer(
-                    provider_pid, token, detail=detail, retries=retries, state=target_state if abandon else None
+                    provider_pid,
+                    token,
+                    detail=detail,
+                    retries=retries,
+                    state=failed_state,
+                    now=self._settled_at("transfer", failed_state),
                 )
 
-        try:
-            record, token = await self._state.reserve_transfer(
-                provider_pid,
-                expected_states=expected_states,
-                transition=transition,
-                data_credential_sha256=data_credential_sha256,
-            )
-        except KeyError as error:
-            raise process_not_found("transfer") from error
-        except TransitionRejected as error:
-            raise self._transition_error("transfer", provider_pid, error) from error
-        try:
-            async with self._expiry_slots() if abandon else nullcontext():
-                await deliver_with_retries(
-                    self._sender,
-                    callback_url(
-                        record.callback_address, f"/transfers/{quote(record.consumer_pid, safe='')}/{path_part}"
-                    ),
-                    build(record),
+        if reserved is not None:
+            record, token = reserved
+        else:
+            try:
+                record, token = await self._state.reserve_transfer(
+                    provider_pid,
+                    expected_states=expected_states,
+                    transition=transition,
+                    data_credential_sha256=data_credential_sha256,
                 )
+            except KeyError as error:
+                raise process_not_found("transfer") from error
+            except TransitionRejected as error:
+                raise self._transition_error("transfer", provider_pid, error) from error
+        try:
+            await deliver_with_retries(
+                self._sender,
+                callback_url(record.callback_address, f"/transfers/{quote(record.consumer_pid, safe='')}/{path_part}"),
+                build(record),
+            )
+        except CallbackCapacityError as error:
+            if reserved is None:
+                await self._state.release_transfer(provider_pid, token)
+            raise DeferredDelivery(
+                "transfer",
+                503,
+                _CAPACITY_REASON,
+                code="callback-capacity",
+                provider_pid=record.provider_pid,
+                consumer_pid=record.consumer_pid,
+            ) from error
         except asyncio.CancelledError:
             await failed("callback delivery was cancelled", 0)
             raise
         except CallbackTransportError as error:
             await failed(error.detail, 2)
             if not termination and not repeat:
-                try:
-                    await self.terminate_transfer(provider_pid, code="callback-failed", reason=error.detail)
-                except (DspProtocolError, DspTransitionSuperseded):
-                    pass
+                await self._terminate_after_failure("transfer", record, error.detail)
             raise DspProtocolError(
                 "transfer",
                 502,
@@ -1689,27 +2121,131 @@ class DspProvider:
         except BaseException as error:
             await failed(f"callback failed: {type(error).__name__}", 0)
             raise
-        if not await self._state.commit_transfer(provider_pid, token, state=target_state):
+        try:
+            committed = await self._state.commit_transfer(
+                provider_pid, token, state=target_state, now=self._settled_at("transfer", target_state)
+            )
+        except BaseException as error:
+            # Cancelled, say, while waiting for the state lock: the commit did not happen.
+            await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
+            raise
+        if not committed:
             raise DspTransitionSuperseded("callback transition was superseded")
 
-    def _queue_automatic(self, batch: _AutomaticBatch | None, action: _AutomaticCallback) -> None:
-        """Queue an automatic callback for one response or manage it directly."""
-        if batch is None:
-            self._start_automatic(action)
-        else:
-            batch.actions.append(action)
+    async def _terminate_after_failure(
+        self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, detail: str
+    ) -> None:
+        """Terminate, as the provider, a process whose callback failed, with code ``callback-failed``.
 
-    def _start_automatic(self, action: _AutomaticCallback) -> None:
-        """Create one tracked callback task after its initiating handler returns."""
-        task = asyncio.create_task(self._run_automatic(action()))
-        self._automatic_tasks.add(task)
-        task.add_done_callback(self._automatic_tasks.discard)
+        Inside a scheduled delivery, the termination is queued as a separate
+        background delivery in the same party's queue, never refused, so that
+        the failed delivery's slot is not held for a second callback; called
+        directly, it is sent before this returns. Its own failure leaves the
+        process out of sync, as it was.
+        """
+        provider_pid = record.provider_pid
+        terminate = self.terminate_negotiation if kind == "negotiation" else self.terminate_transfer
+        scheduler = self._current_scheduler()
+        if running_delivery() is None or scheduler is None:
+            try:
+                await terminate(provider_pid, code="callback-failed", reason=detail)
+            except (DspProtocolError, DspTransitionSuperseded):
+                pass
+            return
+
+        async def attempt() -> None:
+            try:
+                await terminate(provider_pid, code="callback-failed", reason=detail)
+            except DeferredDelivery:
+                raise
+            except (DspProtocolError, DspTransitionSuperseded):
+                return
+
+        async def run() -> None:
+            await self._run_automatic(attempt())
+
+        async def exhausted(deferred: DeferredDelivery) -> None:
+            self._log_undelivered(deferred)
+
+        scheduler.submit(
+            Delivery(
+                party=record.consumer,
+                process=(kind, provider_pid),
+                host=_callback_host(record.callback_address),
+                run=run,
+                exhausted=exhausted,
+                background=True,
+            ),
+            admitted=False,
+        )
+
+    def _schedule(
+        self,
+        batch: _AutomaticBatch | None,
+        admission: _Admission,
+        kind: ProcessKind,
+        provider_pid: str,
+        callback: str,
+        action: _AutomaticCallback,
+    ) -> None:
+        """Hand an admitted automatic callback to the response's holder, or to the scheduler at once."""
+
+        async def run() -> None:
+            await self._run_automatic(action())
+
+        async def exhausted(deferred: DeferredDelivery) -> None:
+            self._log_undelivered(deferred)
+
+        scheduler = admission.scheduler
+        delivery = Delivery(
+            party=admission.party,
+            process=(kind, provider_pid),
+            host=_callback_host(callback),
+            run=run,
+            exhausted=exhausted,
+        )
+        admission.held = False
+        if batch is None:
+            scheduler.submit(delivery, admitted=True)
+        else:
+            # The process is busy from now on, so that a repeated request does not schedule it twice.
+            scheduler.hold_process(delivery.process)
+            batch.deliveries.append((scheduler, delivery))
+
+    @staticmethod
+    def _log_undelivered(deferred: DeferredDelivery) -> None:
+        """Log a callback given up for lack of delivery capacity."""
+        _LOGGER.warning(
+            "automatic DSP callback was not delivered: the callback sender had no capacity; "
+            "kind=%s providerPid=%r consumerPid=%r",
+            deferred.kind,
+            deferred.provider_pid,
+            deferred.consumer_pid,
+        )
+
+    async def _release_reservation(self, kind: ProcessKind, provider_pid: str, token: str) -> None:
+        """Release a reservation that changes nothing."""
+        if kind == "negotiation":
+            await self._state.release_negotiation(provider_pid, token)
+        else:
+            await self._state.release_transfer(provider_pid, token)
+
+    @staticmethod
+    def _too_many_processes(kind: ErrorKind) -> DspProtocolError:
+        """Return the ``429`` refusal of a request for a process beyond the process limits."""
+        return DspProtocolError(kind, 429, _PROCESSES_REASON, code="too-many-processes")
 
     async def _run_automatic(self, callback: Awaitable[None]) -> None:
-        """Consume expected callback failures after delivery state has been recorded."""
+        """Consume expected callback failures after delivery state has been recorded.
+
+        A :class:`DeferredDelivery` propagates to the scheduler, which queues
+        the callback again.
+        """
         try:
             await callback
         except asyncio.CancelledError:
+            raise
+        except DeferredDelivery:
             raise
         except DspTransitionSuperseded:
             _LOGGER.info("automatic DSP callback transition was superseded")
@@ -1800,7 +2336,11 @@ class DspProvider:
         """Atomically accept an inbound negotiation transition."""
         try:
             await self._state.receive_negotiation(
-                provider_pid, expected_states=expected_states, state=state, check=check
+                provider_pid,
+                expected_states=expected_states,
+                state=state,
+                check=check,
+                now=self._settled_at("negotiation", state),
             )
         except KeyError as error:
             raise process_not_found("negotiation") from error
@@ -1817,7 +2357,13 @@ class DspProvider:
     ) -> None:
         """Atomically accept an inbound transfer transition."""
         try:
-            await self._state.receive_transfer(provider_pid, expected_states=expected_states, state=state, check=check)
+            await self._state.receive_transfer(
+                provider_pid,
+                expected_states=expected_states,
+                state=state,
+                check=check,
+                now=self._settled_at("transfer", state),
+            )
         except KeyError as error:
             raise process_not_found("transfer") from error
         except TransitionRejected as error:

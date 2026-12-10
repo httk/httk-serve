@@ -20,6 +20,7 @@ from httk.serve.http.webhook import (
     _ResolvedAddress,
     _usable_addresses,
     _WebhookTarget,
+    callback_host,
     check_callback_url,
     deliver_with_retries,
     is_public_unicast_address,
@@ -543,6 +544,38 @@ def test_public_url_literals_pass_the_parse_step() -> None:
     assert _parse_callback_url("https://93.184.215.14/cb").hostname == "93.184.215.14"
     assert _parse_callback_url("https://[2606:4700::1111]/cb").host_header == "[2606:4700::1111]"
     assert _parse_callback_url("https://consumer.example/cb").hostname == "consumer.example"
+
+
+def test_callback_host_is_the_key_of_the_posters_per_host_slots() -> None:
+    """Host keys ignore case, port and path, and are the keys of the poster's own per-host slots."""
+    url = "https://B\u00fccher.Example:8443/callback"
+    assert callback_host(url) == "xn--bcher-kva.example"
+    assert callback_host("https://B\u00dcCHER.example/other") == callback_host(url)
+    assert callback_host("https://[2606:4700::1111]/cb") == "2606:4700::1111"
+    assert callback_host("https://127.0.0.1/cb") == "127.0.0.1"
+    with pytest.raises(WebhookTransportError):
+        callback_host("http://consumer.example/cb")
+
+    async def exercise() -> None:
+        connected = asyncio.Event()
+
+        async def stalled(
+            _target: _WebhookTarget, _address: _ResolvedAddress, _timeout: float
+        ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            connected.set()
+            await asyncio.sleep(3600)
+            raise AssertionError("unreachable")
+
+        poster = PinnedHttpsJsonPoster(max_concurrency_per_host=1, resolver=_public_resolver, connector=stalled)
+        delivery = asyncio.create_task(poster(url, {"ok": True}))
+        await connected.wait()
+        assert set(poster._host_slots) == {callback_host(url)}
+        delivery.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await delivery
+        assert poster._host_slots == {}
+
+    asyncio.run(exercise())
 
 
 _INADMISSIBLE_CALLBACK_URLS = [

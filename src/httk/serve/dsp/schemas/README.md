@@ -6,7 +6,7 @@ DSP assets are Apache-2.0 licensed; the complete upstream notice is [`LICENSE-AP
 
 The owned profile assets are in [`profile/`](profile/): an inline-capable JSON-LD context, catalogue projection schema (including file metadata and additional public DCAT data services), HTTPS-pull `DataAddress` schema, and small valid JSON fixtures. They are marked local and AGPL-3.0-or-later in `provenance.json`, with local SHA-256 values rather than upstream provenance.
 
-The OpenAPI contract [`openapi.yaml`](openapi.yaml) is a local asset as well. Besides the upstream DSP statuses it declares `413`, with the area's DSP error schema, on every operation with a request body: the shared request adapter answers a body over its size limit with that status.
+The OpenAPI contract [`openapi.yaml`](openapi.yaml) is a local asset as well. Besides the upstream DSP statuses it declares `413`, with the area's DSP error schema, on every operation with a request body: the shared request adapter answers a body over its size limit with that status. It also declares `429`, with the area's DSP error schema and an integer `Retry-After` header, on `negotiation_request`, `agreement_verification` and `transfer_request`: the provider answers it when a process or pending-callback limit refuses the request.
 
 The requested all-in-one DCAT-AP SHACL digest is pinned and verified as `990d3e42721de6a4be8cc338a7171559f195e62dea89c0b56531356b78cc026f`.
 

@@ -204,29 +204,31 @@ def test_an_undelivered_expiry_termination_still_terminates_out_of_sync(
         asyncio.run(exercise())
 
 
-def test_an_expired_process_settled_first_is_logged_at_info(caplog: pytest.LogCaptureFixture) -> None:
+def test_an_expired_process_is_reserved_before_terminate_expired_returns(caplog: pytest.LogCaptureFixture) -> None:
+    """The scan and the reservation are one step, so no consumer transition can slip in before the termination."""
+
     async def exercise() -> None:
         sender, clock = Sender(), Clock()
         provider = _provider(sender, clock)
         pid = await _negotiation(provider)
         clock.now = EXPIRY
         assert await provider.terminate_expired() == 1
-        # The consumer's own termination lands before the started task first runs.
-        await provider.receive_negotiation_termination(
-            pid,
-            _message("ContractNegotiationTerminationMessage", providerPid=pid, consumerPid="c1"),
-            consumer=ALICE,
-        )
+        assert (await provider._state.negotiation(pid)).pending_transition is not None
+        with pytest.raises(DspProtocolError) as refused:
+            await provider.receive_negotiation_termination(
+                pid,
+                _message("ContractNegotiationTerminationMessage", providerPid=pid, consumerPid="c1"),
+                consumer=ALICE,
+            )
+        assert (refused.value.status_code, refused.value.code) == (400, "invalid-transition")
         await provider.drain_automatic()
-        assert sender.terminations() == []
+        assert [document["providerPid"] for _url, document in sender.terminations()] == [pid]
         record = await provider._state.negotiation(pid)
         assert (record.state, record.pending_transition, record.delivery.out_of_sync) == ("TERMINATED", None, False)
 
     with caplog.at_level(logging.INFO, logger="httk.serve.dsp.provider"):
         asyncio.run(exercise())
-    (info,) = caplog.records
-    assert info.levelno == logging.INFO
-    assert info.getMessage().startswith("expired DSP negotiation process already settled")
+    assert caplog.records == []
 
 
 def test_an_expired_process_with_a_callback_in_flight_waits_for_a_later_run() -> None:
@@ -252,12 +254,15 @@ def test_an_expired_process_with_a_callback_in_flight_waits_for_a_later_run() ->
     asyncio.run(exercise())
 
 
-def test_expired_processes_stop_at_once_and_at_most_four_terminations_are_in_flight() -> None:
-    """Reservations precede the delivery slots, so a waiting process refuses consumer transitions meanwhile."""
+def test_expired_processes_stop_at_once_and_terminations_hold_at_most_half_the_callback_slots() -> None:
+    """Reservations precede the scheduler's slots, so a waiting process refuses consumer transitions meanwhile.
+
+    Expiry terminations are background deliveries: of 8 slots they hold at most 4.
+    """
 
     async def exercise() -> None:
         sender, clock = Sender(), Clock()
-        provider = _provider(sender, clock)
+        provider = _provider(sender, clock, limits={"callback_concurrency": 8})
         pids = [await _negotiation(provider, f"c{index}") for index in range(6)]
         sender.hold = asyncio.Event()
         clock.now = EXPIRY
@@ -292,7 +297,7 @@ def test_expired_processes_stop_at_once_and_at_most_four_terminations_are_in_fli
 def test_terminations_cancelled_while_waiting_for_a_slot_still_terminate() -> None:
     async def exercise() -> None:
         sender, clock = Sender(), Clock()
-        provider = _provider(sender, clock)
+        provider = _provider(sender, clock, limits={"callback_concurrency": 8})
         pids = [await _negotiation(provider, f"c{index}") for index in range(6)]
         sender.hold = asyncio.Event()
         clock.now = EXPIRY
@@ -326,9 +331,9 @@ def test_terminations_cancelled_while_waiting_for_a_slot_still_terminate() -> No
 
 
 def test_one_provider_terminates_expired_processes_from_successive_event_loops() -> None:
-    """The delivery slots belong to the running loop, so a provider driven from a new loop strands nothing."""
+    """The callback scheduler belongs to the running loop, so a provider driven from a new loop strands nothing."""
     sender, clock = Sender(), Clock()
-    provider = _provider(sender, clock)
+    provider = _provider(sender, clock, limits={"callback_concurrency": 8})
 
     async def expire_six(prefix: str) -> list[str]:
         clock.now = EXPIRY - timedelta(hours=1)
