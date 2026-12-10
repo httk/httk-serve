@@ -4,9 +4,12 @@ from collections.abc import Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from starlette.applications import Starlette
-from starlette.routing import BaseRoute, Mount
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import Receive, Scope, Send
 
 from .http._routing import _applies_guard, _guarded_starlette
@@ -113,9 +116,13 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
     startup unwinds children that already started. The returned parent owns
     lifespan coordination but not application configuration or data.
 
-    A request matching no mount gets Starlette's plain-text ``404``, and a
-    mount path without its trailing slash is not redirected (Starlette would
-    build the ``Location`` from the request's ``Host``). A decoded path holding
+    A request matching no mount gets Starlette's plain-text ``404``. A request
+    for a mount path without its trailing slash, with any method, is answered
+    ``307`` with ``Location`` set to the mount path with a trailing slash under
+    the deployment's ``root_path``. The target is a relative reference built only
+    from the server's own configuration: it never derives from the request's
+    ``Host`` (as Starlette's own slash redirects do), and the request's query
+    is not carried over. A decoded path holding
     a C0 control character or DEL answers the plain ``404`` before routing,
     unless it routes to a child built by an *httk-serve* constructor that
     applies the same guard, which then answers in its own error style; no
@@ -131,7 +138,7 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
     all_mounts = ordered + ([root] if root is not None else [])
     children_by_id: dict[int, _MountedChild] = {}
     children: list[_MountedChild] = []
-    routes: list[Mount] = []
+    routes: list[BaseRoute] = []
     for mount in all_mounts:
         app_id = id(mount.app)
         child = children_by_id.get(app_id)
@@ -139,6 +146,8 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
             child = _MountedChild(mount.app)
             children_by_id[app_id] = child
             children.append(child)
+        if mount is not root:
+            routes.append(Route(mount.path, endpoint=_slash_redirect(mount.path), methods=_REDIRECTED_METHODS))
         routes.append(Mount(mount.path, app=child))
 
     @asynccontextmanager
@@ -149,6 +158,26 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
             yield
 
     return _guarded_starlette(routes=routes, lifespan=lifespan, delegate=_mounted_guarded_child)
+
+
+_REDIRECTED_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+"""Methods redirected from a mount path to its trailing-slash form; ``307`` keeps the method and body."""
+
+
+def _slash_redirect(path: str):
+    """Return an endpoint redirecting a mount path to its trailing-slash form.
+
+    The ``Location`` is the deployment's ``root_path`` (server configuration)
+    followed by the mount path and ``/``; nothing in it comes from the request.
+    """
+    target = path + "/"
+
+    async def redirect(request: Request) -> Response:
+        root_path = request.scope.get("root_path", "")
+        location = quote(f"{root_path}{target}", safe="/!$&'()*+,;=:@-._~")
+        return Response(status_code=307, headers={"Location": location})
+
+    return redirect
 
 
 def _mounted_guarded_child(app: object) -> bool:

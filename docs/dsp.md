@@ -163,8 +163,10 @@ character or DEL answers the `404` before routing, authentication and the
 admit a final newline. A path with a newline before its end never reaches a
 mounted DSP application; the composing parent answers its own `404`. The
 composing parent also answers its other own, non-DSP responses outside the DSP
-application, such as plain-text `404`s for the bare mount root (`/dsp`, which
-is not redirected to `/dsp/`) and for paths that reach no mount.
+application: a bare mount root such as `/dsp` answers `307` with `Location:
+/dsp/` (under the deployment's `root_path`; built from configuration only, never
+from `Host`, and without the request's query), and paths that reach no mount
+answer a plain-text `404`.
 
 DSP 2025-1 requires `404` when "the client is not authorized". `httk.serve.dsp`
 reads that as covering authorization, which processes an identified party may

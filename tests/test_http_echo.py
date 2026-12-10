@@ -426,7 +426,9 @@ def test_composed_app_responses_never_echo_the_request(served_file: Path) -> Non
         _check(client, m, 404, "GET", f"/{m('path')}")
         _check(client, m, 404, "GET", f"/{_encoded(m('pathenc'))}/x")
         _check(client, m, 404, "GET", f"/json/{m('child')}")
-        _check(client, m, 404, "GET", "/json", headers={"Host": f"{m('host')}.example"})
+        _check(client, m, 307, "GET", "/json", headers={"Host": f"{m('host')}.example"})
+        _check(client, m, 307, "POST", f"/json?{m('qname')}={m('qvalue')}", headers={"Host": f"{m('host')}.example"})
+        assert client.get("/json", headers={"Host": "evil.example"}).headers["location"] == "/json/"
         _check(client, m, 404, "GET", f"/json%0A{m('newline')}")
         _check(client, m, 404, "GET", f"/files/file.txt%0A{m('childnewline')}")
         _check(client, m, 404, "GET", f"/files/{m('nul')}%00")
@@ -455,7 +457,7 @@ def _constructors(served_file: Path) -> dict[str, tuple[Starlette, tuple[str, ..
                     ASGIAppMount("/files", create_file_map_app({"/file.txt": served_file})),
                 ]
             ),
-            ("/json", "/files", "/json/doc/", "/files/file.txt/"),
+            ("/json/doc/", "/files/file.txt/"),
         ),
     }
 
@@ -470,6 +472,26 @@ def test_trailing_slash_variants_are_not_redirected_from_host(name: str, served_
             assert response.status_code == 404, (path, response.status_code)
             assert "location" not in response.headers
             assert "evil" not in response.text
+
+
+@pytest.mark.parametrize("root_path", ["", "/deploy"])
+def test_compose_redirects_a_bare_mount_path_to_a_server_built_location(root_path: str, served_file: Path) -> None:
+    """A mount path without its slash answers ``307`` to a relative target built from configuration only."""
+    app = compose_asgi_apps(
+        [
+            ASGIAppMount("/json", json_get_app({"name": "fixed"}, path="/doc")),
+            ASGIAppMount(
+                "/outer", compose_asgi_apps([ASGIAppMount("/files", create_file_map_app({"/f": served_file}))])
+            ),
+        ]
+    )
+    with TestClient(app, follow_redirects=False, root_path=root_path) as client:
+        for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+            for path, target in (("/json", "/json/"), ("/outer", "/outer/"), ("/outer/files", "/outer/files/")):
+                response = client.request(method, f"{root_path}{path}?evilquery=1", headers={"Host": "evil.example"})
+                assert (response.status_code, response.headers.get("location")) == (307, root_path + target)
+                assert "evil" not in response.text
+        assert client.get(f"{root_path}/json%0A").status_code == 404
 
 
 @pytest.mark.parametrize("name", ["openapi", "json_get_app", "file_map", "compose"])

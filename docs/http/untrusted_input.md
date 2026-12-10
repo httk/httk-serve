@@ -79,8 +79,11 @@ operator.
   themselves are fixed plain text. Headers are server-built: `Allow`, `ETag`,
   `Link`, `Content-Type` and the operator's settings, never `Accept`.
 - Trailing-slash redirects are disabled, because Starlette builds their
-  `Location` from the request's `Host` header. A slash variant of a route,
-  including a mount path without its slash in `compose_asgi_apps`, is a `404`.
+  `Location` from the request's `Host` header. A slash variant of a route is
+  a `404`. The one redirect kept is `compose_asgi_apps`'s answer to a mount
+  path without its slash: `307` to that path with `/`, a relative target made
+  of the deployment's `root_path` and the configured mount path only, without
+  the request's query.
 - A decoded path or `root_path` holding a C0 control character (U+0000 to
   U+001F) or DEL answers the plain `404` before routing, because Starlette's
   route patterns would otherwise admit a final newline. Under
