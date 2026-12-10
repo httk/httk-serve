@@ -38,6 +38,10 @@ _TYPE_LABELS = {
     "_httk_runs": "Runs (provenance)",
     "_httk_records": "Result records",
 }
+_SELECTED_TYPE_LABEL = "Selected entry type"
+"""Shown for a URL ``type`` the server does not know until the browser confirms it from ``/info``."""
+_SELECTED_KIND_LABEL = "Selected record kind"
+"""Shown for a URL ``kind`` until the browser confirms it from the record properties."""
 
 
 def render(
@@ -50,6 +54,10 @@ def render(
     detail links to ``entry_route?type=<type>&id=<id>``; for ``_httk_records`` a
     ``kind`` names a record-value property and selects records where it is known.
     The browser fills the type/kind picker and the condition builder from ``/info``.
+
+    The URL identifiers are applied as data but never shown as text: a known
+    type is named by its label, and an unknown type or any kind by a generic
+    label that the browser replaces once ``/info`` confirms the identifier.
 
     :param context: Immutable widget invocation context.
     :param base_url: OPTIMADE base URL: absolute, root-relative, or site-root-relative.
@@ -77,19 +85,19 @@ def render(
     columns: list[str] = []
     if entry_type is not None:
         columns = _columns(entry_type, kind)
-        label = _TYPE_LABELS.get(entry_type, entry_type)
+        label = _TYPE_LABELS.get(entry_type, _SELECTED_TYPE_LABEL)
         table = render_optimade_table(
             context,
             base_url=resolved_base_url,
             entry_type=entry_type,
             columns=[
-                {"key": key, "label": _COLUMN_LABELS.get(key, key)}
+                {"key": key, "label": _SELECTED_KIND_LABEL if key == kind else _COLUMN_LABELS.get(key, key)}
                 | ({"format": "formula"} if key == "chemical_formula_reduced" else {})
                 for key in columns
             ],
             page_size=page_size,
             page_size_query="page_size",
-            caption=f"{label}: {kind}" if kind else label,
+            caption=f"{label}: {_SELECTED_KIND_LABEL.lower()}" if kind else label,
             filter=f"{kind} IS KNOWN" if kind else None,
             filter_query="filter",
             sort_query="sort",
@@ -135,11 +143,12 @@ def _columns(entry_type: str, kind: str | None) -> list[str]:
 
 def _picker(entry_type: str | None, kind: str | None) -> str:
     current = (
-        f'<option value="{escape(entry_type)}" selected>{escape(_TYPE_LABELS.get(entry_type, entry_type))}</option>'
+        f'<option value="{escape(entry_type)}" selected>'
+        f"{escape(_TYPE_LABELS.get(entry_type, _SELECTED_TYPE_LABEL))}</option>"
         if entry_type
         else '<option value="" selected>Choose…</option>'
     )
-    kind_option = f'<option value="{escape(kind)}" selected>{escape(kind)}</option>' if kind else ""
+    kind_option = f'<option value="{escape(kind)}" selected>{escape(_SELECTED_KIND_LABEL)}</option>' if kind else ""
     records = entry_type == "_httk_records"
     return (
         '<form class="httk-serve-optimade-explorer__picker" method="get" data-httk-serve-optimade-picker>'

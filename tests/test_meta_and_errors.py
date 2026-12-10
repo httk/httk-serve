@@ -55,7 +55,8 @@ def test_format_optimade_error_from_generic_exception() -> None:
     assert output.response_code == 500
     assert output.response_msg == "Internal Server Error"
     assert output.json_response is not None
-    assert output.json_response["errors"][0]["detail"] == "boom"
+    assert output.json_response["errors"][0]["detail"] == "Internal server error."
+    assert "boom" not in str(output.json_response)
     assert output.json_response["meta"]["api_version"] == "1.3.0"
 
 

@@ -38,6 +38,13 @@ class OptimadeConfig:
     :param page_limit_max: Largest ``page_limit`` accepted; larger requests get a 403.
     :param partial_data_chunk_size: Number of outer items emitted per partial-data page.
     :param cors_origins: Exact browser origins allowed to make cross-origin requests.
+    :param allowed_hosts: Hosts a request's ``Host`` header may name when no
+        public base URL is configured, since links are then built from it:
+        names or addresses, each with an optional ``:port`` (without one, any
+        port). ``None`` admits ``localhost``, ``127.0.0.1``, ``::1`` and the
+        address the connection was accepted on; ``("*",)`` admits any host.
+        With a configured base URL the ``Host`` header is not used and this
+        setting is not consulted. Validated when the application is built.
     :raises ValueError: If ``page_limit_max`` is not an integer >= 1.
     """
 
@@ -53,6 +60,7 @@ class OptimadeConfig:
     page_limit_max: int = 50
     partial_data_chunk_size: int = 1000
     cors_origins: tuple[str, ...] = ()
+    allowed_hosts: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.page_limit_max, int) or isinstance(self.page_limit_max, bool) or self.page_limit_max < 1:

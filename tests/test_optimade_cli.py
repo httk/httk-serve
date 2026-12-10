@@ -187,6 +187,7 @@ def test_serve_workers_use_the_worker_factory(tmp_path: Path, monkeypatch: pytes
         "data_url": None,
         "data_path": None,
         "root_path": "",
+        "allowed_hosts": None,
     }
     app = optimade_cli.worker_app()
     response = TestClient(app).get("/v1/structures")
@@ -358,3 +359,28 @@ def test_records_option_serves_application_record_classes(
 def test_records_option_rejects_bad_references(tmp_path: Path, spec: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         optimade_cli._record_classes([spec], tmp_path)
+
+
+def test_allowed_host_option_replaces_the_configured_hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _sqlite_store(tmp_path)
+    config = tmp_path / "hosts.toml"
+    config.write_text('allowed_hosts = ["config.example"]\n', encoding="utf-8")
+    seen: list[Any] = []
+
+    def run(app: Any, **options: Any) -> None:
+        if isinstance(app, str):
+            seen.append(json.loads(os.environ[optimade_cli._WORKER_ENVIRONMENT])["allowed_hosts"])
+            app = optimade_cli.worker_app()
+        client = TestClient(app)
+        hosts = ("cli.example", "config.example", "localhost")
+        seen.append(tuple(client.get("/v1/info", headers={"host": host}).status_code for host in hosts))
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    monkeypatch.delenv(optimade_cli._WORKER_ENVIRONMENT, raising=False)
+    options = ["--optimade-config", str(config)]
+    assert _run([str(store), *options], tmp_path) == 0
+    assert _run([str(store), *options, "--allowed-host", "cli.example", "--allowed-host", "localhost"], tmp_path) == 0
+    assert _run([str(store), *options, "--allowed-host", "cli.example", "--workers", "2"], tmp_path) == 0
+    assert _run([str(store), "--allowed-host", "*", "--check"], tmp_path) == 0
+    assert seen == [(400, 200, 400), (200, 400, 200), ["cli.example"], (200, 400, 400)]
+    assert _run([str(store), "--allowed-host", "bad host"], tmp_path) == 2

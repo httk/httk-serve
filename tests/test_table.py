@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 
 from httk.serve.web.api import create_asgi_app, publish
 from httk.serve.web.providers import ProviderContext, TablePage
-from httk.serve.web.runtime.asgi import _read_limited_body
+from httk.serve.web.runtime.asgi import _read_body, _RejectedRequest
 from httk.serve.web.widgets.table import TableContinuationError, TableTokenSigner
 
 
@@ -247,7 +247,9 @@ def test_table_body_reader_stops_consuming_chunked_input_at_limit() -> None:
         receive,
     )
 
-    assert asyncio.run(_read_limited_body(request, limit=64_000)) is None
+    with pytest.raises(_RejectedRequest) as rejected:
+        asyncio.run(_read_body(request, limit=64_000))
+    assert rejected.value.status_code == 413
     assert receive_calls == 2
 
 

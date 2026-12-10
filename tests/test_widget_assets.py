@@ -522,13 +522,18 @@ def test_optimade_table_canonicalizes_origins_and_detail_urls_by_page(tmp_path: 
         '{{ widget("optimade_table", base_url="/optimade", columns=["nsites"], allowed_origins=["https://faß.de"]) }}',
     ],
 )
-def test_optimade_table_invalid_props_are_source_aware(tmp_path: Path, invocation: str) -> None:
+def test_optimade_table_invalid_props_are_source_aware(
+    tmp_path: Path, invocation: str, caplog: pytest.LogCaptureFixture
+) -> None:
     app = create_asgi_app(_src(tmp_path, invocation))
-    with TestClient(app) as client:
+    with caplog.at_level("ERROR", logger="httk.serve.web.runtime.asgi"), TestClient(app) as client:
         response = client.get("/")
+    # The live answer is fixed text; the source-aware diagnostic goes to the log only.
     assert response.status_code == 500
-    assert "Widget rendering error" in response.text
-    assert "widget=optimade_table" in response.text
+    assert response.text == "Internal Server Error"
+    assert str(tmp_path) not in response.text
+    assert "Widget rendering error" in caplog.text
+    assert "widget=optimade_table" in caplog.text
 
 
 def _optimade_config(html: str) -> dict[str, object]:

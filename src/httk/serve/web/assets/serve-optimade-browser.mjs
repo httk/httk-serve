@@ -173,10 +173,33 @@ async function loadBrowser(shell) {
   await setupPicker(shell, config, info, options);
   if (!config.entry_type) return;
   if (!info.entryTypes.includes(config.entry_type) && !info.endpoints.includes(config.entry_type)) {
-    return showStatus(shell, `This server does not serve ${config.entry_type}.`);
+    return showStatus(shell, "This server does not serve the selected entry type.");
   }
   const transport = new OptimadeTransport({ base_url: config.base_url, entry_type: config.entry_type, response_fields: [] }, { ...options, info });
-  setupConditions(shell, config, (await transport.discover()).properties);
+  const { properties } = await transport.discover();
+  confirmLabels(shell, config, properties);
+  setupConditions(shell, config, properties);
+}
+
+/**
+ * Name the type and kind in the table caption and kind column once the service has
+ * confirmed them. The server renders a generic label for an identifier it has not
+ * verified, so URL text never appears as prose before this point.
+ */
+function confirmLabels(shell, config, properties) {
+  const table = shell.querySelector("[data-httk-serve-optimade-table]");
+  if (!table) return;
+  let caption = typeLabel(config.entry_type);
+  if (config.kind) {
+    const kind = recordKinds(properties).find((item) => item.name === config.kind);
+    if (!kind) return;
+    caption = `${caption}: ${kind.title}`;
+    const header = table.querySelectorAll("thead th")[1];
+    const target = header?.querySelector(".httk-serve-optimade-table__sort-link") ?? header;
+    if (target) target.textContent = kind.unit ? `${kind.title} (${kind.unit})` : kind.title;
+  }
+  const element = table.querySelector("caption");
+  if (element) element.textContent = caption;
 }
 
 function showStatus(shell, message) {

@@ -136,14 +136,18 @@ def test_combined_app_public_base_url_and_root_path(served: tuple[SqliteStore, P
 def test_combined_app_redirects_unversioned_optimade_requests(served: tuple[SqliteStore, Path]) -> None:
     store, data_dir = served
     plain = TestClient(create_combined_app(store, data_path=data_dir))
-    redirect = plain.get("/optimade/structures", follow_redirects=False)
+    redirect = plain.get("/optimade/files", follow_redirects=False)
     assert redirect.status_code == 307
-    assert redirect.headers["location"] == "/optimade/v1/structures"
+    assert redirect.headers["location"] == "/optimade/v1/files"
+    # An entry type this store does not serve is not redirected, so its path is not repeated.
+    unserved = plain.get("/optimade/structures", follow_redirects=False)
+    assert unserved.status_code == 404
+    assert "location" not in unserved.headers
 
     mounted = TestClient(create_combined_app(store, data_path=data_dir, root_path="/sub"), root_path="/sub")
-    redirect = mounted.get("/sub/optimade/structures", follow_redirects=False)
+    redirect = mounted.get("/sub/optimade/files", follow_redirects=False)
     assert redirect.status_code == 307
-    assert redirect.headers["location"] == "/sub/optimade/v1/structures"
+    assert redirect.headers["location"] == "/sub/optimade/v1/files"
 
 
 def test_combined_app_validation(served: tuple[SqliteStore, Path], tmp_path: Path) -> None:

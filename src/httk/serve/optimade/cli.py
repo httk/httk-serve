@@ -19,7 +19,7 @@ import os
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
@@ -178,6 +178,7 @@ _CONFIG_SHAPES: dict[str, tuple[Callable[[object], bool], str]] = {
     "page_limit_max": (_integer, "an integer"),
     "partial_data_chunk_size": (_integer, "an integer"),
     "cors_origins": (_string_list, "a list of strings"),
+    "allowed_hosts": (_string_list, "a list of strings"),
 }
 
 
@@ -197,7 +198,7 @@ def load_config(path: str | os.PathLike[str] | None) -> OptimadeConfig:
     Top-level keys are the fields of
     :class:`~httk.serve.optimade.model.config.OptimadeConfig`, e.g. a
     ``[provider]`` table with ``name``, ``description`` and ``prefix``,
-    ``license``, ``page_limit_max`` and ``cors_origins``. Dates are written as
+    ``license``, ``page_limit_max``, ``cors_origins`` and ``allowed_hosts``. Dates are written as
     strings, not TOML date-time values.
 
     :param path: TOML file path, or ``None`` for the default configuration.
@@ -224,14 +225,28 @@ def load_config(path: str | os.PathLike[str] | None) -> OptimadeConfig:
             raise ValueError(f"{path}: {key} must be {shape}")
         if _has_datetime(value):
             raise ValueError(f"{path}: {key} contains a TOML date or time; write it as a string")
-    if "cors_origins" in values:
-        values["cors_origins"] = tuple(values["cors_origins"])
+    for key in ("cors_origins", "allowed_hosts"):
+        if key in values:
+            values[key] = tuple(values[key])
     return OptimadeConfig(**values)
+
+
+def _with_allowed_hosts(config: OptimadeConfig, allowed_hosts: Sequence[str] | None) -> OptimadeConfig:
+    """Return ``config`` with its ``allowed_hosts`` replaced by command-line values, when any are given.
+
+    :param config: Loaded service configuration.
+    :param allowed_hosts: Values of the repeatable ``--allowed-host`` option, or ``None``.
+    :return: The configuration to serve; validated when the application is built.
+    """
+
+    if not allowed_hosts:
+        return config
+    return replace(config, allowed_hosts=tuple(allowed_hosts))
 
 
 async def _get(app: ServeApp, target: str) -> tuple[int, bytes]:
     path, _separator, query = target.partition("?")
-    scope = {
+    scope: dict[str, Any] = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
@@ -241,7 +256,9 @@ async def _get(app: ServeApp, target: str) -> tuple[int, bytes]:
         "raw_path": path.encode(),
         "root_path": "",
         "query_string": query.encode(),
-        "headers": [(b"host", b"localhost")],
+        # No Host header: the in-process request names no host, so allowed_hosts
+        # cannot refuse it, and links derive from the server entry below.
+        "headers": [],
         "client": None,
         "server": ("localhost", 80),
     }
@@ -397,6 +414,7 @@ def _store_app(
     data_url: str | None = None,
     data_path: str | dict[str, str] | None = None,
     root_path: str = "",
+    allowed_hosts: Sequence[str] | None = None,
 ) -> tuple["SqlStore", ServeApp]:
     """Open the store and build the served application.
 
@@ -404,14 +422,15 @@ def _store_app(
     file-bytes route at ``/data``, beside ``/v1``, and serves file URLs there.
     The returned application's ``state.optimade_app`` is the OPTIMADE
     application (itself without ``data_path``) and ``state.data_url`` the
-    served file location.
+    served file location. ``allowed_hosts``, when given, replaces the
+    configuration's.
     """
     from httk.serve.combined.files import create_files_app
     from httk.serve.composition import ASGIAppMount, compose_asgi_apps
 
     from .api import create_asgi_app
 
-    config = load_config(config_path)
+    config = _with_allowed_hosts(load_config(config_path), allowed_hosts)
     store = open_store(store_path, _record_classes(records, app_dir))
     try:
         if data_path is None:
@@ -466,6 +485,7 @@ def worker_app() -> ServeApp:
             values.get("data_url"),
             values.get("data_path"),
             values.get("root_path", ""),
+            values.get("allowed_hosts"),
         )[1]
     except _OPEN_ERRORS as exc:
         _LOGGER.error("httk serve worker cannot open %s: %s", values["store"], exc)
@@ -486,6 +506,7 @@ def _serve(arguments: argparse.Namespace) -> int:
             arguments.data_url,
             arguments.data_path,
             arguments.root_path,
+            arguments.allowed_hosts,
         )
     except _OPEN_ERRORS as exc:
         print(f"httk serve: {exc}", file=sys.stderr)
@@ -534,6 +555,7 @@ def _serve(arguments: argparse.Namespace) -> int:
             "data_url": arguments.data_url,
             "data_path": arguments.data_path,
             "root_path": arguments.root_path,
+            "allowed_hosts": arguments.allowed_hosts,
         }
     )
     uvicorn.run("httk.serve.optimade.cli:worker_app", factory=True, workers=arguments.workers, **options)
@@ -550,6 +572,7 @@ def _check(arguments: argparse.Namespace) -> int:
             Path.cwd(),
             arguments.data_url,
             arguments.data_path,
+            allowed_hosts=arguments.allowed_hosts,
         )
     except _OPEN_ERRORS as exc:
         print(f"httk serve: {exc}", file=sys.stderr)

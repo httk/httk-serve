@@ -84,6 +84,15 @@ const SUMMARY_KEYWORDS = new Set(["AND", "OR", "NOT", "HAS", "ALL", "ANY", "ONLY
 const SUMMARY_OP_PREFIX = { "!=": "≠ ", "<=": "≤ ", ">=": "≥ ", "<": "< ", ">": "> " };
 const SUMMARY_PILL_MAX_CHARS = 256;
 
+/** Fixed label before the filter pills, so their values read as the visitor's own filter. */
+export const SUMMARY_FILTER_LABEL = "Your filter:";
+
+/** Fixed heading of the filter-excerpt box; the server's own title is never shown. */
+export const FILTER_EXCERPT_TITLE = "This is the OPTIMADE filter string you provided as part of the request:";
+
+/** Longest filter excerpt shown, counted in code points. */
+const MAX_FILTER_EXCERPT_CHARS = 120;
+
 /** Shared presentation-only number formatting; returns null when scaling overflows. */
 function formatNumberValue(value, format) {
   const scaled = value * format.scale;
@@ -324,7 +333,8 @@ function pillValue(literal, fieldSpec) {
   }
   const values = fieldSpec?.values;
   if (values && typeof values === "object" && Object.prototype.hasOwnProperty.call(values, literal.value)) return values[literal.value];
-  return literal.value;
+  // An unmapped string is the visitor's own text: show it as a quoted filter value.
+  return `"${String(literal.value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function present(count) {
@@ -396,6 +406,12 @@ export function renderSummary(element, document, summary, pills, filterActive, p
     rendered = true;
   }
   const clauses = pills?.filter ?? [];
+  if (clauses.length) {
+    const label = document.createElement("span");
+    label.className = "httk-serve-optimade-table__pill-group-label";
+    label.textContent = SUMMARY_FILTER_LABEL;
+    element.append(label);
+  }
   clauses.forEach((clause, index) => {
     const { label, text } = pillParts(clause, fields[clause.property]);
     const href = filterPillHref(clauses, index, fields, filterQuery, search);
@@ -604,7 +620,7 @@ export class OptimadeTableController {
       this.#commit(page, request, generation);
     } catch (error) {
       if (!this.#current(generation) || abortController.signal.aborted) return;
-      this.#showError(messageFor(error), generation);
+      this.#showError(messageFor(error), generation, filterExcerptFor(error));
     }
   }
 
@@ -711,9 +727,9 @@ export class OptimadeTableController {
     this.#view.status.textContent = "Loading OPTIMADE results.";
   }
 
-  #showError(message, generation) {
+  #showError(message, generation, excerpt = null) {
     if (!this.#current(generation)) return;
-    renderProblem(this.#view, this.#view.columns, message, () => this.#load(this.#lastRequest));
+    renderProblem(this.#view, this.#view.columns, message, () => this.#load(this.#lastRequest), excerpt);
     if (!this.#current(generation)) return;
     this.#shell.setAttribute("aria-busy", "false");
     setButton(this.#view.previous, this.#previousUrls.length > 0);
@@ -870,11 +886,49 @@ function renderNotice(tbody, columns, message, state, document) {
   cell.textContent = message;
   row.append(cell);
   tbody.append(row);
+  return cell;
 }
 
-function renderProblem(view, columns, message, retry = null) {
+/**
+ * Build the box that shows an excerpt of the visitor's own filter from an OPTIMADE
+ * 400 error: a fixed heading, the excerpt in a preformatted block, and a caret under
+ * the offending character when the position is valid. All text is set as text.
+ */
+export function renderFilterExcerpt(document, excerpt) {
+  if (!excerpt || typeof excerpt.text !== "string" || !excerpt.text) return null;
+  const characters = Array.from(excerpt.text).slice(0, MAX_FILTER_EXCERPT_CHARS);
+  const box = document.createElement("div");
+  box.className = "httk-serve-optimade-table__filter-excerpt";
+  const heading = document.createElement("p");
+  heading.className = "httk-serve-optimade-table__filter-excerpt-title";
+  heading.textContent = FILTER_EXCERPT_TITLE;
+  const pre = document.createElement("pre");
+  pre.className = "httk-serve-optimade-table__filter-excerpt-text";
+  const code = document.createElement("code");
+  code.textContent = characters.join("");
+  pre.append(code);
+  const position = excerpt.position;
+  if (Number.isSafeInteger(position) && position >= 0 && position < characters.length) {
+    const caret = document.createElement("span");
+    caret.className = "httk-serve-optimade-table__filter-excerpt-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = `${" ".repeat(position)}^`;
+    pre.append(document.createTextNode("\n"), caret);
+  }
+  box.append(heading, pre);
+  return box;
+}
+
+/** The filter excerpt of an OPTIMADE 400 error, or null. */
+function filterExcerptFor(error) {
+  return error instanceof OptimadeHttpError && error.status === 400 ? (error.filterExcerpt ?? null) : null;
+}
+
+function renderProblem(view, columns, message, retry = null, excerpt = null) {
   const document = view.tbody.ownerDocument;
-  renderNotice(view.tbody, columns, message, "error", document);
+  const cell = renderNotice(view.tbody, columns, message, "error", document);
+  const box = renderFilterExcerpt(document, excerpt);
+  if (box) cell.append(box);
   removeRetry(view);
   view.status.textContent = message;
   if (retry) {

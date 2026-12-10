@@ -53,6 +53,10 @@ class TableContinuationExpired(TableContinuationError):
     """A valid continuation token has passed its expiry."""
 
 
+class TableRequestRejected(TableProtocolError):
+    """A request's query exceeds the table bounds; the page answers a fixed-text ``400``."""
+
+
 class TableProviderError(TableProtocolError):
     """A site-local provider could not safely supply the requested page."""
 
@@ -192,11 +196,15 @@ class TableRuntime:
         :param \\*\\*props: Literal table provider and presentation properties.
         :return: Rendered table shell and any live assets.
         :raises TableProtocolError: If widget properties or provider state are invalid.
+        :raises TableRequestRejected: If the request query exceeds the table bounds.
         :raises TableProviderError: If the site provider cannot supply the page.
         """
         provider, page_size, row_template, caption, provider_args = self._parse_props(props)
         page_state = _json_object(context.page, field="page context")
-        query_state = _json_object(context.query, field="query")
+        try:
+            query_state = _json_object(context.query, field="query")
+        except TableProtocolError as exc:
+            raise TableRequestRejected("the request query exceeds the table bounds") from exc
         table_page = self._provide(
             provider=provider,
             route=context.route,
@@ -217,34 +225,41 @@ class TableRuntime:
             page_context=page_state,
         )
         if context.render_mode == "serve":
-            next_token = self._continuation_token(
-                provider=provider,
-                route=context.route,
-                widget_id=context.widget_id,
-                query=query_state,
-                page=page_state,
-                page_size=page_size,
-                provider_args=provider_args,
-                row_template=row_template,
-                columns=table_page.columns,
-                revision=table_page.revision,
-                direction="next",
-                cursor=table_page.next_cursor,
-            )
-            previous_token = self._continuation_token(
-                provider=provider,
-                route=context.route,
-                widget_id=context.widget_id,
-                query=query_state,
-                page=page_state,
-                page_size=page_size,
-                provider_args=provider_args,
-                row_template=row_template,
-                columns=table_page.columns,
-                revision=table_page.revision,
-                direction="previous",
-                cursor=table_page.previous_cursor,
-            )
+            try:
+                next_token = self._continuation_token(
+                    provider=provider,
+                    route=context.route,
+                    widget_id=context.widget_id,
+                    query=query_state,
+                    page=page_state,
+                    page_size=page_size,
+                    provider_args=provider_args,
+                    row_template=row_template,
+                    columns=table_page.columns,
+                    revision=table_page.revision,
+                    direction="next",
+                    cursor=table_page.next_cursor,
+                )
+                previous_token = self._continuation_token(
+                    provider=provider,
+                    route=context.route,
+                    widget_id=context.widget_id,
+                    query=query_state,
+                    page=page_state,
+                    page_size=page_size,
+                    provider_args=provider_args,
+                    row_template=row_template,
+                    columns=table_page.columns,
+                    revision=table_page.revision,
+                    direction="previous",
+                    cursor=table_page.previous_cursor,
+                )
+            except TableProtocolError as exc:
+                # The request query is the only part of the token state a visitor
+                # controls; without one an oversized state is the site's own error.
+                if query_state:
+                    raise TableRequestRejected("the continuation state exceeds the token bounds") from exc
+                raise
             live = True
         else:
             next_token = None
@@ -261,6 +276,7 @@ class TableRuntime:
                 caption=caption,
             ),
             assets=_table_assets() if live else (),
+            no_store=next_token is not None or previous_token is not None,
         )
 
     def continuation(self, payload: object) -> dict[str, object]:

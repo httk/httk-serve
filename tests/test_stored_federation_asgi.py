@@ -353,7 +353,7 @@ def test_duplicate_public_ids_map_to_safe_http_500_and_remain_auditable() -> Non
             direct = client.get(f"/structures/{duplicate_id}")
             assert direct.status_code == 500
             detail = direct.json()["errors"][0]["detail"]
-            assert duplicate_id in detail
+            assert duplicate_id not in detail
             assert "first" in detail and "second" in detail
             assert "audit_duplicate_ids" in detail
             assert "SELECT" not in detail.upper()

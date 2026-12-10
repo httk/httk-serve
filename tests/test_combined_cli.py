@@ -147,6 +147,27 @@ def test_serve_workers_use_the_worker_factory(tmp_path: Path, monkeypatch: pytes
         combined_cli.worker_app()
 
 
+def test_allowed_host_option_reaches_the_optimade_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, site = _store(tmp_path), _site(tmp_path)
+    seen: list[tuple[int, ...]] = []
+
+    def run(app: Any, **options: Any) -> None:
+        if isinstance(app, str):
+            app = combined_cli.worker_app()
+        client = TestClient(app)
+        seen.append(
+            tuple(client.get("/optimade/v1/info", headers={"host": h}).status_code for h in ("db.example", "localhost"))
+        )
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    monkeypatch.delenv(combined_cli._WORKER_ENVIRONMENT, raising=False)
+    argv = [str(store), "--site", str(site), "--allowed-host", "db.example"]
+    assert _run(argv, tmp_path) == 0
+    assert _run([*argv, "--workers", "2"], tmp_path) == 0
+    assert _run([str(store), "--site", str(site)], tmp_path) == 0
+    assert seen == [(200, 400), (200, 400), (400, 200)]
+
+
 @pytest.mark.skipif(
     any(BUILTIN_WIDGETS.resolve(name) is None for name in _WIDGETS), reason="the explorer widgets are not registered"
 )

@@ -93,14 +93,20 @@ class WidgetRenderResult:
 
     :param html: Trusted HTML output.
     :param assets: Immutable assets used by the output.
+    :param no_store: Whether the output holds per-request state, such as an
+        expiring continuation token, so the served page must not be stored by
+        a shared cache (``Cache-Control: no-store``).
     """
 
     html: str
     assets: tuple[WidgetAsset, ...] = ()
+    no_store: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.assets, tuple) or not all(isinstance(asset, WidgetAsset) for asset in self.assets):
             raise TypeError("WidgetRenderResult.assets must be a tuple of WidgetAsset values")
+        if not isinstance(self.no_store, bool):
+            raise TypeError("WidgetRenderResult.no_store must be a bool")
 
 
 class Widget(Protocol):

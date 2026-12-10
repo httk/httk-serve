@@ -5,6 +5,7 @@ import importlib.util
 import inspect
 import sys
 import threading
+from collections.abc import Callable, Collection, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -24,12 +25,25 @@ class PythonFunctionHandler:
         self._sys_path_lock = threading.Lock()
         self._sys_path_refcount: dict[str, int] = {}
 
-    def execute(self, *, function_name: str, params: dict[str, str], global_data: dict[str, object]) -> Any:
+    def execute(
+        self,
+        *,
+        function_name: str,
+        params: Mapping[str, str],
+        global_data: dict[str, object],
+        declared: Collection[str] | None = None,
+    ) -> Any:
         """Execute a site function with request parameters and global data.
+
+        With ``declared``, only the parameters it names are passed, unless the
+        ``execute`` facade accepts ``**kwargs``, which receives every parameter;
+        an extra request parameter therefore never makes the call fail.
 
         :param function_name: Relative function module name.
         :param params: String parameters passed as keyword arguments.
         :param global_data: Site-global values passed as ``global_data``.
+        :param declared: Parameter names the function spec declares, or ``None``
+            to pass every parameter.
         :return: Value returned by the module's ``execute`` facade.
         :raises FileNotFoundError: If the function module does not exist.
         :raises ValueError: If the module path or execute facade is invalid.
@@ -41,7 +55,10 @@ class PythonFunctionHandler:
         if execute_fn is None or not callable(execute_fn):
             raise ValueError(f"Function module missing callable execute(): {module_path}")
 
-        callargs: dict[str, object] = dict(params)
+        if declared is None or _accepts_keyword_arguments(execute_fn):
+            callargs: dict[str, object] = dict(params)
+        else:
+            callargs = {name: params[name] for name in declared if name in params and name != "global_data"}
         callargs["global_data"] = global_data
         with self._function_import_paths(module_path):
             return execute_fn(**callargs)
@@ -158,3 +175,13 @@ class PythonFunctionHandler:
                     pass
                 return
             self._sys_path_refcount[path] = current - 1
+
+
+def _accepts_keyword_arguments(function: Callable[..., object]) -> bool:
+    """Report whether a callable takes ``**kwargs``; one without a readable signature is assumed to."""
+
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)

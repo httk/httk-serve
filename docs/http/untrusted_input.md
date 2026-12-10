@@ -65,6 +65,25 @@ body), not even escaped. A crafted link must not make the server's response
 carry text an attacker chose, which a reader would attribute to the server's
 operator.
 
+This is the default across *httk-serve*. A few echoes are kept on purpose,
+because a protocol or a useful feature needs them. Each one was audited and is
+framed so that no reasonable reader takes it for a statement by the operator:
+
+- The OPTIMADE unversioned redirect keeps the request's query and redirects
+  only paths that name a served endpoint, so other paths answer `404`
+  instead of reappearing in `Location`; and
+  `meta.query.representation` repeats the request, as the OPTIMADE
+  specification requires.
+- An OPTIMADE filter syntax error carries an excerpt of at most 40 characters
+  of the filter, under a fixed title saying that it is the filter the request
+  supplied.
+- A property name the service does not serve is quoted in a sentence that
+  says the request named it, after a grammar check that admits only property
+  identifiers.
+
+The [OPTIMADE error responses](../optimade/how_it_works.md) and the
+[web site application](../web/untrusted_input.md) describe their own rules.
+
 - The `detail` of every adapter-generated `OpenAPIRequestError` is fixed
   server text. It may name a parameter as the contract declares it, but never
   a value; such a parameter name comes from the operator's contract, not from
@@ -90,6 +109,9 @@ operator.
   `compose_asgi_apps` the composing parent answers it, unless the path routes
   to a child built by one of these constructors, which then answers in its own
   error style; no other child sees such a path.
+- A raw query string that is not valid UTF-8 answers a fixed plain `400`
+  under the same guard, because Starlette decodes it strictly and a server
+  such as uvicorn's httptools parser passes such bytes through.
 - Identifiers and URLs a protocol stores from a request are admitted with
   fixed-text checks, so a refusal never repeats them:
   `is_visible_ascii_identifier(value, max_length)` accepts only 1 to

@@ -11,7 +11,7 @@
     {% for row in result %}
     <tr>
       <td>
-        <a href="{{ page.relbaseurl }}/index.html?q={{ query.get('q', '') }}&material_id={{ row['id'] }}">
+        <a href="{{ page.relbaseurl }}/index.html?q={{ query.get('q', '') | urlencode }}&material_id={{ row['id'] }}">
           {{ row['id'] }}
         </a>
       </td>

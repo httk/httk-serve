@@ -168,7 +168,9 @@ def test_unknown_unprefixed_property_is_unrecognized() -> None:
     with pytest.raises(TranslatorError) as excinfo:
         translate_one('bananas = 3')
     assert excinfo.value.response_code == 400
-    assert "bananas" in str(excinfo.value)
+    assert excinfo.value.category == "unrecognized-property"
+    # The translation layer never repeats the name; the endpoint names it, framed, from the parsed filter.
+    assert str(excinfo.value) == "The filter in this request names a property this service does not serve."
 
 
 def test_unserved_standard_property_matches_nothing() -> None:
@@ -284,6 +286,15 @@ def test_internal_translation_category_maps_to_500() -> None:
     # invalid-value (e.g. a non-RFC 3339 timestamp string) stays a 400 per OPTIMADE.
     error = translator_error_from(FilterTranslationError("not RFC 3339", "invalid-value"))
     assert (error.response_code, error.response_msg) == (400, "Bad request")
+    timestamp = translator_error_from(
+        FilterTranslationError("Timestamp filter value is not RFC 3339: x", "invalid-value")
+    )
+    assert timestamp.content == "A timestamp literal in the filter of this request is not RFC 3339."
+    # The store's message and detail never reach the response detail.
+    for category in ("unrecognized-property", "invalid-value", "type-mismatch", "not-implemented", "internal", "?"):
+        error = translator_error_from(FilterTranslationError("secret-xyz", category, "detail-xyz"))  # type: ignore[arg-type]
+        assert "xyz" not in error.content
+        assert error.source == {"parameter": "filter"}
 
 
 def test_simple_property_handlers_timestamp_generates_comparison() -> None:

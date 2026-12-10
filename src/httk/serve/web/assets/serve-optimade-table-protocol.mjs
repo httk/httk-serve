@@ -25,16 +25,44 @@ export class OptimadeProtocolError extends Error {
   }
 }
 
-/** A bounded, sanitized non-success HTTP response. */
+/** Longest filter excerpt kept from an error response; the server sends at most 40 characters plus ellipses. */
+export const MAX_FILTER_EXCERPT_CHARS = 120;
+
+/**
+ * A bounded, sanitized non-success HTTP response.
+ *
+ * `filterExcerpt` is `{ text, position }` when an OPTIMADE error carried an excerpt
+ * of the request's own filter (`errors[0].meta.filter_excerpt`), else null; `position`
+ * is the 0-based index of the offending character, or null when absent or out of range.
+ */
 export class OptimadeHttpError extends OptimadeProtocolError {
-  constructor(status, title = null, detail = null) {
+  constructor(status, title = null, detail = null, filterExcerpt = null) {
     const summary = [title, detail].filter(Boolean).join(": ");
     super("http", `OPTIMADE request failed (${status})${summary ? `: ${summary}` : ""}`);
     this.name = "OptimadeHttpError";
     this.status = status;
     this.title = title;
     this.detail = detail;
+    this.filterExcerpt = filterExcerpt;
   }
+}
+
+/**
+ * Read the filter excerpt of an OPTIMADE error object, bounded client-side.
+ *
+ * The excerpt is the request's own filter text, which the server has already cut
+ * and control-escaped; nothing else is stripped. A position that is not an integer
+ * index into the kept text becomes null, so no caret is drawn.
+ */
+export function filterExcerptOf(error) {
+  const meta = error?.meta;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const excerpt = meta.filter_excerpt;
+  if (typeof excerpt !== "string" || !excerpt) return null;
+  const text = excerpt.slice(0, MAX_FILTER_EXCERPT_CHARS);
+  const position = meta.filter_excerpt_position;
+  const valid = Number.isSafeInteger(position) && position >= 0 && position < text.length;
+  return { text, position: valid ? position : null };
 }
 
 /** Canonical HTTP(S) origin, including the URL API's default-port handling. */
@@ -161,7 +189,8 @@ export class OptimadeTransport {
     if (this.discovery !== null) return this.discovery;
     const { apiVersion, entryTypes, endpoints } = await this.discoverInfo();
     if (!entryTypes.includes(this.entryType) && !endpoints.includes(this.entryType)) {
-      throw protocol("discovery", `/info does not advertise entry type ${this.entryType}`);
+      // The entry type may come from a page URL, so the message does not repeat it.
+      throw protocol("discovery", "/info does not advertise the table's entry type");
     }
     const entryInfo = await this.#request(appendPath(this.apiBase, `info/${encodeURIComponent(this.entryType)}`), "json");
     const { advertisedFields, sortableFields, properties, description } = validateEntryInfo(parseJson(entryInfo.text, `/info/${this.entryType}`), apiVersion, this.entryType, this.selectedFields);
@@ -289,7 +318,7 @@ export class OptimadeTransport {
     }
     if (expectedContentType === "csv" ? contentType !== "text/csv" : !isJsonContentType(contentType)) {
       await cancelBody(response);
-      throw protocol("content_type", `OPTIMADE response has unsupported content type ${contentType || "(missing)"}`);
+      throw protocol("content_type", "OPTIMADE response has an unsupported content type");
     }
     return { text: await readBoundedText(response, this.bodyLimit), url: finalUrl };
   }
@@ -441,7 +470,7 @@ async function httpError(response, contentType, limit) {
     const first = Array.isArray(root.errors) ? root.errors[0] : null;
     const title = typeof first?.title === "string" ? boundedText(first.title, 160) : null;
     const detail = typeof first?.detail === "string" ? boundedText(first.detail, 320) : null;
-    return new OptimadeHttpError(response.status, title, detail);
+    return new OptimadeHttpError(response.status, title, detail, filterExcerptOf(first));
   } catch {
     return new OptimadeHttpError(response.status);
   }
@@ -520,7 +549,8 @@ function validateEntryInfo(root, api, entryType, selected) {
   for (const field of selected) {
     if (field === "id" || field === "type") continue;
     if (!Object.hasOwn(data.properties, field) || !output.has(field)) {
-      throw protocol("discovery", `/info/${entryType} does not advertise selected field ${field}`);
+      // A selected field may come from a page URL, so the message does not repeat it.
+      throw protocol("discovery", `/info/${entryType} does not advertise a selected field`);
     }
   }
   // Only a strict boolean true marks a property sortable; anything else is not.

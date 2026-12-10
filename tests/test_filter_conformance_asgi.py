@@ -61,8 +61,12 @@ def test_lowercase_boolean_is_an_unknown_property_with_a_hint(structures, filter
     response = structures.get("/v1/structures", params={"filter": filter_string})
 
     assert response.status_code == 400, response.text
-    assert "unrecognized property name: " + filter_string.split()[-1].split("=")[-1] in _detail(response)
-    assert "uppercase TRUE or FALSE" in _detail(response)
+    name = filter_string.split()[-1].split("=")[-1]
+    assert _detail(response) == (
+        f"The filter in this request names a property this service does not serve: '{name}' "
+        "(boolean values are written as uppercase TRUE or FALSE)."
+    )
+    assert response.json()["errors"][0]["source"] == {"parameter": "filter"}
 
 
 @pytest.mark.parametrize(
@@ -81,7 +85,9 @@ def test_type_mismatch_is_not_implemented(structures, filter_string: str) -> Non
     response = structures.get("/v1/structures", params={"filter": filter_string})
 
     assert response.status_code == 501, response.text
-    assert "Type mismatch" in _detail(response)
+    assert _detail(response) == (
+        "A value in the filter of this request does not have the type of the property it is compared with."
+    )
 
 
 def test_non_rfc3339_timestamp_is_bad_request(structures) -> None:
@@ -89,6 +95,8 @@ def test_non_rfc3339_timestamp_is_bad_request(structures) -> None:
     response = structures.get("/v1/structures", params={"filter": 'last_modified > "yesterday"'})
 
     assert response.status_code == 400, response.text
+    assert _detail(response) == "A timestamp literal in the filter of this request is not RFC 3339."
+    assert "yesterday" not in response.text.replace(response.json()["meta"]["query"]["representation"], "")
 
 
 @pytest.mark.parametrize(
@@ -99,7 +107,7 @@ def test_unknown_unprefixed_property_is_bad_request(structures, filter_string: s
     response = structures.get("/v1/structures", params={"filter": filter_string})
 
     assert response.status_code == 400, response.text
-    assert "bananas" in _detail(response)
+    assert _detail(response) == "The filter in this request names a property this service does not serve: 'bananas'."
 
 
 def test_unknown_foreign_prefixed_property_matches_nothing(structures) -> None:
@@ -143,7 +151,10 @@ def test_boolean_property_shorthand_is_not_implemented(structures, filter_string
     response = structures.get("/v1/structures", params={"filter": filter_string})
 
     assert response.status_code == 501, response.text
-    assert "boolean property shorthand" in _detail(response)
+    assert _detail(response) == (
+        "The filter in this request uses a construct this service does not implement: "
+        "the boolean property shorthand; compare explicitly, e.g. name = TRUE."
+    )
 
 
 def test_standard_is_known_filters(structures) -> None:

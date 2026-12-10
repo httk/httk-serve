@@ -1,17 +1,26 @@
 """Publish rendered pages and only the widget assets they use."""
 
+import logging
 import shutil
 from pathlib import Path
 
+from httk.serve.web.engine.discovery import _is_within
 from httk.serve.web.engine.site_engine import SiteEngine
 from httk.serve.web.model.page import PageResult, PublishReport
 from httk.serve.web.widgets import WidgetAsset
 
 CONTENT_EXTENSIONS: set[str] = {".md", ".rst", ".html", ".httkweb"}
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def publish_site(*, engine: SiteEngine, outdir: str | Path) -> PublishReport:
     """Publish a site engine into a static output directory.
+
+    Static files are copied under the same containment rule as serving: a
+    file whose resolved path leaves the static directory, such as a symbolic
+    link to a file elsewhere, is skipped with a warning that is logged and
+    reported.
 
     :param engine: Site engine used to render pages and collect assets.
     :param outdir: Destination directory for static output.
@@ -33,6 +42,10 @@ def publish_site(*, engine: SiteEngine, outdir: str | Path) -> PublishReport:
             if static_path.is_dir():
                 static_directory_paths.add(rel)
             elif static_path.is_file():
+                if not _is_within(static_path, static_dir):
+                    _LOGGER.warning("publish skipped a static file that resolves outside the static directory: %r", rel)
+                    warnings.append(f"Skipped static file that resolves outside the static directory: {rel.as_posix()}")
+                    continue
                 static_files.append((static_path, rel))
                 static_file_paths.add(rel)
                 static_directory_paths.update(parent for parent in rel.parents if parent != Path("."))

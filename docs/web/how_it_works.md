@@ -22,6 +22,14 @@ A site source directory is expected to contain:
 4. Template rendering produces final HTML through Jinja2.
 5. ASGI serving returns responses, or static publishing writes `.html` output files.
 
+Templates see `query`, `postvars` and `request` (with `request.headers`): these
+are request data. A template that prints them makes the page repeat what a link
+or form sent, which the application itself never does. If you print them, do so
+only as a form field's value or after a fixed label such as "Your search:",
+never in sentences that read as the site's own statements; see
+{doc}`untrusted_input` for the full rules, including the 404 page, request
+limits, response headers and when a page is marked `Cache-Control: no-store`.
+
 ### Public API
 
 The main API surface is:

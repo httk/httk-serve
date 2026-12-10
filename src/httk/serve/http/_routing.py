@@ -16,6 +16,11 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 class _RejectControlCharacters:
     """Answer a fixed plain ``404`` for an HTTP path holding a C0 control character or DEL.
 
+    A raw ``query_string`` that is not valid UTF-8 answers a fixed plain
+    ``400``: Starlette's ``Request.url`` and ``query_params`` decode it
+    strictly, and a server such as uvicorn's httptools parser passes such
+    bytes through.
+
     Starlette route patterns end in ``$``, which also matches before a final
     newline, so a decoded path such as ``/item%0A`` could otherwise reach a
     route under a name that is not the route's. The check covers the decoded
@@ -51,6 +56,9 @@ class _RejectControlCharacters:
             ) and not self._delegated(scope):
                 await PlainTextResponse("Not Found", status_code=404)(scope, receive, send)
                 return
+            if not _is_utf8(scope.get("query_string", b"")) and not self._delegated(scope):
+                await PlainTextResponse("Bad Request", status_code=400)(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
     def _delegated(self, scope: Scope) -> bool:
@@ -62,6 +70,17 @@ class _RejectControlCharacters:
             if match is Match.FULL:
                 return isinstance(route, Mount) and self.delegate(route.app)
         return False
+
+
+def _is_utf8(query_string: object) -> bool:
+    """Report whether a raw ``query_string`` is bytes holding valid UTF-8."""
+    if not isinstance(query_string, bytes):
+        return False
+    try:
+        query_string.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _applies_guard(app: object) -> bool:

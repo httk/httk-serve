@@ -39,6 +39,12 @@
 .httk-serve-optimade-table__pill strong { font-weight: 650; }
 .httk-serve-optimade-table__pill-remove { background: transparent; border: 0; border-radius: 999px; color: inherit; cursor: pointer; font: inherit; line-height: 1; padding: 0 .15rem; }
 .httk-serve-optimade-table__pill-remove:hover { background: var(--httk-serve-wash); }
+.httk-serve-optimade-table__pill-group-label { color: var(--httk-serve-muted); font-size: .85em; font-weight: 650; }
+.httk-serve-optimade-table__filter-excerpt { margin-block-start: .6rem; }
+.httk-serve-optimade-table__filter-excerpt-title { font-size: .9em; font-weight: 650; margin: 0 0 .3rem; }
+.httk-serve-optimade-table__filter-excerpt-text { background: color-mix(in srgb, currentColor 7%, transparent); border: 1px solid var(--httk-serve-rule, currentColor); border-inline-start: .25rem solid var(--httk-serve-muted, currentColor); border-radius: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: .9em; line-height: 1.35; margin: 0; max-inline-size: 100%; overflow-x: auto; padding: .45rem .6rem; white-space: pre; }
+.httk-serve-optimade-table__filter-excerpt-text code { font: inherit; }
+.httk-serve-optimade-table__filter-excerpt-caret { color: #b33a2f; font-weight: 700; }
 .httk-serve-optimade-table__sort-link { cursor: pointer; }
 .httk-serve-optimade-table th[aria-sort] { color: var(--httk-serve-accent); }
 .httk-serve-optimade-table th[aria-sort="ascending"] .httk-serve-optimade-table__sort-link::after { content: " ↑"; }

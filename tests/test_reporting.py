@@ -157,7 +157,8 @@ def test_existing_validation_warning_precedes_collected_warnings() -> None:
     response = _get(_app(query), "/structures", params={"response_fields": "id,_other_prop"})
 
     collected = response.json()["meta"]["warnings"]
-    assert "_other_prop" in collected[0]["detail"]
+    assert collected[0]["title"] == "Unrecognized response field"
+    assert "_other_prop" not in collected[0]["detail"]
     assert collected[1]["detail"] == "collected-warning"
 
 
@@ -201,7 +202,14 @@ def test_httk_store_unknown_provider_property_warning() -> None:
     )
 
     assert response.status_code == 200
-    assert any(
-        "filter references unknown property '_unknownprov_foo'" in warning["detail"]
-        for warning in response.json()["meta"]["warnings"]
-    )
+    # The store's warning names the property; the response carries a fixed sentence instead.
+    assert response.json()["meta"]["warnings"] == [
+        {
+            "type": "warning",
+            "detail": (
+                "The filter in this request names one or more properties unknown to this service; "
+                "they are treated as having unknown values."
+            ),
+        }
+    ]
+    assert "_unknownprov_foo" not in response.text.replace(response.json()["meta"]["query"]["representation"], "")

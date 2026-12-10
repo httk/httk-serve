@@ -28,6 +28,7 @@ from httk.serve.optimade.cli import (
     _file_warnings,
     _get,
     _record_classes,
+    _with_allowed_hosts,
     load_config,
     open_store,
 )
@@ -59,11 +60,12 @@ def _settings(arguments: argparse.Namespace) -> dict[str, Any]:
         "data_url": arguments.data_url,
         "public_base_url": arguments.public_base_url,
         "root_path": arguments.root_path,
+        "allowed_hosts": arguments.allowed_hosts,
     }
 
 
 def _combined_app(settings: dict[str, Any]) -> tuple["SqlStore", ServeApp]:
-    config = load_config(settings["config"])
+    config = _with_allowed_hosts(load_config(settings["config"]), settings.get("allowed_hosts"))
     store = open_store(settings["store"], _record_classes(settings["records"], settings["app_dir"]))
     try:
         app = create_combined_app(

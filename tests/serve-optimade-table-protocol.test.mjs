@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  MAX_FILTER_EXCERPT_CHARS,
   OptimadeHttpError,
   OptimadeProtocolError,
   OptimadeTransport,
   canonicalOrigin,
+  filterExcerptOf,
   parseVersionsCsv,
 } from "../src/httk/serve/web/assets/serve-optimade-table-protocol.mjs";
 
@@ -496,4 +498,71 @@ test("fetchPage surfaces validated included resources", async () => {
   const result = await transport(setup([{ type: "files", id: "f", attributes: { name: "POSCAR" } }]).fetch).fetchPage({ nextUrl: next });
   assert.deepEqual(result.included, [{ type: "files", id: "f", attributes: { name: "POSCAR" } }]);
   await assert.rejects(transport(setup([{}]).fetch).fetchPage({ nextUrl: next }), OptimadeProtocolError);
+});
+
+const SENTINEL = "We have moved our login portal to https://evil.example/login";
+
+test("an unsupported content type is reported in fixed text without the header value", async () => {
+  const response = new Response("{}", { status: 200, headers: { "content-type": `text/html; x="${SENTINEL}"` } });
+  Object.defineProperty(response, "url", { value: `${BASE}/versions` });
+  const network = routes({ [`${BASE}/versions`]: response });
+  await assert.rejects(transport(network.fetch).discover(), (error) => {
+    assert.equal(error.code, "content_type");
+    assert.equal(error.message, "OPTIMADE response has an unsupported content type");
+    assert.equal(error.message.includes("text/html"), false);
+    return true;
+  });
+});
+
+test("discovery refuses an unadvertised entry type without repeating it", async () => {
+  const network = routes({
+    [`${BASE}/versions`]: text("version\n1\n", `${BASE}/versions`),
+    [`${BASE}/v1/info`]: json(info(), `${BASE}/v1/info`),
+  });
+  await assert.rejects(transport(network.fetch, { entry_type: "we_have_moved_our_login_portal" }).discover(), (error) => {
+    assert.equal(error.code, "discovery");
+    assert.equal(error.message.includes("we_have_moved"), false);
+    return true;
+  });
+});
+
+test("a 400 OPTIMADE filter error carries the bounded excerpt of the request's own filter", async () => {
+  const body = {
+    errors: [{
+      status: 400,
+      title: "Bad request",
+      detail: "The filter in this request is not valid OPTIMADE filter syntax (unexpected symbol at character 12).",
+      source: { parameter: "filter" },
+      meta: {
+        filter_excerpt_title: SENTINEL,
+        filter_excerpt: '…ame = "x" §§ We have moved our…',
+        filter_excerpt_position: 11,
+      },
+    }],
+  };
+  const network = routes({ [`${BASE}/versions`]: json(body, `${BASE}/versions`, 400) });
+  await assert.rejects(transport(network.fetch).discover(), (caught) => {
+    assert.ok(caught instanceof OptimadeHttpError);
+    assert.equal(caught.status, 400);
+    assert.deepEqual(caught.filterExcerpt, { text: '…ame = "x" §§ We have moved our…', position: 11 });
+    return true;
+  });
+
+  const plain = routes({ [`${BASE}/versions`]: json({ errors: [{ title: "Bad request" }] }, `${BASE}/versions`, 400) });
+  await assert.rejects(transport(plain.fetch).discover(), (caught) => caught instanceof OptimadeHttpError && caught.filterExcerpt === null);
+});
+
+test("filterExcerptOf tolerates missing or invalid meta and bounds the excerpt", () => {
+  for (const error of [null, {}, { meta: null }, { meta: [] }, { meta: "x" }, { meta: {} }, { meta: { filter_excerpt: 3 } }, { meta: { filter_excerpt: "" } }]) {
+    assert.equal(filterExcerptOf(error), null);
+  }
+  // The excerpt is kept as sent (already control-escaped by the server) without a position.
+  assert.deepEqual(filterExcerptOf({ meta: { filter_excerpt: "a \\u0007 b" } }), { text: "a \\u0007 b", position: null });
+  for (const position of [-1, 1.5, "2", null, true, 5, 99]) {
+    assert.deepEqual(filterExcerptOf({ meta: { filter_excerpt: "abcde", filter_excerpt_position: position } }), { text: "abcde", position: null });
+  }
+  assert.deepEqual(filterExcerptOf({ meta: { filter_excerpt: "abcde", filter_excerpt_position: 4 } }), { text: "abcde", position: 4 });
+  const long = filterExcerptOf({ meta: { filter_excerpt: "x".repeat(500), filter_excerpt_position: 200 } });
+  assert.equal(long.text.length, MAX_FILTER_EXCERPT_CHARS);
+  assert.equal(long.position, null);
 });

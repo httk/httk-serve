@@ -3,7 +3,6 @@
 import logging
 import time
 from collections.abc import Callable
-from pprint import pformat
 from typing import Any
 
 from httk.core import ALTERNATIVE_KIND_PATTERN
@@ -27,6 +26,7 @@ from ..model.errors import OptimadeError, TranslatorError
 from ..model.request import EndpointResponse, RawRequest
 from ..model.results import QueryFunction, QueryResults
 from ..schema.served import _RELATIONSHIPS_ROOT, ServedSchema
+from ._filter_errors import filter_syntax_error, framed_property_error, unrecognized_filter_property
 from .validate import validate_optimade_request
 
 _LOG = logging.getLogger("httk.serve.optimade")
@@ -137,12 +137,22 @@ def _reject_hidden_property(name: str, entry: str, schema: ServedSchema) -> None
     properties = schema.entry_info[entry]['properties']
     if name in properties:
         if not properties[name].get('queryable', True):
-            raise OptimadeError("Filtering is not supported for property: " + name, 400, "Bad request")
+            raise framed_property_error("The filter in this request names a property that cannot be filtered on", name)
     elif name.startswith(schema.recognized_prefixes):
         # Absent from the served schema yet carrying a recognized definition
         # prefix: an adapter-hidden internal projection, not filterable at the
         # protocol boundary. Unprefixed unknown names are left to the translator.
-        raise OptimadeError("Filter invokes unrecognized property name: " + name, 400, "Bad request")
+        raise framed_property_error("The filter in this request names a property this service does not serve", name)
+
+
+def _unrecognized_property_error(client_filter: FilterAst, endpoint: str, schema: ServedSchema) -> OptimadeError:
+    """Return the ``400`` for a filter naming an unserved property, naming it when it is unambiguous."""
+    name = unrecognized_filter_property(client_filter, endpoint, schema)
+    error = framed_property_error("The filter in this request names a property this service does not serve", name)
+    if name in ("true", "false"):
+        # Lowercase booleans lex as identifiers (identifiers are lowercase-only).
+        error.content = error.content[:-1] + " (boolean values are written as uppercase TRUE or FALSE)."
+    return error
 
 
 def _reject_hidden_filter_properties(node: FilterAst, endpoint: str, schema: ServedSchema) -> None:
@@ -218,7 +228,7 @@ def process(
     """
 
     if _LOG.isEnabledFor(logging.DEBUG):
-        _LOG.debug("==== OPTIMADE REQUEST FOR: %s", request.representation, extra={"context": "optimade"})
+        _LOG.debug("==== OPTIMADE REQUEST FOR: %r", request.representation, extra={"context": "optimade"})
 
     validated_request = validate_optimade_request(request, version, schema, config.page_limit_max)
     endpoint = validated_request.endpoint
@@ -238,7 +248,7 @@ def process(
 
     if _LOG.isEnabledFor(logging.DEBUG):
         _LOG.debug(
-            "==== VALIDATED ENDPOINT: %s, REQUEST_ID: %s, PARAMETERS: %s",
+            "==== VALIDATED ENDPOINT: %r, REQUEST_ID: %r, PARAMETERS: %r",
             endpoint,
             request_id,
             validated_parameters,
@@ -280,6 +290,7 @@ def process(
                 response_fields += [response_field]
 
         filter_ast: FilterAst | None = None
+        client_filter: FilterAst | None = None
         route_filter_ast: FilterAst | None = None
         if validated_request.request_immutable_id is not None and request_id is not None:
             # StoredBackendAdapter uses this synthesized lineage id together
@@ -296,13 +307,13 @@ def process(
             try:
                 client_filter = parse_optimade_filter(validated_parameters.filter)
             except ParserSyntaxError as e:
-                raise OptimadeError(str(e), 400, "Bad request")
+                raise filter_syntax_error(e, validated_parameters.filter) from None
             _reject_hidden_filter_properties(client_filter, endpoint, schema)
             filter_ast = client_filter if filter_ast is None else ('AND', filter_ast, client_filter)
 
         if filter_ast is not None:
             if _LOG.isEnabledFor(logging.DEBUG):
-                _LOG.debug("==== FILTER STRING PARSE RESULT: %s", pformat(filter_ast), extra={"context": "optimade"})
+                _LOG.debug("==== FILTER STRING PARSE RESULT: %r", filter_ast, extra={"context": "optimade"})
 
             query_kwargs: dict[str, Any] = {
                 "as_of": validated_parameters.as_of,
@@ -326,7 +337,9 @@ def process(
                     **query_kwargs,
                 )
             except TranslatorError as e:
-                raise OptimadeError(str(e), e.response_code, e.response_msg)
+                if e.category == "unrecognized-property" and client_filter is not None:
+                    raise _unrecognized_property_error(client_filter, endpoint, schema) from e
+                raise
 
         else:
             query_kwargs = {
@@ -409,7 +422,7 @@ def process(
             )
 
         if _LOG.isEnabledFor(logging.DEBUG):
-            _LOG.debug("==== END RESULT: %s", pformat(response), extra={"context": "optimade"})
+            _LOG.debug("==== END RESULT: %r", response, extra={"context": "optimade"})
 
     elif endpoint.startswith("info/"):
         info, _sep, base = endpoint.partition("/")

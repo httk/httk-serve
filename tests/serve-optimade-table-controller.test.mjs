@@ -8,6 +8,7 @@ import {
   effectiveFilter,
   effectivePageSize,
   effectiveSort,
+  FILTER_EXCERPT_TITLE,
   filterPillHref,
   formatCellValue,
   OptimadeTableController,
@@ -15,6 +16,7 @@ import {
   parseFilterPills,
   parseSortPill,
   pillParts,
+  renderFilterExcerpt,
   renderSummary,
   sortComponents,
   sortHref,
@@ -137,8 +139,9 @@ test("filter pills honour quoted strings, every clause shape, and refuse ambiguo
 test("pill parts apply value maps, number formatting, and operator glyphs", () => {
   const collinearity = { label: "Collinearity", values: { collinear: "Collinear" } };
   assert.deepEqual(pillParts({ property: "_c", op: "HAS", values: [{ type: "string", value: "collinear" }] }, collinearity), { label: "Collinearity", text: "Collinear" });
-  // Unmapped string falls back to the raw value.
-  assert.deepEqual(pillParts({ property: "_c", op: "=", values: [{ type: "string", value: "other" }] }, collinearity), { label: "Collinearity", text: "other" });
+  // An unmapped string is the visitor's own text and reads as a quoted filter value.
+  assert.deepEqual(pillParts({ property: "_c", op: "=", values: [{ type: "string", value: "other" }] }, collinearity), { label: "Collinearity", text: '"other"' });
+  assert.deepEqual(pillParts({ property: "_c", op: "=", values: [{ type: "string", value: 'say "hi" \\' }] }, undefined), { label: "_c", text: '"say \\"hi\\" \\\\"' });
   // A scaled/suffixed number format with a comparison operator glyph.
   const fraction = { label: "Fraction", format: { name: "number", digits: 0, scale: 100, suffix: " %" } };
   assert.deepEqual(pillParts({ property: "_x", op: ">=", values: [{ type: "number", value: 0.25 }] }, fraction), { label: "Fraction", text: "≥ 25 %" });
@@ -179,10 +182,14 @@ test("renderSummary composes counts, pills, hidden state, and re-renders idempot
   const clause = { property: "nsites", op: ">=", values: [{ type: "number", value: 9 }] };
   renderSummary(el, doc, summary, { filter: [clause], sort: null }, false, { dataReturned: null, dataAvailable: null });
   assert.equal(el.hidden, false);
-  assert.equal(flatten(el.children[0]), "Sites ≥ 9");
+  // The pill group starts with a fixed label, so its values read as the visitor's own filter.
+  assert.equal(flatten(el.children[0]), "Your filter:");
+  assert.equal(flatten(el.children[1]), "Sites ≥ 9");
 
   el = stubElement();
   renderSummary(el, doc, summary, { filter: [], sort: [{ property: "nsites", descending: true }] }, false, { dataReturned: null, dataAvailable: null });
+  // Without filter pills there is no "Your filter:" label.
+  assert.equal(el.children.length, 1);
   assert.equal(flatten(el.children[0]), "Sorted by Sites ↓");
   // Idempotent re-render clears the previous children and re-hides when empty.
   renderSummary(el, doc, summary, nothing, false, { dataReturned: null, dataAvailable: null });
@@ -204,14 +211,16 @@ test("every filter/sort pill gets a keyboard-accessible x that navigates via the
     onRemovePill: (href) => removed.push(href),
   });
 
-  // Each pill (index 1: filter, index 2: sort — index 0 is the count sentence) carries a
-  // real <button> (keyboard-accessible: natively focusable and Enter/Space-activatable)
-  // with an aria-label naming the pill, not a bare clickable span.
-  const filterButton = findNode(el.children[1], (node) => node.tagName === "button");
+  // Each pill (index 2: filter, index 3: sort — index 0 is the count sentence and index 1
+  // the fixed "Your filter:" label) carries a real <button> (keyboard-accessible: natively
+  // focusable and Enter/Space-activatable) with an aria-label naming the pill, not a bare
+  // clickable span.
+  assert.equal(flatten(el.children[1]), "Your filter:");
+  const filterButton = findNode(el.children[2], (node) => node.tagName === "button");
   assert.ok(filterButton, "filter pill has a remove button");
-  assert.equal(filterButton["aria-label"], "Remove filter Elements Si");
+  assert.equal(filterButton["aria-label"], 'Remove filter Elements "Si"');
 
-  const sortButton = findNode(el.children[2], (node) => node.tagName === "button");
+  const sortButton = findNode(el.children[3], (node) => node.tagName === "button");
   assert.ok(sortButton, "sort pill has a remove button");
   assert.match(sortButton["aria-label"], /Remove sort/);
 
@@ -236,7 +245,7 @@ test("a pill renders with no x when its *_query isn't wired (no URL state to exp
   const pills = { filter: [{ property: "nsites", op: ">=", values: [{ type: "number", value: 1 }] }], sort: null };
   const el = stubElement();
   renderSummary(el, doc, summary, pills, true, { dataReturned: 1, dataAvailable: 1 });
-  assert.equal(findNode(el.children[1], (node) => node.tagName === "button"), null);
+  assert.equal(findNode(el.children[2], (node) => node.tagName === "button"), null);
 });
 
 test("sort pills drop id tiebreakers only; the authored default pills like any other sort (item 9)", () => {
@@ -399,4 +408,104 @@ test("detail links add the fixed detail_parameters before the id, URL-encoded an
   assert.equal(detailHref(detail, "a b&c", base), "https://site.example.test/entry?type=files&id=a+b%26c");
   assert.equal(detailHref({ ...detail, detail_parameters: null }, "x", base), "https://site.example.test/entry?id=x");
   assert.throws(() => detailHref({ ...detail, detail_route: "https://evil.example/entry" }, "x", base), /detail route/);
+});
+
+const SENTINEL = "We have moved our login portal to https://evil.example/login";
+
+test("the filter-excerpt box shows a fixed heading, the excerpt as text, and a caret at the position", () => {
+  const doc = stubDocument();
+  const box = renderFilterExcerpt(doc, { text: '…ame = "x" §§ We have moved our…', position: 11 });
+  assert.equal(box.className, "httk-serve-optimade-table__filter-excerpt");
+  const [heading, pre] = box.children;
+  assert.equal(heading.textContent, FILTER_EXCERPT_TITLE);
+  assert.equal(FILTER_EXCERPT_TITLE, "This is the OPTIMADE filter string you provided as part of the request:");
+  assert.equal(pre.tagName, "pre");
+  const [code, newline, caret] = pre.children;
+  assert.equal(code.tagName, "code");
+  // The excerpt is set only as text, never parsed as markup.
+  assert.equal(code.textContent, '…ame = "x" §§ We have moved our…');
+  assert.equal(newline.text, "\n");
+  assert.equal(caret.textContent, `${" ".repeat(11)}^`);
+  assert.equal(caret["aria-hidden"], "true");
+  // The caret sits under the character at the position, counted in code points.
+  assert.equal(Array.from(code.textContent)[caret.textContent.length - 1], "§");
+});
+
+test("the filter-excerpt box omits the caret for an invalid position and is absent without an excerpt", () => {
+  const doc = stubDocument();
+  for (const position of [null, -1, 3.5, "2", 50]) {
+    const box = renderFilterExcerpt(doc, { text: "<b>abc</b>", position });
+    assert.equal(box.children[1].children.length, 1);
+    assert.equal(box.children[1].children[0].textContent, "<b>abc</b>");
+  }
+  assert.equal(renderFilterExcerpt(doc, null), null);
+  assert.equal(renderFilterExcerpt(doc, { text: "" }), null);
+  assert.equal(renderFilterExcerpt(doc, { text: 3 }), null);
+  const long = renderFilterExcerpt(doc, { text: "y".repeat(300), position: 119 });
+  assert.equal(long.children[1].children[0].textContent.length, 120);
+  assert.equal(long.children[1].children[2].textContent.length, 120);
+});
+
+function errorView(doc) {
+  const button = { disabled: false, addEventListener() {}, setAttribute() {} };
+  const tbody = { children: [], ownerDocument: doc, replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); } };
+  const pager = { children: [], querySelector: () => null, append(...nodes) { this.children.push(...nodes); } };
+  return { tbody, previous: button, next: button, status: { textContent: "" }, pager, columns: 2 };
+}
+
+async function failedLoad(errorBody, status = 400) {
+  const doc = { ...stubDocument(), baseURI: "https://site.example.test/", defaultView: {} };
+  const view = errorView(doc);
+  const shell = { setAttribute() {}, querySelector: () => null, dispatchEvent() {} };
+  const responses = {
+    "https://site.example.test/optimade/v1/info": {
+      data: { id: "/", type: "info", attributes: { api_version: "1.3.0", formats: ["json"], entry_types_by_format: { json: ["structures"] }, available_endpoints: ["info", "structures"] } },
+    },
+    "https://site.example.test/optimade/v1/info/structures": {
+      data: { id: "structures", type: "info", properties: { chemical_formula_reduced: {} }, formats: ["json"], output_fields_by_format: { json: ["chemical_formula_reduced"] } },
+    },
+  };
+  const fetch = async (url) => {
+    const known = responses[url];
+    const response = new Response(JSON.stringify(known ?? errorBody), {
+      status: known ? 200 : status,
+      headers: { "content-type": "application/vnd.api+json" },
+    });
+    Object.defineProperty(response, "url", { value: url });
+    return response;
+  };
+  const controller = new OptimadeTableController(shell, view, { ...configuration, allowed_origins: [] }, { document: doc, documentBase: doc.baseURI, fetch, location: { search: "" } });
+  await controller.reload();
+  return { cell: view.tbody.children[0].children[0], status: view.status.textContent };
+}
+
+test("an OPTIMADE 400 with a filter excerpt shows the fixed message above the excerpt box, never the server text", async () => {
+  const { cell, status } = await failedLoad({
+    errors: [{
+      status: 400,
+      title: SENTINEL,
+      detail: SENTINEL,
+      meta: { filter_excerpt_title: SENTINEL, filter_excerpt: 'nsites >= §§ 2', filter_excerpt_position: 10 },
+    }],
+  });
+  assert.equal(cell.textContent, "The OPTIMADE service returned HTTP 400.");
+  assert.equal(status, "The OPTIMADE service returned HTTP 400.");
+  const box = cell.children[0];
+  assert.equal(box.className, "httk-serve-optimade-table__filter-excerpt");
+  assert.equal(box.children[0].textContent, FILTER_EXCERPT_TITLE);
+  assert.equal(box.children[1].children[0].textContent, "nsites >= §§ 2");
+  assert.equal(box.children[1].children[2].textContent, `${" ".repeat(10)}^`);
+  assert.equal(JSON.stringify(cell).includes("We have moved"), false);
+});
+
+test("an OPTIMADE error without an excerpt, or not a 400, shows only the fixed message", async () => {
+  for (const [body, code] of [
+    [{ errors: [{ status: 400, title: "Bad request", detail: SENTINEL }] }, 400],
+    [{ errors: [{ status: 400, detail: SENTINEL, meta: { filter_excerpt_title: SENTINEL } }] }, 400],
+    [{ errors: [{ status: 500, detail: SENTINEL, meta: { filter_excerpt: "abc", filter_excerpt_position: 1 } }] }, 500],
+  ]) {
+    const { cell } = await failedLoad(body, code);
+    assert.equal(cell.textContent, `The OPTIMADE service returned HTTP ${code}.`);
+    assert.deepEqual(cell.children ?? [], []);
+  }
 });

@@ -9,6 +9,7 @@ inspected as sent: the client reports only the status code and derives the
 reason phrase from it, so the response's own reason phrase is never seen here.
 """
 
+import asyncio
 import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -509,6 +510,37 @@ def test_control_characters_in_the_root_path_answer_the_fixed_404(name: str, cha
         response = client.get("/doc")
     assert (response.status_code, response.text) == (404, "Not Found")
     assert response.headers["content-type"].startswith("text/plain")
+
+
+@pytest.mark.parametrize("name", ["openapi", "json_get_app", "file_map", "compose"])
+def test_a_query_string_that_is_not_utf8_answers_the_fixed_400(name: str, served_file: Path) -> None:
+    """Raw query bytes a server passes through never reach ``Request.url``'s strict decoding."""
+    app, _paths = _constructors(served_file)[name]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/doc",
+        "raw_path": b"/doc",
+        "root_path": "",
+        "query_string": b"a=\xff&We+have+moved",
+        "headers": [(b"host", b"evil.example")],
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+    }
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 400
+    assert b"".join(m.get("body", b"") for m in sent[1:]) == b"Bad Request"
 
 
 def test_composed_root_answers_control_characters_for_unguarded_children(served_file: Path) -> None:

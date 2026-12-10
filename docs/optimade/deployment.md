@@ -61,6 +61,7 @@ come from installed distributions, such as those written by
 | `--data-path PATH` or `NAME=PATH` | Filesystem location of the stored files (`PATH/<workspace name>`, or workspace `NAME` at `PATH`; `NAME=PATH` is repeatable). The service serves the bytes of registered files itself at `/data/...`. Exclusive with `--data-url` (see {doc}`serving_stores`). |
 | `--data-url URL` | External file server replacing the leading `data` of `files` entry URLs, e.g. `https://example.org/files` (absolute http(s), or a root-relative `/...`); stored entries are unchanged. |
 | `--public-url URL` | Public base URL of the API. Without it, links are derived from each request's host, scheme, and ASGI root path. |
+| `--allowed-host HOST[:PORT]` | Without `--public-url`, a host the `Host` header of a request may name; repeatable, replaces `allowed_hosts` of the configuration file. `*` admits any host. See below. |
 | `--host HOST`, `--port PORT` | TCP interface and port to bind (default `127.0.0.1:8080`). |
 | `--uds PATH` | Bind a Unix domain socket instead of a TCP port. |
 | `--root-path PATH` | ASGI root path when the proxy forwards a sub-path without its prefix and no `--public-url` is given. |
@@ -68,7 +69,7 @@ come from installed distributions, such as those written by
 | `--no-access-log` | Disable uvicorn's per-request access log, e.g. when the proxy already logs requests. |
 
 `--check` takes only `STORE` and the `--optimade-config`, `--record-class`,
-`--data-path`, and `--data-url` options.
+`--data-path`, `--data-url`, and `--allowed-host` options.
 
 With `--data-path`, served `files` URLs are `<request origin>[<root path>]/data/<name>/<path>`; behind a reverse proxy, `--public-url` decides them instead (`<public URL>/data/...`), so route `/data/` to the service.
 
@@ -79,6 +80,29 @@ forwarded headers only from the addresses in its `FORWARDED_ALLOW_IPS`
 environment variable (`127.0.0.1,::1` by default in current uvicorn releases).
 Connections over a Unix domain socket carry no client address, so with `--uds`
 forwarded headers are honoured only when `FORWARDED_ALLOW_IPS=*` is set.
+
+Without `--public-url`, links are built from the request's `Host` header, which
+the client chooses. The service therefore answers only requests whose `Host`
+names an allowed host, and refuses any other with a fixed-text `400`; the first
+refusal in each process logs a warning saying to set `--public-url` or
+`allowed_hosts`. By default the allowed hosts are `localhost`, `127.0.0.1`,
+`::1` (written `[::1]` in a `Host` header) and the address the connection was
+accepted on (the ASGI `server` host; never a Unix socket path), on any port, so
+a local service and requests to the bound IP address work unchanged. Behind a
+proxy that preserves `Host`, either set `--public-url` (recommended; `Host` is
+then not used and `allowed_hosts` is not consulted) or list the public names:
+
+```bash
+httk serve --no-site materials.sqlite --allowed-host example.org --allowed-host www.example.org
+```
+
+An entry without a port admits that host on any port; `host:port` admits only
+that port. `allowed_hosts = ["example.org"]` in the configuration file does the
+same, `["*"]` (or `--allowed-host '*'`) restores request-derived links for any
+host, and an explicit list replaces the defaults. A request without a `Host`
+header is admitted, since its links derive from the server address. The
+service adds no proxy handling: `X-Forwarded-*` headers stay governed by
+uvicorn's `FORWARDED_ALLOW_IPS`.
 
 Each worker processes one request at a time, so `--workers` sets the number of
 concurrently served requests. Every worker opens its own connection to the
@@ -97,6 +121,7 @@ license = "https://example.org/license"
 available_licenses_for_entries = ["CC-BY-4.0"]
 page_limit_max = 100
 cors_origins = ["https://browser.example.org"]
+allowed_hosts = ["example.org"]
 
 [provider]
 name = "Example materials database"

@@ -84,7 +84,10 @@ def test_validate_produces_warning_for_foreign_prefix_response_field() -> None:
     assert len(validated.warnings) == 1
     warning = validated.warnings[0]
     assert warning["type"] == "warning"
-    assert "_other_prop" in warning["detail"]
+    assert warning["detail"] == (
+        "One or more provider-specific response fields requested are unknown to this service and are served as null."
+    )
+    assert "_other_prop" not in warning["detail"]
     assert "status" not in warning
 
 

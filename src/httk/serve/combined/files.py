@@ -13,6 +13,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from httk.serve.http._routing import _guarded_starlette
+
 # A plain ``type/subtype`` media type of RFC 6838 token characters, no parameters.
 _MEDIA_TYPE = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 
@@ -120,4 +122,4 @@ def create_files_app(
             headers={"X-Content-Type-Options": "nosniff"},
         )
 
-    return Starlette(routes=[Route("/{path:path}", serve_file, methods=["GET", "HEAD"])])
+    return _guarded_starlette(routes=[Route("/{path:path}", serve_file, methods=["GET", "HEAD"])])

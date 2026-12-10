@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from starlette.testclient import TestClient
 
 from httk.serve.web.api import create_asgi_app
@@ -232,7 +233,7 @@ def test_oversized_json_post_returns_413(tmp_path: Path) -> None:
     assert response.status_code == 413
 
 
-def test_invalid_function_spec_returns_controlled_500(tmp_path: Path) -> None:
+def test_invalid_function_spec_returns_controlled_500(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     src = _make_src(tmp_path)
 
     (src / "templates" / "default.html.j2").write_text("{{ content }}", encoding="utf-8")
@@ -250,14 +251,15 @@ Body text
     )
 
     app = create_asgi_app(src)
-    with TestClient(app) as client:
+    with caplog.at_level("ERROR", logger="httk.serve.web.runtime.asgi"), TestClient(app) as client:
         response = client.get("/")
 
     assert response.status_code == 500
-    assert "Failed processing function metadata" in response.text
+    assert response.text == "Internal Server Error"
+    assert "Failed processing function metadata" in caplog.text
 
 
-def test_missing_function_module_returns_controlled_500(tmp_path: Path) -> None:
+def test_missing_function_module_returns_controlled_500(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     src = _make_src(tmp_path)
 
     (src / "templates" / "default.html.j2").write_text("{{ content }}", encoding="utf-8")
@@ -275,11 +277,13 @@ Body text
     )
 
     app = create_asgi_app(src)
-    with TestClient(app) as client:
+    with caplog.at_level("ERROR", logger="httk.serve.web.runtime.asgi"), TestClient(app) as client:
         response = client.get("/?name=Rick")
 
     assert response.status_code == 500
-    assert "Failed processing function metadata" in response.text
+    assert response.text == "Internal Server Error"
+    assert str(src) not in response.text
+    assert "Failed processing function metadata" in caplog.text
 
 
 def test_function_module_can_import_sibling_helper(tmp_path: Path) -> None:

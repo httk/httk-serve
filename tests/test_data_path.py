@@ -54,7 +54,7 @@ def test_data_url_rewrites_served_urls_only(tmp_path: Path) -> None:
         plain, mapped = plain_client.get(target), client.get(target)
         assert plain.status_code == mapped.status_code == 501
         assert plain.json()["errors"] == mapped.json()["errors"]
-        assert "not implemented" in mapped.json()["errors"][0]["detail"]
+        assert "does not implement" in mapped.json()["errors"][0]["detail"]
 
 
 def test_data_url_percent_encodes_and_resolves_root_relative(tmp_path: Path) -> None:

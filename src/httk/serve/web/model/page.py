@@ -12,7 +12,8 @@ class ResolvedRoute:
     """Describe how a requested route was resolved.
 
     :param kind: Resolution kind: static, content, or missing.
-    :param route: Normalized route text.
+    :param route: Route key: for content, derived from the matched source file
+        relative to the content directory; otherwise the normalized route text.
     :param source_path: Matching source path when one exists.
     """
 
@@ -31,6 +32,9 @@ class PageResult:
     :param metadata: Page metadata exposed to templates.
     :param warnings: Non-fatal rendering warnings.
     :param assets: Trusted widget assets used by the page.
+    :param no_store: Whether the page holds per-request state that a shared
+        cache must not store: an expiring continuation token, or request data
+        a URL-keyed cache does not key on (the request body or headers).
     """
 
     status_code: int
@@ -39,6 +43,7 @@ class PageResult:
     metadata: dict[str, object] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     assets: tuple[WidgetAsset, ...] = ()
+    no_store: bool = False
 
 
 @dataclass(frozen=True)

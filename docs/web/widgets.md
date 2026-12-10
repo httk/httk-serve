@@ -43,6 +43,10 @@ def render(context):
     )
 ```
 
+A widget whose output holds per-request state, such as an expiring token, sets
+`WidgetRenderResult(..., no_store=True)`; the served page then carries
+`Cache-Control: no-store` (see {doc}`untrusted_input`).
+
 The engine owns an isolated registry for each site instance. Re-declaring the
 same path with identical bytes and content type is allowed; conflicting
 declarations fail the page render. During static publication, only assets used
@@ -150,7 +154,10 @@ app = create_asgi_app("src", table_token_secret=os.environ["HTTK_SERVE_WEB_TABLE
 
 `HTTK_SERVE_WEB_TABLE_TOKEN_SECRET` is also read when no explicit value is supplied.
 Tampered, expired, cross-route, and cross-widget tokens are rejected before the
-provider is called. Set `TablePage.revision` when the backend can pin a dataset
+provider is called. A page whose query is beyond the table bounds (more than 256
+keys, a key over 256 or a value over 16 384 characters, or a token state too
+large to sign) answers a fixed-text `400 Bad Request`, and a page that issued a
+continuation token is served with `Cache-Control: no-store`. Set `TablePage.revision` when the backend can pin a dataset
 revision; its continuation request receives that value and a changed revision
 causes a reset response. `revision=None` is the ergonomic default and explicitly
 has live (non-snapshot) backend semantics.
@@ -347,6 +354,20 @@ Three built-ins make a browsing site over an OPTIMADE API (the
   `entry_route`. Reads `type`, `kind`, `filter` and `sort` from the page URL.
 - `optimade_entry(base_url, entry_route="entry", browse_route="browse")`: one
   entry from `?type=<type>&id=<id>`, with provenance and alternatives.
+
+The `type` and `kind` from the page URL are applied as data but never shown as
+text by the server: a known type is named by its label, and an unknown type or
+a kind by the generic "Selected entry type" or "Selected record kind" until the
+browser confirms it from `/info` and shows its real label.
+
+With `summary=`, the filter pills follow the fixed label "Your filter:" and show
+a string value in double quotes, so they read as the visitor's own filter. When
+the OPTIMADE service rejects a filter with an HTTP 400 that carries
+`errors[0].meta.filter_excerpt`, the table shows its fixed message followed by a
+box headed "This is the OPTIMADE filter string you provided as part of the
+request:" (a fixed client-side text, never the server's), the excerpt in a
+monospace block, and a caret under the character at
+`meta.filter_excerpt_position`. No other server error text is shown.
 
 ## OPTIMADE field definitions
 

@@ -3,10 +3,11 @@
 import inspect
 import posixpath
 import re
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from mimetypes import guess_type
 from types import TracebackType
-from typing import ClassVar, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from markupsafe import Markup
@@ -36,6 +37,40 @@ from httk.serve.web.widgets import SiteWidgetLoader, WidgetAsset, WidgetContext,
 from httk.serve.web.widgets.assets import WidgetAssetConflictError, WidgetAssetRegistry
 from httk.serve.web.widgets.core import BUILTIN_WIDGETS, Widget, _immutable_mapping
 from httk.serve.web.widgets.table import TableRuntime
+
+NOT_FOUND_ROUTE = "404"
+"""The content route a site provides to render its own page for a missing route."""
+
+_MAX_NOT_FOUND_DEPTH = 128
+"""Deepest relative base given to the not-found page, bounding its link prefixes."""
+
+_CACHEABLE_METHODS = frozenset({"GET", "HEAD"})
+
+
+class _RequestDataUse:
+    """Record whether one render read request data that a URL-keyed cache does not key on."""
+
+    __slots__ = ("headers_read",)
+
+    def __init__(self) -> None:
+        self.headers_read = False
+
+
+@dataclass(frozen=True)
+class _ObservedRequestContext(HttpRequestContext):
+    """The request context given to templates and site functions during one render.
+
+    Reading its ``headers`` (or its ``__dict__``) records the read, so the page
+    is marked ``no_store``: a shared cache keyed on the URL must not serve a page
+    built from one visitor's request headers to another.
+    """
+
+    _use: _RequestDataUse = field(default_factory=_RequestDataUse, repr=False, compare=False)
+
+    def __getattribute__(self, name: str) -> Any:
+        if name in {"headers", "__dict__"}:
+            object.__getattribute__(self, "_use").headers_read = True
+        return object.__getattribute__(self, name)
 
 
 class SiteEngine:
@@ -114,6 +149,41 @@ class SiteEngine:
         :raises httk.serve.web.model.errors.NotFoundError: If the route has no renderable source.
         :raises httk.serve.web.model.errors.WidgetError: If widget extraction or rendering fails.
         """
+        return self._render(route, query=query, request=request, relative_depth=None)
+
+    def render_not_found(self, *, depth: int = 0) -> PageResult | None:
+        """Render the site's own page for a missing route, if it has one.
+
+        The page is the content route ``404`` (for example ``content/404.md``),
+        rendered live without any request data: its ``page.relurl``,
+        ``page.absurl`` and ``page.functionurl`` name the ``404`` route, never the
+        requested path. Only ``page.relbaseurl`` follows ``depth``, so the page's
+        relative links and styles resolve from wherever it is served.
+
+        :param depth: Number of ``/`` separators in the missing route below the
+            site root, which sets the relative base; capped at 128.
+        :return: The page with status ``404``, or ``None`` when the site has no
+            ``404`` content route.
+        :raises httk.serve.web.model.errors.WebError: If the not-found page itself cannot be rendered.
+        """
+        if self.resolve(NOT_FOUND_ROUTE).kind != "content":
+            return None
+        result = self._render(
+            NOT_FOUND_ROUTE,
+            query=None,
+            request=HttpRequestContext(),
+            relative_depth=min(max(depth, 0), _MAX_NOT_FOUND_DEPTH),
+        )
+        return replace(result, status_code=404)
+
+    def _render(
+        self,
+        route: str,
+        *,
+        query: dict[str, str] | None,
+        request: HttpRequestContext | None,
+        relative_depth: int | None,
+    ) -> PageResult:
         resolved = self.resolve(route)
 
         if resolved.kind == "missing" or resolved.source_path is None:
@@ -139,7 +209,16 @@ class SiteEngine:
         postvars = dict(request_context.postvars)
         request_params = dict(query_params)
         request_params.update(postvars)
-        route_key = normalize_route(route)
+        # The key names the matched source file, never the request text.
+        route_key = resolved.route
+        request_use = _RequestDataUse()
+        observed_request = _ObservedRequestContext(
+            method=request_context.method,
+            query=request_context.query,
+            postvars=request_context.postvars,
+            headers=request_context.headers,
+            _use=request_use,
+        )
         warnings: list[str] = []
 
         render_mode = "serve" if request is not None else "publish"
@@ -162,10 +241,11 @@ class SiteEngine:
             metadata=metadata,
             query=query_params,
             postvars=postvars,
-            request=request_context,
+            request=observed_request,
             render_mode=render_mode,
+            relative_depth=relative_depth,
         )
-        rendered_html, assets, asset_origins = self._expand_widgets(
+        rendered_html, assets, asset_origins, widgets_no_store = self._expand_widgets(
             rendered_html,
             placements=rendered.widgets,
             route_key=route_key,
@@ -208,6 +288,12 @@ class SiteEngine:
                 correction="declare one consistent asset for each internal asset path",
             ) from exc
 
+        no_store = (
+            widgets_no_store
+            or request_use.headers_read
+            or bool(postvars)
+            or request_context.method.upper() not in _CACHEABLE_METHODS
+        )
         return PageResult(
             status_code=200,
             content_type="text/html; charset=utf-8",
@@ -215,6 +301,7 @@ class SiteEngine:
             metadata=metadata,
             warnings=warnings,
             assets=assets,
+            no_store=no_store,
         )
 
     def _render_content_without_templates(self, resolved: ResolvedRoute) -> RenderResult:
@@ -239,9 +326,9 @@ class SiteEngine:
         query: dict[str, str],
         postvars: dict[str, str],
         page: object,
-    ) -> tuple[str, tuple[WidgetAsset, ...], dict[str, tuple[WidgetPlacement, str]]]:
+    ) -> tuple[str, tuple[WidgetAsset, ...], dict[str, tuple[WidgetPlacement, str]], bool]:
         if not placements:
-            return html, (), {}
+            return html, (), {}, False
         if not isinstance(page, dict):
             raise WidgetRenderingError("page context is unavailable")
         self._validate_widget_placeholders(html, placements)
@@ -249,6 +336,7 @@ class SiteEngine:
         rendered_by_placeholder: dict[str, str] = {}
         assets: dict[str, WidgetAsset] = {}
         asset_origins: dict[str, tuple[WidgetPlacement, str]] = {}
+        no_store = False
         for placement_index, placement in enumerate(placements):
             widget_id = placement.props.get("id")
             if widget_id is None:
@@ -285,6 +373,7 @@ class SiteEngine:
                 table_runtime=self.table_runtime,
             )
             rendered = self._render_widget(widget, context, placement, widget_id)
+            no_store = no_store or rendered.no_store
             for asset in rendered.assets:
                 existing = assets.get(asset.path)
                 if existing is not None and existing != asset:
@@ -305,6 +394,7 @@ class SiteEngine:
             self._replace_widget_placeholders_once(html, rendered_by_placeholder),
             tuple(assets.values()),
             asset_origins,
+            no_store,
         )
 
     @staticmethod
@@ -435,6 +525,7 @@ class SiteEngine:
         postvars: dict[str, str],
         request: HttpRequestContext,
         render_mode: str,
+        relative_depth: int | None = None,
     ) -> dict[str, object]:
         context: dict[str, object] = dict(self.global_data)
         context.update(metadata)
@@ -521,7 +612,11 @@ class SiteEngine:
                     relative_start=False,
                 ),
                 "absurl": self._absolute_url(route_key, render_mode=render_mode),
-                "relbaseurl": self._relative_base(route_key),
+                "relbaseurl": (
+                    self._relative_base(route_key)
+                    if relative_depth is None
+                    else self._relative_base_for_depth(relative_depth)
+                ),
                 "functionurl": self._function_url(route_key, render_mode=render_mode),
             }
         )
@@ -549,6 +644,7 @@ class SiteEngine:
                 output_name = function_key[: -len("-function")]
                 function_name, arg_specs, function_template = self._parse_function_spec(raw_spec)
                 required = [x.strip() for x in arg_specs.split(",") if x.strip()]
+                declared = [x.lstrip("?!") for x in required if x.lstrip("?!")]
 
                 if not self._function_args_satisfied(required, params):
                     context[output_name] = ""
@@ -559,7 +655,9 @@ class SiteEngine:
                     del metadata[function_key]
                     continue
 
-                result = self.function_handler.execute(function_name=function_name, params=params, global_data=context)
+                result = self.function_handler.execute(
+                    function_name=function_name, params=params, global_data=context, declared=declared
+                )
                 joint_context = dict(context)
                 joint_context["result"] = result
 
@@ -664,8 +762,11 @@ class SiteEngine:
         return f"{base}{path}"
 
     def _relative_base(self, route_key: str) -> str:
-        depth = max(0, route_key.count("/"))
-        if depth == 0:
+        return self._relative_base_for_depth(route_key.count("/"))
+
+    @staticmethod
+    def _relative_base_for_depth(depth: int) -> str:
+        if depth <= 0:
             return "."
         return "/".join(".." for _ in range(depth))
 

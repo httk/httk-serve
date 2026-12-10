@@ -43,6 +43,7 @@ _FLAGS = {
     "data_path": "--data-path",
     "data_url": "--data-url",
     "public_url": "--public-url",
+    "allowed_hosts": "--allowed-host",
     "compatibility_mode": "--compatibility-mode",
     "config_name": "--site-config",
     "host": "--host",
@@ -55,7 +56,7 @@ _FLAGS = {
 }
 # Restricted options default to None so an explicit value is detectable; these fill in afterwards.
 _DEFAULTS = {"host": "127.0.0.1", "port": 8080, "root_path": "", "workers": 1, "config_name": "config"}
-_STORE = {"config", "records", "data_path", "data_url", "public_url"}
+_STORE = {"config", "records", "data_path", "data_url", "public_url", "allowed_hosts"}
 _BIND = {"host", "port", "uds", "root_path", "workers", "no_access_log"}
 _SITE = {"site", "compatibility_mode", "config_name"}
 # Each mode's allowed options and its handler, looked up by name in its module at dispatch.
@@ -133,6 +134,17 @@ def build_parser(program: str) -> argparse.ArgumentParser:
         help=(
             "public URL of the server (with a site) or of the OPTIMADE API (with --no-site), "
             "e.g. https://example.org/db (default: derived from each request)"
+        ),
+    )
+    store.add_argument(
+        "--allowed-host",
+        dest="allowed_hosts",
+        metavar="HOST[:PORT]",
+        action="append",
+        help=(
+            "without --public-url, a host name or address the Host header of a request may name, since links "
+            "are built from it; repeatable, * admits any host (default: localhost, 127.0.0.1, ::1 and the "
+            "address the connection arrived on; replaces allowed_hosts of --optimade-config)"
         ),
     )
 

@@ -423,7 +423,7 @@ async function loadEntry(shell) {
   const transport = new OptimadeTransport({ base_url: config.base_url, entry_type: type, response_fields: [] }, options);
   const info = await transport.discoverInfo();
   if (!info.entryTypes.includes(type) && !info.endpoints.includes(type)) {
-    return showState(shell, `This service does not serve entries of type ${boundedText(type, 128)}.`, routeHref(config.browse_route, {}, document.baseURI));
+    return showState(shell, "This service does not serve entries of the requested type.", routeHref(config.browse_route, {}, document.baseURI));
   }
   const discovery = await transport.discover();
   const fetchEntry = (include) => (alternative

@@ -1,8 +1,10 @@
 """Expose high-level helpers for serving and publishing web sites."""
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from httk.serve.http import ServeApp
+from httk.serve.http.limits import HttpLimits
 
 from .engine.site_engine import SiteEngine
 from .model.config import SiteConfig
@@ -20,8 +22,15 @@ def create_asgi_app(
     config_name: str = "config",
     debug: bool = False,
     table_token_secret: str | bytes | None = None,
+    limits: HttpLimits | None = None,
+    headers: Mapping[str, str | None] | None = None,
 ) -> ServeApp:
     """Create an ASGI application for a site source directory.
+
+    The application treats every request as untrusted: no response carries
+    text taken from the request, a missing route answers the site's own
+    ``404`` content page or a plain ``Not Found``, and every other failure a
+    fixed plain-text status whose diagnostics go only to the log.
 
     :param srcdir: Site source directory.
     :param baseurl: Optional site base URL used when building links.
@@ -29,7 +38,14 @@ def create_asgi_app(
     :param config_name: Configuration module name.
     :param debug: Whether to enable Starlette debug responses.
     :param table_token_secret: Secret used to authenticate table continuation tokens.
+    :param limits: Partial request limits merged onto
+        :data:`~httk.serve.web.runtime.asgi.DEFAULT_WEB_LIMITS`.
+    :param headers: Response headers to add or override on pages, static
+        files and the application's fixed-text answers; a ``None`` value removes
+        a default header such as ``X-Frame-Options``.
     :return: Configured serving application.
+    :raises TypeError: If ``limits`` or ``headers`` has a value of the wrong type.
+    :raises ValueError: If ``limits`` or ``headers`` is invalid.
     """
     config = SiteConfig.from_srcdir(
         srcdir=srcdir,
@@ -39,7 +55,7 @@ def create_asgi_app(
     )
     engine = SiteEngine(config, table_token_secret=table_token_secret)
     try:
-        return create_app(engine=engine, debug=debug)
+        return create_app(engine=engine, debug=debug, limits=limits, headers=headers)
     except BaseException as exc:
         _close_after_operation_error(engine, exc)
         raise
@@ -55,6 +71,8 @@ def serve(
     config_name: str = "config",
     debug: bool = False,
     table_token_secret: str | bytes | None = None,
+    limits: HttpLimits | None = None,
+    headers: Mapping[str, str | None] | None = None,
 ) -> None:
     """Run a development server for a site source directory.
 
@@ -66,6 +84,8 @@ def serve(
     :param config_name: Configuration module name.
     :param debug: Whether to enable Starlette debug responses.
     :param table_token_secret: Secret used to authenticate table continuation tokens.
+    :param limits: Partial request limits; see :func:`create_asgi_app`.
+    :param headers: Response header settings; see :func:`create_asgi_app`.
     """
     app = create_asgi_app(
         srcdir=srcdir,
@@ -74,6 +94,8 @@ def serve(
         config_name=config_name,
         debug=debug,
         table_token_secret=table_token_secret,
+        limits=limits,
+        headers=headers,
     )
     try:
         run_dev_server(app=app, host=host, port=port)

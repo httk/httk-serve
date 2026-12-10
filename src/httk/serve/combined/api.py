@@ -15,7 +15,7 @@ from httk.serve.composition import ASGIAppMount, compose_asgi_apps
 from httk.serve.http import ServeApp
 from httk.serve.optimade import OptimadeConfig
 from httk.serve.optimade import create_asgi_app as create_optimade_app
-from httk.serve.optimade.runtime.asgi import _normalized_root_path
+from httk.serve.optimade.runtime.asgi import _location_query, _normalized_root_path
 from httk.serve.web import create_asgi_app as create_web_app
 
 from .files import create_files_app
@@ -53,9 +53,9 @@ def _public_base_url(value: str) -> str:
 
 
 async def _redirect_to_optimade_base(request: Request) -> RedirectResponse:
-    # scope["path"] carries the ASGI root_path, so the target stays under it.
-    query = request.url.query
-    return RedirectResponse(request.url.path + "/" + (f"?{query}" if query else ""), status_code=308)
+    # scope["path"] carries the ASGI root_path, so the target stays under it;
+    # the scope is read directly because request.url decodes the query as strict UTF-8.
+    return RedirectResponse(request.scope["path"] + "/" + _location_query(request.scope), status_code=308)
 
 
 def create_combined_app(
@@ -94,7 +94,10 @@ def create_combined_app(
         :func:`~httk.serve.optimade.create_asgi_app`.
     :param public_base_url: Absolute public HTTP(S) URL of the composed
         application, authoritative for OPTIMADE links and file URLs; by
-        default both derive from each request.
+        default both derive from each request, whose ``Host`` header must
+        then name a host in ``config.allowed_hosts`` (see
+        :class:`~httk.serve.optimade.model.config.OptimadeConfig`) or the
+        OPTIMADE API answers ``400``.
     :param root_path: ASGI root path the application is served under (the
         value given to uvicorn), used for root-relative file URLs.
     :param debug: Enable Starlette and backend diagnostics.

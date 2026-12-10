@@ -1,6 +1,8 @@
 """Mount-aware Starlette runtime for the generic OPTIMADE engine."""
 
 import json
+import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -14,11 +16,14 @@ from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from httk.serve.http._routing import _guarded_starlette
+
 from ..endpoints.error import format_optimade_error
 from ..endpoints.meta import merge_collected_warnings
 from ..engine.processing import SnapshotCutoff, process
 from ..engine.validate import determine_optimade_version, redirect_url_version
 from ..model.config import OptimadeConfig
+from ..model.errors import OptimadeError
 from ..model.request import _REQUEST_ORIGIN, EndpointResponse, RawRequest
 from ..model.results import QueryFunction
 from ..model.versions import optimade_default_version
@@ -26,6 +31,20 @@ from ..schema.served import ServedSchema
 
 _MAX_CORS_ORIGINS = 32
 _MAX_CORS_ORIGIN_LENGTH = 255
+_MAX_ALLOWED_HOSTS = 32
+_MAX_HOST_LENGTH = 261  # a 255-character name or bracketed address, ':' and a 5-digit port
+_LOGGER = logging.getLogger(__name__)
+
+# A DNS name or IPv4 address (lowercased before matching), with an optional trailing dot.
+_HOSTNAME_RE = re.compile(r'[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?')
+_IPV6_RE = re.compile(r'[0-9a-f:.]*:[0-9a-f:.]*')
+_PORT_RE = re.compile(r'[0-9]{1,5}')
+# The hosts a request may name without a configured base URL when
+# allowed_hosts is None, besides the address the connection was accepted on.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Whether the operator was already told that a request was refused for its Host.
+_host_refusal_logged: list[bool] = [False]
+_HOST_REFUSAL = "The Host header of this request does not name a host this service answers for."
 
 
 def _normalized_root_path(root_path: object) -> str:
@@ -54,8 +73,42 @@ def _mount_path(request: Request) -> str:
     return "/" + root_path + "/" if root_path else "/"
 
 
+def _host_header(scope: Scope) -> str | None:
+    """Return the request's first ``Host`` header, decoded as Latin-1, or ``None``."""
+    raw = next((value for name, value in scope.get("headers", ()) if name == b"host"), None)
+    return raw.decode("latin-1") if isinstance(raw, bytes) else None
+
+
+def _render_host(host: str, port: int | None, scheme: str) -> str:
+    """Render a normalized host and port as a URL authority, omitting the scheme's default port."""
+    rendered = f"[{host}]" if ":" in host else host
+    if port is None or port == {"http": 80, "https": 443}[scheme]:
+        return rendered
+    return f"{rendered}:{port}"
+
+
 def _implicit_baseurl(request: Request) -> str:
-    return f"{request.url.scheme}://{request.url.netloc}" + _mount_path(request)
+    """Return the request-derived base URL from the ASGI scope, never from ``request.url``.
+
+    Starlette's ``request.url`` decodes the raw query string as strict UTF-8,
+    so it is not used. The authority is the ``Host`` header when it is a
+    well-formed host (normalized), otherwise the ASGI ``server`` address.
+    """
+    scope = request.scope
+    scheme = "https" if scope.get("scheme") == "https" else "http"
+    header = _host_header(scope)
+    pair = _split_host(header) if header is not None else None
+    netloc = ""
+    if pair is not None:
+        netloc = _render_host(pair[0], pair[1], scheme)
+    else:
+        server = scope.get("server")
+        if isinstance(server, tuple | list) and len(server) == 2 and isinstance(server[0], str):
+            bound = _split_host(server[0], bare_ipv6=True)
+            port = server[1] if isinstance(server[1], int) else None
+            if bound is not None:
+                netloc = _render_host(bound[0], port, scheme)
+    return f"{scheme}://{netloc}" + _mount_path(request)
 
 
 def _canonical_cors_origin(origin: object) -> str:
@@ -103,6 +156,146 @@ def _validated_cors_origins(origins: object) -> tuple[str, ...]:
     if len(origins) > _MAX_CORS_ORIGINS:
         raise ValueError("cors_origins exceeds the configured origin count limit")
     return tuple(dict.fromkeys(_canonical_cors_origin(origin) for origin in origins))
+
+
+def _split_host(value: str, *, bare_ipv6: bool = False) -> tuple[str, int | None] | None:
+    """Split ``host[:port]`` into a normalized host and an optional port, or ``None`` if malformed.
+
+    The host is a DNS name or IPv4 address (lowercased, without a trailing
+    dot) or a bracketed IPv6 address (lowercased, without the brackets);
+    ``bare_ipv6`` also admits an unbracketed IPv6 address without a port.
+    """
+    if not value or len(value) > _MAX_HOST_LENGTH or not value.isascii():
+        return None
+    value = value.lower()
+    port_text: str | None = None
+    if value.startswith("["):
+        address, bracket, rest = value[1:].partition("]")
+        if not bracket or _IPV6_RE.fullmatch(address) is None:
+            return None
+        host = address
+        if rest:
+            if not rest.startswith(":"):
+                return None
+            port_text = rest[1:]
+    elif bare_ipv6 and value.count(":") > 1:
+        if _IPV6_RE.fullmatch(value) is None:
+            return None
+        host = value
+    else:
+        host, colon, port = value.partition(":")
+        if colon:
+            port_text = port
+        if _HOSTNAME_RE.fullmatch(host) is None:
+            return None
+        host = host.rstrip(".")
+    if port_text is None:
+        return host, None
+    if _PORT_RE.fullmatch(port_text) is None or not 0 < int(port_text) <= 65535:
+        return None
+    return host, int(port_text)
+
+
+def _validated_allowed_hosts(hosts: object) -> frozenset[tuple[str, int | None]] | None:
+    """Validate ``allowed_hosts`` into normalized ``(host, port)`` pairs; ``None`` admits any host."""
+    if hosts is None:
+        return frozenset((host, None) for host in _LOOPBACK_HOSTS)
+    if not isinstance(hosts, tuple):
+        raise ValueError("allowed_hosts must be None or a tuple of host names")
+    if len(hosts) > _MAX_ALLOWED_HOSTS:
+        raise ValueError("allowed_hosts exceeds the configured host count limit")
+    if "*" in hosts:
+        if hosts != ("*",):
+            raise ValueError("allowed_hosts must be ('*',) alone to admit any host")
+        return None
+    pairs = []
+    for host in hosts:
+        pair = _split_host(host, bare_ipv6=True) if isinstance(host, str) else None
+        if pair is None:
+            raise ValueError(
+                "allowed_hosts entries must be ASCII host names, IPv4 addresses or IPv6 addresses, "
+                "each with an optional :port"
+            )
+        pairs.append(pair)
+    return frozenset(pairs)
+
+
+def _host_allowed(request: Request) -> bool:
+    """Return whether the request's ``Host`` names a host in the application's allow-list.
+
+    A request without a ``Host`` header is admitted: its links derive from
+    the address the connection was accepted on. With the default allow-list,
+    that address (the ASGI ``server`` host) is admitted as a host too.
+    """
+    allowed: frozenset[tuple[str, int | None]] | None = request.app.state.allowed_hosts
+    if allowed is None:
+        return True
+    header = _host_header(request.scope)
+    if header is None:
+        return True
+    pair = _split_host(header)
+    if pair is None:
+        return False
+    host, port = pair
+    if (host, None) in allowed or (host, port) in allowed:
+        return True
+    if request.app.state.allowed_hosts_default:
+        server = request.scope.get("server")
+        # A Unix-socket path is never a host name: the grammar rejects its '/'.
+        if isinstance(server, tuple | list) and len(server) == 2 and isinstance(server[0], str):
+            bound = _split_host(server[0], bare_ipv6=True)
+            return bound is not None and bound[0] == host
+    return False
+
+
+def _log_host_refusal() -> None:
+    """Tell the operator, once per process, why requests are refused for their ``Host``."""
+    if not _host_refusal_logged[0]:
+        _host_refusal_logged[0] = True
+        _LOGGER.warning(
+            "refused a request whose Host header is not in allowed_hosts; when the service is reached under "
+            "another name, set its public URL (--public-url, or baseurl) or allowed_hosts (--allowed-host)"
+        )
+
+
+# Location query characters left as they are; everything else, including '#'
+# and any non-ASCII byte, is percent-encoded from the raw bytes.
+_LOCATION_QUERY_SAFE = ":/%?=@[]!$&'()*+,;"
+
+
+def _location_query(scope: Scope) -> str:
+    """Return ``?`` and the raw query string percent-encoded for a ``Location``, or ``""``.
+
+    The bytes are encoded as received, so a query that is not UTF-8 is
+    carried without being decoded.
+    """
+    raw = scope.get("query_string", b"")
+    if not isinstance(raw, bytes) or not raw:
+        return ""
+    return "?" + quote(raw, safe=_LOCATION_QUERY_SAFE)
+
+
+def _redirectable(path: str, schema: ServedSchema) -> bool:
+    """Return whether an unversioned ``path`` has the shape of an endpoint the versioned API serves.
+
+    The first segment must be ``links``, ``info`` (optionally followed by a
+    served entry type), ``partial_data`` followed by a served entry type, or
+    a served entry, revision or alternative endpoint (followed by anything,
+    such as an entry id). No segment may be ``.`` or ``..``, which a client
+    would resolve in ``Location`` outside the API.
+    """
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return False
+    segments = path.strip("/").split("/")
+    entries = (*schema.all_entries, *schema.revision_endpoints, *schema.alt_endpoints)
+    first, rest = segments[0], segments[1:]
+    if first == "links":
+        return not rest
+    if first == "info":
+        return not rest or (len(rest) == 1 and rest[0] in entries)
+    if first == "partial_data":
+        return bool(rest) and rest[0] in entries
+    return first in entries
 
 
 class _VaryOriginMiddleware:
@@ -162,14 +355,20 @@ async def _handle_request(request: Request) -> Response:
     # would corrupt its query; take the raw query string from the scope.
     querystr = request.scope.get("query_string", b"").decode("latin-1")
 
+    host_refused = False
     if state.baseurl is not None:
         baseurl = state.baseurl
         redirect_base = baseurl
-    else:
+    elif _host_allowed(request):
         baseurl = _implicit_baseurl(request)
         # Relative (path-absolute) redirect within the mount: it does not depend
         # on the Host header or scheme seen behind a proxy.
         redirect_base = _mount_path(request)
+    else:
+        # Logged outside the request's report collection, so it stays server-side.
+        _log_host_refusal()
+        host_refused = True
+        baseurl = redirect_base = _mount_path(request)
 
     raw_request = RawRequest(
         baseurl=baseurl,
@@ -186,14 +385,15 @@ async def _handle_request(request: Request) -> Response:
     try:
         with collect_reports(level=state.report_level, context_levels=state.report_context_levels):
             try:
+                if host_refused:
+                    raise OptimadeError(_HOST_REFUSAL, 400, "Bad request", source={"header": "Host"})
                 url_version = redirect_url_version(raw_request)
                 if url_version is not None:
+                    if not _redirectable(path, state.schema):
+                        # Only a path the versioned API serves is repeated in Location.
+                        raise OptimadeError("Request for non-existing endpoint.", 404, "Not Found")
                     return RedirectResponse(
-                        redirect_base
-                        + url_version
-                        + "/"
-                        + quote(path.lstrip("/"))
-                        + ("?" + querystr if querystr else ""),
+                        redirect_base + url_version + "/" + quote(path.lstrip("/")) + _location_query(request.scope),
                         status_code=307,
                     )
                 version = determine_optimade_version(raw_request)
@@ -238,7 +438,12 @@ def create_app(
     ``/v1/`` (query string preserved, ``api_hint`` honored per the OPTIMADE
     version-negotiation rules), absolute below an explicit ``baseurl`` and
     otherwise relative within the mount; the base URL landing page and ``/versions`` are
-    served at the unversioned base. The engine function
+    served at the unversioned base. Without a ``baseurl``, a request's ``Host``
+    header must name a host in ``config.allowed_hosts`` (by default
+    ``localhost``, ``127.0.0.1``, ``::1`` and the address the connection was
+    accepted on, any port; ``("*",)`` admits any host), or it is answered with
+    a fixed ``400``. A decoded path holding a control character answers a
+    plain ``404`` and no trailing-slash redirects are made. The engine function
     :func:`~httk.serve.optimade.engine.processing.process` itself still serves
     unversioned requests for in-process callers. CORS remains disabled unless
     ``config.cors_origins`` contains a bounded exact allow-list; request report
@@ -253,14 +458,15 @@ def create_app(
     :param report_context_levels: Context-specific report levels.
     :param snapshot_cutoff_ns: Optional stored-backend snapshot capability.
     :return: Configured Starlette ASGI application.
-    :raises ValueError: If configured CORS origins are invalid or excessive.
+    :raises ValueError: If configured CORS origins or allowed hosts are invalid or excessive.
     """
     if baseurl is not None and not baseurl.endswith("/"):
         baseurl += "/"
 
     cors_origins = _validated_cors_origins(config.cors_origins)
+    allowed_hosts = _validated_allowed_hosts(config.allowed_hosts)
 
-    app = Starlette(debug=debug, routes=[Route("/{path:path}", _handle_request, methods=["GET"])])
+    app = _guarded_starlette(debug=debug, routes=[Route("/{path:path}", _handle_request, methods=["GET"])])
     # The embedding application owns logging configuration; core preserves
     # lastResort stderr output and scopes warning capture to each request.
     if cors_origins:
@@ -277,6 +483,8 @@ def create_app(
     app.state.config = config
     app.state.schema = schema
     app.state.baseurl = baseurl
+    app.state.allowed_hosts = allowed_hosts
+    app.state.allowed_hosts_default = config.allowed_hosts is None
     app.state.debug = debug
     app.state.report_level = report_level
     app.state.report_context_levels = {"optimade": "info"} if report_context_levels is None else report_context_levels

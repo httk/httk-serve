@@ -11,6 +11,7 @@ Imports from ``httk.store.backend.sql`` deliberately remain inside call sites.  
 load optional SQL dialects.
 """
 
+import logging
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -29,6 +30,8 @@ from ..schema.served import ServedSchema, build_served_schema
 
 if TYPE_CHECKING:
     from httk.store.backend.sql import StoredEntrySource
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,9 +322,9 @@ def _raise_stored_error(error: Exception) -> NoReturn:
             for origin in origins
             if isinstance(getattr(origin, "source", None), str) and isinstance(getattr(origin, "backing", None), str)
         )
+        # The id may be the one a client requested: it goes to the server log only.
+        _LOGGER.error("duplicate public entry id %r in the stored federation", public_id)
         detail = "Duplicate public entry id"
-        if isinstance(public_id, str):
-            detail += f" {public_id!r}"
         if origin_names:
             detail += " was found in " + ", ".join(origin_names)
         detail += "; run audit_duplicate_ids() on the stored federation."

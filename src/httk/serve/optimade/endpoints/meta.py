@@ -1,6 +1,7 @@
 """Build OPTIMADE response metadata and collected warning entries."""
 
 import datetime
+import logging
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -14,8 +15,60 @@ except PackageNotFoundError:  # pragma: no cover - only hit when running from a 
     _implementation_version = "0.0.0"
 
 
+# Collected records known to repeat request text, keyed by logger name and
+# format string, mapped to the fixed sentence sent in their place.
+_KNOWN_RECORDS: dict[tuple[str, str], str] = {
+    (
+        "httk.store.query.optimade_filters",
+        "filter references unknown property %r; treated as a property with unknown value",
+    ): (
+        "The filter in this request names one or more properties unknown to this service; "
+        "they are treated as having unknown values."
+    ),
+}
+# Loggers relaying text written by another service, sent only as a fixed warning.
+_RELAYED_LOGGERS: dict[str, dict[str, str]] = {
+    "httk.store.optimade.remote_query": {
+        "type": "warning",
+        "title": "Federated service warning",
+        "detail": "A federated OPTIMADE service reported a warning; its text is not shown.",
+    },
+}
+_GENERIC_WARNING = "The service recorded a warning while answering this request; its text is not shown."
+_WARNINGS_MAX = 32
+
+
+def _collected_warning(record: logging.LogRecord) -> dict[str, Any]:
+    """Return the response warning for one collected record, never repeating request text."""
+    relayed = _RELAYED_LOGGERS.get(record.name)
+    if relayed is not None:
+        # A remote provider's warning may reflect this request's filter back.
+        return dict(relayed)
+    known = _KNOWN_RECORDS.get((record.name, record.msg)) if isinstance(record.msg, str) else None
+    if known is not None:
+        return {"type": "warning", "detail": known}
+    if not isinstance(record.msg, str) or record.args:
+        # An interpolated message may hold request values; it stays in the server log.
+        return {"type": "warning", "detail": _GENERIC_WARNING}
+    warning: dict[str, Any] = {"type": "warning", "detail": record.msg}
+    title = getattr(record, "title", None)
+    if isinstance(title, str) and title:
+        warning["title"] = title
+    return warning
+
+
 def merge_collected_warnings(json_response: dict[str, Any]) -> None:
     """Merge the innermost active report collection into response metadata.
+
+    Only server text reaches the response. A record whose message is a
+    literal string without interpolation arguments is sent as written, with
+    its ``title``; a warning relayed from a federated OPTIMADE service is
+    replaced by a fixed sentence, since the remote text may reflect the
+    request; a known record that names request values (the store's
+    unknown-filter-property warning) is replaced by a fixed sentence; any
+    other record is replaced by a generic fixed warning and stays in the
+    server log. Duplicates are dropped and at most 32
+    entries are kept.
 
     :param json_response: JSON:API document whose ``meta.warnings`` is updated.
     """
@@ -25,12 +78,7 @@ def merge_collected_warnings(json_response: dict[str, Any]) -> None:
 
     meta: dict[str, Any] = json_response.setdefault("meta", {})
     warnings = list(meta.get("warnings") or [])
-    for record in collections[-1].records:
-        warning: dict[str, Any] = {"type": "warning", "detail": record.getMessage()}
-        title = getattr(record, "title", None)
-        if isinstance(title, str) and title:
-            warning["title"] = title
-        warnings.append(warning)
+    warnings.extend(_collected_warning(record) for record in collections[-1].records)
 
     unique_warnings: list[dict[str, Any]] = []
     seen: set[tuple[Any, Any]] = set()
@@ -39,6 +87,8 @@ def merge_collected_warnings(json_response: dict[str, Any]) -> None:
         if key not in seen:
             seen.add(key)
             unique_warnings.append(warning)
+            if len(unique_warnings) == _WARNINGS_MAX:
+                break
     if unique_warnings:
         meta["warnings"] = unique_warnings
     else:

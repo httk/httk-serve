@@ -22,6 +22,7 @@ Other options:
 | `--data-path PATH` or `NAME=PATH` | Filesystem location of the stored files, served at `/data/`; see below. `NAME=PATH` is repeatable. Exclusive with `--data-url`. |
 | `--data-url URL` | External file server that replaces the leading `data` of stored file URLs (absolute http(s) URL, or a root-relative `/...` path); no `/data/` route. |
 | `--public-url URL` | Public URL of the whole server; default derives from each request. |
+| `--allowed-host HOST[:PORT]` | Without `--public-url`, a host the `Host` header may name; repeatable. As for {doc}`../optimade/deployment`. |
 | `--site DIR` | Serve your own site at `/` instead of the default one. |
 | `--optimade-config TOML`, `--record-class MODULE:CLASS` | As for {doc}`../optimade/deployment`. |
 | `--host`, `--port`, `--uds`, `--root-path`, `--workers N`, `--no-access-log` | As for `httk serve STORE --no-site`. |
@@ -40,7 +41,8 @@ app = create_combined_app(store, data_path="/path/to/workspaces")  # an ASGI app
 ```
 
 It takes the same choices as keyword arguments (`site`, `data_path`,
-`data_url`, `public_base_url`, `root_path`); the caller keeps ownership of
+`data_url`, `public_base_url`, `root_path`), and the allowed hosts as
+`OptimadeConfig(allowed_hosts=...)` in `config`; the caller keeps ownership of
 `store`.
 
 ## Serving files
@@ -90,6 +92,10 @@ copy it as a starting point. Its pages use the built-in widgets
 ## Security
 
 There is no authentication: anyone who can reach the server can read the store
-through OPTIMADE. Only registered files are downloadable. A custom multi-worker
+through OPTIMADE. Without `--public-url`, the OPTIMADE API answers only requests
+whose `Host` header names an allowed host (`--allowed-host`; by default the
+loopback names and the address the connection arrived on), because its links
+are built from that header. Its error responses never repeat request text
+except as described in {doc}`../optimade/how_it_works`. Only registered files are downloadable. A custom multi-worker
 site using `httk.serve.table` needs `HTTK_SERVE_WEB_TABLE_TOKEN_SECRET` set,
 so all workers share the cursor token secret.
