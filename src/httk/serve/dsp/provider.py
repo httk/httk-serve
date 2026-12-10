@@ -16,8 +16,14 @@ from uuid import UUID, uuid4
 
 from httk.store import EntryStore
 
-from httk.serve.http.identifiers import is_json_encodable_text, urn_uuid, xsd_utc_timestamp
-from httk.serve.http.webhook import deliver_with_retries
+from httk.serve.http.identifiers import is_visible_ascii_identifier, urn_uuid, xsd_utc_timestamp
+from httk.serve.http.limits import resolve_limits
+from httk.serve.http.webhook import (
+    PinnedHttpsJsonPoster,
+    WebhookTransportError,
+    check_callback_url,
+    deliver_with_retries,
+)
 
 from .authentication import ConsumerAuthenticator
 from .callbacks import CallbackSender, CallbackTransportError, DefaultCallbackSender, callback_url
@@ -34,6 +40,7 @@ from .config import (
     _https_url,
 )
 from .errors import ProcessKind, process_not_found
+from .limits import DEFAULT_DSP_LIMITS, DspLimits
 from .models import (
     AgreementRecord,
     CatalogueProfile,
@@ -70,6 +77,8 @@ _LOGGER = logging.getLogger(__name__)
 _PAGE_NUMBER = re.compile(r"0|[1-9][0-9]{0,17}", re.ASCII)
 """A canonical page number, short enough to convert without hitting the integer-string limit."""
 
+_CALLBACK_REASON = "callbackAddress must be an admissible HTTPS URL of bounded length"
+
 
 def catalogue_fingerprint(document: Mapping[str, JsonValue]) -> str:
     """Return the snapshot fingerprint of a complete catalogue document.
@@ -97,11 +106,17 @@ def _message_object(message: object, kind: ErrorKind) -> dict[str, object]:
     return dict(message)
 
 
-def _required_string(message: Mapping[str, object], name: str, kind: ErrorKind) -> str:
-    """Read one non-empty string message field or raise a classified error."""
+def _required_identifier(message: Mapping[str, object], name: str, kind: ErrorKind, max_length: int) -> str:
+    """Read one consumer-supplied identifier field or raise a fixed-text ``invalid-message`` error."""
     value = message.get(name)
-    if not isinstance(value, str) or not value.strip() or not is_json_encodable_text(value):
-        raise DspProtocolError(kind, 400, f"{name} must be a non-empty string", code="invalid-message")
+    if not is_visible_ascii_identifier(value, max_length):
+        raise DspProtocolError(
+            kind,
+            400,
+            f"{name} must be a non-empty visible-ASCII identifier of bounded length",
+            code="invalid-message",
+        )
+    assert isinstance(value, str)
     return value
 
 
@@ -133,13 +148,24 @@ def _path_segment(text: str) -> bool:
     return "/" not in text and not any(ord(character) < 0x20 or ord(character) == 0x7F for character in text)
 
 
-def _https_callback(value: object, kind: ErrorKind) -> str:
-    """Validate the HTTPS callback base URL supplied by a consumer."""
-    callback = _required_string({"callbackAddress": value}, "callbackAddress", kind)
+def _https_callback(value: object, kind: ErrorKind, *, max_length: int, allow_private_addresses: bool) -> str:
+    """Admit the HTTPS callback base URL supplied by a consumer, without resolving its host.
+
+    In order: at most ``max_length`` characters; an absolute HTTPS URL; and
+    :func:`httk.serve.http.webhook.check_callback_url`, the callback poster's
+    own parse plus, unless ``allow_private_addresses``, its refusal of rejected
+    host literals, local host names and numeric IPv4 shorthands. A host name
+    that resolves to a rejected address is refused only when a callback is
+    sent. Every refusal carries the same fixed reason.
+    """
+    if not isinstance(value, str) or not 0 < len(value) <= max_length:
+        raise DspProtocolError(kind, 400, _CALLBACK_REASON, code="invalid-callback")
     try:
-        return _https_url("callbackAddress", callback, reject_query=True)
-    except ValueError as error:
-        raise DspProtocolError(kind, 400, "callbackAddress must be an HTTPS URL", code="invalid-callback") from error
+        callback = _https_url("callbackAddress", value, reject_query=True)
+        check_callback_url(callback, allow_private_addresses=allow_private_addresses)
+    except (ValueError, WebhookTransportError) as error:
+        raise DspProtocolError(kind, 400, _CALLBACK_REASON, code="invalid-callback") from error
+    return callback
 
 
 class DspProvider:
@@ -200,7 +226,13 @@ class DspProvider:
         automatically after each accepted request. The public
         :attr:`automatic_progression` attribute may be changed between requests.
     :param callback_sender: Optional asynchronous callback transport. Supplying
-        one bypasses default network policy and is useful for deterministic tests.
+        one bypasses default network policy and is useful for deterministic tests;
+        it is used as given, and no limit is applied to it. Without one, the
+        provider builds a :class:`~httk.serve.http.webhook.PinnedHttpsJsonPoster`
+        bounded by the ``callback_concurrency`` and
+        ``callback_concurrency_per_host`` limits, which is closed (and
+        replaced) when the last running application of
+        :func:`~httk.serve.dsp.api.create_dsp_app` for this provider shuts down.
     :param uuid_factory: Optional source for provider and agreement identifiers.
         A provider process identifier it yields must be usable as one request
         path segment; otherwise the request that needs it fails with
@@ -211,11 +243,17 @@ class DspProvider:
         :meth:`terminate_expired` in :meth:`sweep_expired`. Each run walks
         every process record under the state lock, so very short intervals
         cost CPU.
-    :raises TypeError: If an argument has the wrong type, or ``authenticator``
-        lacks the authenticator interface.
+    :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
+        keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
+    :param allow_private_callback_addresses: Admit callback addresses whose
+        host is a private, loopback or other rejected address literal,
+        ``localhost`` or a numeric IPv4 shorthand, and let the default callback
+        sender dial private addresses; for tests and closed networks only.
+    :raises TypeError: If an argument has the wrong type, ``authenticator``
+        lacks the authenticator interface, or a limit is not an ``int``.
     :raises ValueError: If not exactly one publication source is configured,
-        ``store`` lacks the publication family, or ``expiry_sweep_interval`` is
-        not positive.
+        ``store`` lacks the publication family, ``expiry_sweep_interval`` is
+        not positive, or ``limits`` names an unknown limit or a non-positive value.
     """
 
     def __init__(
@@ -231,9 +269,14 @@ class DspProvider:
         uuid_factory: UuidFactory = uuid4,
         utc_clock: UtcClock | None = None,
         expiry_sweep_interval: timedelta = timedelta(minutes=1),
+        limits: DspLimits | None = None,
+        allow_private_callback_addresses: bool = False,
     ) -> None:
         if not isinstance(config, DspProviderConfig):
             raise TypeError("config must be a DspProviderConfig")
+        resolved_limits = resolve_limits(limits, DEFAULT_DSP_LIMITS)
+        if not isinstance(allow_private_callback_addresses, bool):
+            raise TypeError("allow_private_callback_addresses must be a bool")
         if authenticator is not None and (
             not callable(getattr(authenticator, "authenticate", None))
             or not callable(getattr(authenticator, "challenge", None))
@@ -276,12 +319,68 @@ class DspProvider:
         self._store = store
         self._inline_publications = inline
         self._state = DspState()
-        self._sender = callback_sender if callback_sender is not None else DefaultCallbackSender()
+        self._limits = resolved_limits
+        self._allow_private_callback_addresses = allow_private_callback_addresses
+        self._default_sender: PinnedHttpsJsonPoster | None = None
+        if callback_sender is None:
+            self._default_sender = self._new_default_sender()
+            callback_sender = self._default_sender
+        self._sender: CallbackSender = callback_sender
+        self._running_applications = 0
         self._uuid_factory = uuid_factory
         self._utc_clock = utc_clock if utc_clock is not None else lambda: datetime.now(UTC)
         self._automatic_tasks: set[asyncio.Task[None]] = set()
         self._expiry_sweep_seconds = expiry_sweep_interval.total_seconds()
         self._expiry_slots_by_loop: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+    @property
+    def limits(self) -> Mapping[str, int]:
+        """Read-only resolved :class:`~httk.serve.dsp.limits.DspLimits`, every key present."""
+        return self._limits
+
+    def _new_default_sender(self) -> PinnedHttpsJsonPoster:
+        """Build the provider-owned callback poster, bounded by the callback limits."""
+        return DefaultCallbackSender(
+            max_concurrency=self._limits["callback_concurrency"],
+            max_concurrency_per_host=self._limits["callback_concurrency_per_host"],
+            allow_private_addresses=self._allow_private_callback_addresses,
+        )
+
+    def _application_started(self) -> None:
+        """Count one more running serving application of this provider."""
+        self._running_applications += 1
+
+    def _application_stopped(self) -> None:
+        """Count one serving application less, closing the own poster after the last."""
+        self._running_applications -= 1
+        if self._running_applications == 0:
+            self._close_default_sender()
+
+    def _close_default_sender(self) -> None:
+        """Close the provider-owned callback poster at shutdown and put a fresh one in its place.
+
+        A poster closes for good, so the replacement keeps the provider usable
+        after an application restarts. A caller-supplied sender is left alone.
+        """
+        poster = self._default_sender
+        if poster is None:
+            return
+        self._default_sender = self._new_default_sender()
+        self._sender = self._default_sender
+        poster.close()
+
+    def _identifier(self, message: Mapping[str, object], name: str, kind: ErrorKind) -> str:
+        """Read one consumer-supplied identifier field within the ``identifier_length`` limit."""
+        return _required_identifier(message, name, kind, self._limits["identifier_length"])
+
+    def _callback_address(self, value: object, kind: ErrorKind) -> str:
+        """Admit a consumer-supplied callback address within the ``url_length`` limit."""
+        return _https_callback(
+            value,
+            kind,
+            max_length=self._limits["url_length"],
+            allow_private_addresses=self._allow_private_callback_addresses,
+        )
 
     def _expiry_slots(self) -> asyncio.Semaphore:
         """Return the expiry delivery slots of the running event loop, created on first use there."""
@@ -453,11 +552,11 @@ class DspProvider:
             await terminate(provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True)
         except DspProtocolError as error:
             if error.code == "invalid-transition":
-                _LOGGER.info("expired DSP %s process already settled: providerPid=%s", kind, provider_pid)
+                _LOGGER.info("expired DSP %s process already settled: providerPid=%r", kind, provider_pid)
             elif error.code == "callback-failed":
                 _LOGGER.warning(
                     "expired DSP %s process was terminated for expiry but the consumer was not notified "
-                    "(out of sync): providerPid=%s",
+                    "(out of sync): providerPid=%r",
                     kind,
                     provider_pid,
                 )
@@ -692,6 +791,18 @@ class DspProvider:
         :return: Whether the process exists and was created by ``consumer``.
         :raises RuntimeError: If the provider has no authenticator.
         """
+        return await self._owned_pids(kind, provider_pid, consumer) is not None
+
+    async def _owned_pids(self, kind: ProcessKind, provider_pid: str, consumer: str) -> tuple[str, str] | None:
+        """Return the stored ``providerPid`` and ``consumerPid`` of a process ``consumer`` owns, if it does.
+
+        :param kind: Process area of ``provider_pid``.
+        :param provider_pid: Provider process identifier.
+        :param consumer: Authenticated party identifier.
+        :return: The process's stored identifiers, or ``None`` when it does not
+            exist or belongs to another party.
+        :raises RuntimeError: If the provider has no authenticator.
+        """
         self._require_authenticator()
         try:
             if kind == "negotiation":
@@ -699,8 +810,10 @@ class DspProvider:
             else:
                 record = await self._state.transfer(provider_pid)
         except KeyError:
-            return False
-        return record.consumer == consumer
+            return None
+        if record.consumer != consumer:
+            return None
+        return record.provider_pid, record.consumer_pid
 
     async def get_negotiation(self, provider_pid: str, *, consumer: str) -> dict[str, JsonValue]:
         """Return one acknowledged negotiation process.
@@ -749,8 +862,8 @@ class DspProvider:
         _validate_common_message(request, "ContractRequestMessage", "negotiation")
         if "providerPid" in request:
             raise DspProtocolError("negotiation", 400, "initial requests must omit providerPid", code="invalid-pid")
-        consumer_pid = _required_string(request, "consumerPid", "negotiation")
-        callback = _https_callback(request.get("callbackAddress"), "negotiation")
+        consumer_pid = self._identifier(request, "consumerPid", "negotiation")
+        callback = self._callback_address(request.get("callbackAddress"), "negotiation")
         policy = self._validate_offer(request.get("offer"), "negotiation")
         record = NegotiationRecord(
             provider_pid=self._new_provider_pid(),
@@ -764,7 +877,9 @@ class DspProvider:
         try:
             await self._state.create_negotiation(record)
         except ValueError as error:
-            raise DspProtocolError("negotiation", 400, str(error), code="duplicate-process") from error
+            raise DspProtocolError(
+                "negotiation", 400, "the process identifier is already in use", code="duplicate-process"
+            ) from error
         if self.automatic_progression:
             self._queue_automatic(_automatic_batch, lambda: self.send_agreement(record.provider_pid))
         return serialize_negotiation(record)
@@ -952,13 +1067,13 @@ class DspProvider:
         consumer_expires_at = _expiry(consumer_expires_at)
         request = _message_object(message, "transfer")
         _validate_common_message(request, "TransferRequestMessage", "transfer")
-        agreement_id = _required_string(request, "agreementId", "transfer")
+        agreement_id = self._identifier(request, "agreementId", "transfer")
         agreement_with_state = await self._state.agreement(consumer, agreement_id)
         if agreement_with_state is None:
             raise process_not_found("transfer")
         agreement, agreement_state = agreement_with_state
-        consumer_pid = _required_string(request, "consumerPid", "transfer")
-        callback = _https_callback(request.get("callbackAddress"), "transfer")
+        consumer_pid = self._identifier(request, "consumerPid", "transfer")
+        callback = self._callback_address(request.get("callbackAddress"), "transfer")
         if "dataAddress" in request:
             raise DspProtocolError(
                 "transfer", 400, "consumer dataAddress is not accepted for HttpData-PULL", code="invalid-data-address"
@@ -993,7 +1108,9 @@ class DspProvider:
                     ),
                 )
             except ValueError as error:
-                raise DspProtocolError("transfer", 400, str(error), code="duplicate-process") from error
+                raise DspProtocolError(
+                    "transfer", 400, "the process identifier is already in use", code="duplicate-process"
+                ) from error
         else:
             created = False
         if not created:
@@ -1044,7 +1161,7 @@ class DspProvider:
             )
         agreement_with_state = await self._state.agreement(record.consumer, record.agreement_id)
         if agreement_with_state is None:
-            raise process_not_found("transfer", provider_pid)
+            raise process_not_found("transfer")
 
         def live_transfer(snapshot: TransferRecord) -> None:
             # Runs under the state lock once the transition is known to be valid.
@@ -1280,7 +1397,7 @@ class DspProvider:
             await self._start_transfer(provider_pid, repeat=True)
         except DspProtocolError as error:
             _LOGGER.info(
-                "repeated DSP transfer start was not sent or not acknowledged: code=%s providerPid=%s consumerPid=%s",
+                "repeated DSP transfer start was not sent or not acknowledged: code=%r providerPid=%r consumerPid=%r",
                 error.code,
                 error.provider_pid,
                 error.consumer_pid,
@@ -1296,7 +1413,7 @@ class DspProvider:
         transfer = await self._transfer(provider_pid)
         agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
         if agreement_with_state is None:
-            raise process_not_found("transfer", provider_pid)
+            raise process_not_found("transfer")
         publication = self._live_publication(*agreement_with_state, transfer)
         data_address = thaw_json(publication.data_address)
         if not isinstance(data_address, dict):
@@ -1448,7 +1565,7 @@ class DspProvider:
                 transition=transition,
             )
         except KeyError as error:
-            raise process_not_found("negotiation", provider_pid) from error
+            raise process_not_found("negotiation") from error
         except TransitionRejected as error:
             raise self._transition_error("negotiation", provider_pid, error) from error
         try:
@@ -1481,7 +1598,7 @@ class DspProvider:
             raise DspProtocolError(
                 "negotiation",
                 502,
-                f"callback delivery failed: {error.detail}",
+                "callback delivery failed",
                 code="callback-failed",
                 provider_pid=record.provider_pid,
                 consumer_pid=record.consumer_pid,
@@ -1539,7 +1656,7 @@ class DspProvider:
                 data_credential_sha256=data_credential_sha256,
             )
         except KeyError as error:
-            raise process_not_found("transfer", provider_pid) from error
+            raise process_not_found("transfer") from error
         except TransitionRejected as error:
             raise self._transition_error("transfer", provider_pid, error) from error
         try:
@@ -1564,7 +1681,7 @@ class DspProvider:
             raise DspProtocolError(
                 "transfer",
                 502,
-                f"callback delivery failed: {error.detail}",
+                "callback delivery failed",
                 code="callback-failed",
                 provider_pid=record.provider_pid,
                 consumer_pid=record.consumer_pid,
@@ -1599,7 +1716,7 @@ class DspProvider:
             return
         except DspProtocolError as error:
             _LOGGER.warning(
-                "automatic DSP callback failed: kind=%s code=%s providerPid=%s consumerPid=%s",
+                "automatic DSP callback failed: kind=%s code=%r providerPid=%r consumerPid=%r",
                 error.kind,
                 error.code,
                 error.provider_pid,
@@ -1614,27 +1731,27 @@ class DspProvider:
         try:
             return await self._state.negotiation(provider_pid)
         except KeyError as error:
-            raise process_not_found("negotiation", provider_pid) from error
+            raise process_not_found("negotiation") from error
 
     async def _transfer(self, provider_pid: str) -> TransferRecord:
         """Resolve one transfer for a provider transition or raise the missing error."""
         try:
             return await self._state.transfer(provider_pid)
         except KeyError as error:
-            raise process_not_found("transfer", provider_pid) from error
+            raise process_not_found("transfer") from error
 
     async def _owned_negotiation(self, provider_pid: str, consumer: str) -> NegotiationRecord:
         """Resolve a party's own negotiation; another party's is indistinguishable from none."""
         record = await self._negotiation(provider_pid)
         if record.consumer != consumer:
-            raise process_not_found("negotiation", provider_pid)
+            raise process_not_found("negotiation")
         return record
 
     async def _owned_transfer(self, provider_pid: str, consumer: str) -> TransferRecord:
         """Resolve a party's own transfer; another party's is indistinguishable from none."""
         record = await self._transfer(provider_pid)
         if record.consumer != consumer:
-            raise process_not_found("transfer", provider_pid)
+            raise process_not_found("transfer")
         return record
 
     def _live_publication(
@@ -1686,7 +1803,7 @@ class DspProvider:
                 provider_pid, expected_states=expected_states, state=state, check=check
             )
         except KeyError as error:
-            raise process_not_found("negotiation", provider_pid) from error
+            raise process_not_found("negotiation") from error
         except TransitionRejected as error:
             raise self._transition_error("negotiation", provider_pid, error) from error
 
@@ -1702,18 +1819,24 @@ class DspProvider:
         try:
             await self._state.receive_transfer(provider_pid, expected_states=expected_states, state=state, check=check)
         except KeyError as error:
-            raise process_not_found("transfer", provider_pid) from error
+            raise process_not_found("transfer") from error
         except TransitionRejected as error:
             raise self._transition_error("transfer", provider_pid, error) from error
 
     def _validate_offer(self, value: object, kind: ErrorKind) -> Mapping[str, FrozenJsonValue]:
-        """Require the exact advertised policy with only its mandated top target."""
+        """Require the exact advertised policy with only its mandated top target.
+
+        The message offer is only compared with the advertised one: the
+        returned policy is the server's own serialization, so what is stored
+        and later sent carries the server's member order and value types,
+        never the consumer's copy.
+        """
         if not isinstance(value, Mapping):
             raise DspProtocolError(kind, 400, "offer must be a JSON object", code="invalid-offer")
         try:
             frozen = freeze_json(value)
         except (TypeError, ValueError) as error:
-            raise DspProtocolError(kind, 400, str(error), code="invalid-offer") from error
+            raise DspProtocolError(kind, 400, "offer must hold only JSON values", code="invalid-offer") from error
         if not isinstance(frozen, Mapping):
             raise DspProtocolError(kind, 400, "offer must be a JSON object", code="invalid-offer")
         policy = thaw_json(frozen)
@@ -1739,24 +1862,29 @@ class DspProvider:
             raise DspProtocolError(
                 kind, 400, "offer does not exactly match the advertised policy", code="invalid-offer"
             )
-        return frozen
+        advertised = freeze_json(expected)
+        if not isinstance(advertised, Mapping):
+            raise TypeError("the catalogue policy must serialize an offer as a JSON object")
+        return advertised
 
     @staticmethod
     def _reject_contained_targets(policy: Mapping[str, object]) -> None:
-        """Reject target properties below the message offer's top-level policy."""
+        """Reject target properties below the message offer's top-level policy.
 
-        def visit(value: object) -> bool:
+        The walk is iterative, so an arbitrarily deep offer cannot exhaust the
+        interpreter stack. ``policy`` is a fresh thawed copy, so it contains no cycle.
+        """
+        pending: list[object] = [value for name, value in policy.items() if name != "target"]
+        while pending:
+            value = pending.pop()
             if isinstance(value, Mapping):
-                return "target" in value or any(visit(child) for child in value.values())
-            if isinstance(value, list | tuple):
-                return any(visit(child) for child in value)
-            return False
-
-        for name, value in policy.items():
-            if name != "target" and visit(value):
-                raise DspProtocolError(
-                    "negotiation", 400, "contained policy rules must not have targets", code="invalid-target"
-                )
+                if "target" in value:
+                    raise DspProtocolError(
+                        "negotiation", 400, "contained policy rules must not have targets", code="invalid-target"
+                    )
+                pending.extend(value.values())
+            elif isinstance(value, list | tuple):
+                pending.extend(value)
 
     def _new_agreement(self, record: NegotiationRecord) -> AgreementRecord:
         """Create a unique UTC agreement by copying the accepted static policy."""

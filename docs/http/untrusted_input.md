@@ -87,6 +87,12 @@ operator.
   `compose_asgi_apps` the composing parent answers it, unless the path routes
   to a child built by one of these constructors, which then answers in its own
   error style; no other child sees such a path.
+- Identifiers and URLs a protocol stores from a request are admitted with
+  fixed-text checks, so a refusal never repeats them:
+  `is_visible_ascii_identifier(value, max_length)` accepts only 1 to
+  `max_length` visible ASCII characters (`0x21` to `0x7E`, no whitespace,
+  control or non-ASCII characters), and `check_callback_url` admits a
+  callback URL for [webhook delivery](webhooks.md#admitting-a-callback-url).
 - `json_get_app` validates its header settings (`media_type`, `profile`,
   `cache_control`, `cors_allow_origin`) at construction: each must be a
   single-line value of visible ASCII, and `profile` an IRI without spaces,

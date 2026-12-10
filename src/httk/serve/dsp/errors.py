@@ -2,8 +2,6 @@
 
 from typing import Literal, NamedTuple
 
-from httk.serve.http.identifiers import is_json_encodable_text
-
 from ..jsondata import JsonValue
 from .config import DSP_VERSION
 from .models import DspProtocolError, ErrorKind, error_document
@@ -75,75 +73,54 @@ def _has_control_character(text: str) -> bool:
     return any(ord(character) < 0x20 or ord(character) == 0x7F for character in text)
 
 
-def _route_provider_pid(provider_pid: str) -> str:
-    """Return the provider process identifier a uniform process error may carry."""
-    if provider_pid == "request" or _has_control_character(provider_pid) or not is_json_encodable_text(provider_pid):
-        return ""
-    return provider_pid
+def process_error_document(
+    kind: ProcessKind, reason: str, code: str, provider_pid: str = "", consumer_pid: str = ""
+) -> dict[str, JsonValue]:
+    """Build a negotiation or transfer error document that echoes nothing from the request.
 
-
-def process_error_document(kind: ProcessKind, reason: str, code: str, provider_pid: str = "") -> dict[str, JsonValue]:
-    """Build a negotiation or transfer error document that carries only the route's provider segment.
-
-    ``providerPid`` is the route's provider process segment, or ``""`` when it is
-    absent, is ``request``, holds a control character or cannot be encoded;
-    ``consumerPid`` is always ``""``.
+    ``providerPid`` and ``consumerPid`` may be only the identifiers stored on a
+    process the authenticated party owns, which the server generated or that
+    party chose itself; otherwise they are ``""``.
 
     :param kind: Process area.
-    :param reason: Safe human-readable failure reason.
+    :param reason: Fixed human-readable failure reason.
     :param code: Machine-readable DSP error code.
-    :param provider_pid: Provider process segment of the route, if any.
+    :param provider_pid: Stored ``providerPid`` of the party's own process, or ``""``.
+    :param consumer_pid: Stored ``consumerPid`` of the party's own process, or ``""``.
     :return: Fresh error document.
     """
-    return error_document(kind, reason, code=code, provider_pid=_route_provider_pid(provider_pid), consumer_pid="")
+    return error_document(kind, reason, code=code, provider_pid=provider_pid, consumer_pid=consumer_pid)
 
 
-def process_not_found(kind: ProcessKind, provider_pid: str = "") -> DspProtocolError:
+def process_not_found(kind: ProcessKind) -> DspProtocolError:
     """Return the one uniform not-found error of a negotiation or transfer endpoint.
 
     The same error answers, for an authenticated party, an unknown process, a
     process owned by another party, an unknown or foreign agreement, and an
     unrouted path under a process area, so none of these cases can be told
-    apart. It depends only on the area and the route's provider process segment.
+    apart. It depends only on the area: ``providerPid`` and ``consumerPid``
+    are both ``""``.
 
     :param kind: Process area.
-    :param provider_pid: Provider process segment of the route, if any.
-    :return: 404 ``not-found`` error with fixed reason and an empty ``consumerPid``.
+    :return: 404 ``not-found`` error with a fixed reason and empty process identifiers.
     """
-    return DspProtocolError(
-        kind,
-        404,
-        "not found",
-        code="not-found",
-        provider_pid=_route_provider_pid(provider_pid),
-        consumer_pid="",
-    )
+    return DspProtocolError(kind, 404, "not found", code="not-found", provider_pid="", consumer_pid="")
 
 
-def authentication_failed(
-    kind: ProcessKind, provider_pid: str, *, status_code: int, code: str, reason: str
-) -> DspProtocolError:
+def authentication_failed(kind: ProcessKind, *, status_code: int, code: str, reason: str) -> DspProtocolError:
     """Return the error of a negotiation or transfer request that authenticates no party.
 
-    Like :func:`process_not_found`, it depends only on the area, the route's
-    provider process segment and the authenticator's answer, so it reveals
-    nothing about whether the process exists.
+    Like :func:`process_not_found`, it depends only on the area and the
+    authenticator's answer, so it reveals nothing about whether the process
+    exists, and its process identifiers are ``""``.
 
     :param kind: Process area.
-    :param provider_pid: Provider process segment of the route, if any.
     :param status_code: ``401``, or ``400`` for a malformed request.
     :param code: Authenticator's error code.
     :param reason: Authenticator's reason.
-    :return: Error with an empty ``consumerPid``.
+    :return: Error with empty process identifiers.
     """
-    return DspProtocolError(
-        kind,
-        status_code,
-        reason,
-        code=code,
-        provider_pid=_route_provider_pid(provider_pid),
-        consumer_pid="",
-    )
+    return DspProtocolError(kind, status_code, reason, code=code, provider_pid="", consumer_pid="")
 
 
 __all__ = [

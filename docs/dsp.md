@@ -7,6 +7,8 @@ memory, while every catalogue request reads a fresh snapshot from the
 caller-owned store. A provider is either catalogue-only or, given a consumer
 authenticator, also negotiates and transfers on behalf of authenticated
 parties; see [Provider modes and consumer identity](#provider-modes-and-consumer-identity).
+Every request is untrusted input: see
+[Untrusted input: limits, identifiers and no echo](#untrusted-input-limits-identifiers-and-no-echo).
 
 Official DSP discovery uses:
 
@@ -141,7 +143,9 @@ transfer request before anything about the addressed process is looked up:
 - Every DSP answer on a negotiation or transfer path, success or error,
   carries `Cache-Control: no-store`, including the internal error that answers
   a misbehaving authenticator (a malformed party or challenge), unless the
-  application was created with `debug=True`.
+  application was created with `debug=True`. A party identifier that is not
+  1 to `identifier_length` visible ASCII characters is such a malformed party:
+  it answers the DSP `500` and is logged once at `ERROR`, truncated and quoted.
 
 A request that reaches no operation also gets a DSP JSON error document of its
 path's area: an unrouted path `404` (trailing-slash variants of routes are not
@@ -151,7 +155,9 @@ application, the authentication included, a `500` with code `internal-error`
 and no detail, unless the application was created with `debug=True`; the
 exception is re-raised to the server, which logs it. Under the negotiation and
 transfer areas these are the uniform not-found document or documents with an
-empty `consumerPid`, with `Cache-Control: no-store`. A decoded path containing a C0 control
+empty `providerPid` and `consumerPid`, except that a `405` for a process the
+party owns carries that process's stored identifiers, with `Cache-Control:
+no-store`. A decoded path containing a C0 control
 character or DEL answers the `404` before routing, authentication and the
 `endpoints` applications, since Starlette's route patterns would otherwise
 admit a final newline. A path with a newline before its end never reaches a
@@ -165,7 +171,7 @@ reads that as covering authorization, which processes an identified party may
 reach, and answers authentication failures with RFC 6750 `401` and `400`
 instead, so that a client can tell a missing or expired token from a foreign
 process. The `401` and `400` bodies are still schema-valid DSP error documents
-of the addressed area, with an empty `consumerPid`, and the packaged OpenAPI
+of the addressed area, with an empty `providerPid` and `consumerPid`, and the packaged OpenAPI
 contract declares them on all twelve negotiation and transfer operations. The
 Eclipse DSP TCK does not exercise this path.
 
@@ -211,6 +217,142 @@ previous credential stays valid and the new one is dropped. A
 repeated request for a transfer that is `SUSPENDED`, `COMPLETED`, `TERMINATED`
 or out of sync is only answered: it still gets `201` with the transfer's
 document, and nothing is sent.
+
+## Untrusted input: limits, identifiers and no echo
+
+Every DSP request, every session request and every data-plane request is
+untrusted. The provider bounds what a client can make it buffer, walk, store
+or dial, and no response carries anything a client sent, with the one
+exception DSP requires.
+
+### Limits
+
+`DspProvider(..., limits=...)` takes one optional mapping, a `DspLimits`.
+Every key is optional; omitted keys keep the values of `DEFAULT_DSP_LIMITS`,
+which are generous for DSP traffic (messages of a few kilobytes, nested fewer
+than ten levels):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `request_body_bytes` | 1 MiB (1 048 576) | largest DSP request body; a larger one answers `413` |
+| `json_depth` | 64 | deepest nesting of JSON arrays and objects in a DSP request body (a top-level object is depth 1); a deeper one answers `400` |
+| `identifier_length` | 1024 | most characters of a `consumerPid` and an `agreementId` |
+| `url_length` | 2048 | most characters of a `callbackAddress` |
+| `callback_concurrency` | 32 | concurrent deliveries of the provider's default callback sender |
+| `callback_concurrency_per_host` | 4 | concurrent deliveries of the default callback sender to one host |
+| `processes_per_party` | 1000 | *reserved, not yet enforced*: retained negotiations and transfers of one party, in any state |
+| `processes` | 100 000 | *reserved, not yet enforced*: retained negotiations and transfers in total |
+| `pending_callbacks_per_party` | 16 | *reserved, not yet enforced*: automatic callbacks of one party waiting for delivery |
+| `pending_callbacks` | 1024 | *reserved, not yet enforced*: automatic callbacks waiting for delivery in total |
+| `terminal_retention_seconds` | 604 800 (7 days) | *reserved, not yet enforced*: how long a terminated or completed process is retained |
+| `agreement_retention_seconds` | 2 592 000 (30 days) | *reserved, not yet enforced*: how long a finalized negotiation and its agreement are retained for a party that never expires |
+| `expired_party_grace_seconds` | 3600 (1 hour) | *reserved, not yet enforced*: how long the records of an expired party are retained after its expiry |
+
+```python
+from httk.serve.dsp import DspProvider, create_dsp_app
+
+provider = DspProvider(config, store=store, authenticator=sessions, limits={"identifier_length": 256})
+app = create_dsp_app(provider)
+```
+
+The provider resolves the mapping once, with the rules of
+[`resolve_limits`](http/untrusted_input.md#limits): an unknown key or a
+non-positive value is a `ValueError`, a value that is not an `int` (`True`
+included) a `TypeError`. `provider.limits` is the resolved, read-only mapping,
+holding every key. `create_dsp_app` passes its `request_body_bytes` and
+`json_depth` to the shared OpenAPI adapter, whose
+[body handling](http/untrusted_input.md#limits) answers the DSP `413` or
+`400` error document of the request's area. The data plane serves only `GET`
+and `HEAD` and reads no request body. The reserved keys are validated now so
+that a configuration stays valid when they are enforced.
+
+Without a `callback_sender`, the provider builds its own
+`PinnedHttpsJsonPoster` with `max_concurrency=callback_concurrency` and
+`max_concurrency_per_host=callback_concurrency_per_host`. The provider counts
+its running `create_dsp_app` applications (their lifespans), and only when the
+last one shuts down does it close that poster, putting a fresh one in its
+place so that a restarted application still delivers; a delivery in flight
+through one application is not cut off when another application of the same
+provider shuts down. A caller-supplied `callback_sender` is used as given: no
+limit is injected into it, and it is never closed by the provider.
+
+### Consumer identifiers
+
+A `consumerPid` and an `agreementId` must be non-empty, at most
+`identifier_length` characters (checked before anything else), and consist
+only of visible ASCII (`0x21` to `0x7E`): no whitespace, no control,
+bidirectional-override or other non-ASCII characters (the rule of
+{py:func}`~httk.serve.http.identifiers.is_visible_ascii_identifier`). Otherwise the request
+answers `400 invalid-message` with a fixed reason that names the field, never
+its value, and nothing is created. DSP 2025-1 process identifiers are strings,
+typically URNs such as the `urn:uuid:` values the Eclipse TCK sends, so
+ordinary identifiers are unaffected. *Accepted limitation:* an IRI with
+non-ASCII characters cannot be used as a process identifier; a consumer can
+percent-encode it. The party identifier an authenticator returns obeys the
+same character rule with a fixed bound of 4096 characters, independent of
+`identifier_length`, so tightening the limit on message identifiers never
+breaks authenticated parties; a party outside it is an authenticator bug,
+answered `500` and logged. Log records quote every identifier, party and URL they mention
+(`%r`), so none can forge a log line.
+
+### Callback addresses
+
+A `callbackAddress` is admitted, before anything is created, only when it is at
+most `url_length` characters; an absolute `https` URL with a host, a port in
+`1..65535` if given (an empty port, as in `https://host:/`, is refused), no
+userinfo, and no query or fragment, not even an empty one; and passes
+{py:func}`~httk.serve.http.webhook.check_callback_url`, the parse of the
+callback poster without any name resolution (IDNA host, ASCII path, no spaces
+or control characters). A host that is an IP
+address literal must pass the poster's
+[address policy](http/webhooks.md#address-policy), so private, loopback,
+link-local, NAT64 and other rejected literals are refused. The names
+`localhost` and `*.localhost`, and hosts made only of digits, dots and `0x`
+hexadecimal parts, which C resolvers read as IPv4 addresses (`2130706433`,
+`0x7f000001`, `127.1`), are refused too. A refused address answers `400
+invalid-callback` with one fixed reason for every refusal.
+
+A host name is not resolved at admission: one that resolves to a rejected
+address is refused when a callback is sent, by the default sender's resolution
+policy, and the delivery fails like any other. A caller-supplied
+`callback_sender` applies its own policy. `DspProvider(...,
+allow_private_callback_addresses=True)` admits private and loopback literals,
+`localhost` and numeric hosts, and lets the default sender dial private
+addresses; it exists for tests and closed networks, such as the Eclipse TCK
+fixture, whose callback listener is `https://localhost:8443`.
+
+### No echo
+
+No DSP, session or data-plane response contains a value taken from the
+request (path, query, headers or body), not even escaped: a crafted link must
+not make the provider's response carry text that a reader would attribute to
+the provider's operator.
+
+- Every error `reason` is fixed server text. It may name a field, never a
+  value, a dataset identifier, a format, a filter, a URL or exception text.
+  The dataset `404` does not name the dataset.
+- In a negotiation or transfer error document, `providerPid` and
+  `consumerPid` are the identifiers stored on the authenticated party's own
+  process that the path addresses, once the gate has resolved it as the
+  party's own; otherwise both are `""`. This covers the gate's `401` and
+  `400`, the uniform `404`, schema and size errors, `405`, `500` and every
+  error raised by an operation. Route segments, message members and other
+  parties' processes are never echoed.
+- Success documents carry only server data: the catalogue, process states,
+  server-generated `providerPid` values and agreements equal to the provider's
+  own offer, with the party as `assignee`. A `callbackAddress`, the offer of a
+  request, a `format` or a `filter` is never returned.
+- *The single exception*, which DSP requires: the `consumerPid` a party chose
+  appears in the documents of that party's own processes, success and error.
+  Another party never sees it, since every process path first resolves the
+  process as the authenticated party's own, and neither does a request that
+  failed before its party's own process was resolved. The identifier syntax
+  above keeps it to bounded visible ASCII.
+- The session endpoint and the data plane answer with fixed documents and
+  headers only.
+
+`debug=True` makes Starlette render request data in its error page; it is for
+local development only.
 
 ## Protected datasets and the data plane
 
@@ -418,7 +560,8 @@ party's processes are terminated while it can still authenticate.
 `expiry_sweep_interval` (a positive `timedelta`, one minute by default),
 logging a failing run and continuing. In provider mode the lifespan of
 `create_dsp_app` runs the sweep while the application runs and stops it at
-shutdown. Two applications created for one provider run two sweeps, which is
+shutdown; any application's shutdown also cancels the provider's pending
+automatic callbacks. Two applications created for one provider run two sweeps, which is
 harmless.
 
 Each termination is reserved before it waits for one of the four delivery

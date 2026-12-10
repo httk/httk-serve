@@ -4,7 +4,48 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from httk.serve.http.identifiers import is_json_encodable_text, urn_uuid, xsd_utc_timestamp
+from httk.serve.http import is_visible_ascii_identifier as exported_identifier_check
+from httk.serve.http.identifiers import (
+    is_json_encodable_text,
+    is_visible_ascii_identifier,
+    urn_uuid,
+    xsd_utc_timestamp,
+)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["a", "urn:uuid:11111111-2222-3333-4444-555555555555", "!~", "x" * 8],
+)
+def test_bounded_visible_ascii_identifiers_are_admitted(value: str) -> None:
+    """Printable ASCII from ``!`` to ``~`` of 1 to ``max_length`` characters is an identifier."""
+    assert is_visible_ascii_identifier(value, max(8, len(value))) is True
+    assert exported_identifier_check is is_visible_ascii_identifier
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "x" * 9, "a b", "a\tb", "a\r\nb", "a\x7f", "a\x1b", "caf\u00e9", "a\u202eb", "\uff41", None, 1, b"ab", ["a"]],
+    ids=[
+        "empty",
+        "too_long",
+        "space",
+        "tab",
+        "crlf",
+        "del",
+        "esc",
+        "non_ascii",
+        "bidi",
+        "fullwidth",
+        "none",
+        "int",
+        "bytes",
+        "list",
+    ],
+)
+def test_other_values_are_not_identifiers(value: object) -> None:
+    """Whitespace, controls, non-ASCII, oversized and non-string values are refused."""
+    assert is_visible_ascii_identifier(value, 8) is False
 
 
 def test_is_json_encodable_text_flags_only_lone_surrogates() -> None:

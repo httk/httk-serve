@@ -1,6 +1,7 @@
 """Adapt the bundled DSP OpenAPI contract through the public OpenAPI adapter."""
 
 import asyncio
+import logging
 import re
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager, suppress
@@ -18,7 +19,8 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from httk.serve.http import ServeApp
-from httk.serve.http.identifiers import is_json_encodable_text
+from httk.serve.http.identifiers import is_json_encodable_text, is_visible_ascii_identifier
+from httk.serve.http.limits import HttpLimits
 from httk.serve.http.openapi import (
     OpenAPIRequest,
     OpenAPIRequestError,
@@ -42,6 +44,8 @@ from .errors import (
 from .models import DspProtocolError, ErrorKind, error_document
 from .provider import DspProvider
 from .validation import dsp_contract
+
+_LOGGER = logging.getLogger(__name__)
 
 _PROCESS = ("consumer",)
 _CREATION = ("_automatic_batch", "consumer", "consumer_expires_at")
@@ -100,38 +104,41 @@ def _error_kind(operation_id: str) -> ErrorKind:
     return "catalog"
 
 
-def _schema_error(
-    operation_id: str, detail: str, path: Mapping[str, str], body: object, status: int = 400
-) -> DspProtocolError:
+def _schema_error(operation_id: str, detail: str, status: int = 400) -> DspProtocolError:
     """Convert adapter validation errors into official protocol error objects.
 
     The adapter's status is ``413`` for a body over its size limit and ``400``
-    otherwise; both are declared on every operation with a request body.
+    otherwise; both are declared on every operation with a request body. Its
+    ``detail`` is fixed server text, and nothing of the request is carried over.
     """
-    mapping = body if isinstance(body, Mapping) else {}
-    provider_pid = path.get("providerPid") or mapping.get("providerPid")
-    consumer_pid = mapping.get("consumerPid")
     kind = _error_kind(operation_id)
-    correlation = {
-        "provider_pid": provider_pid if isinstance(provider_pid, str) else None,
-        "consumer_pid": consumer_pid if isinstance(consumer_pid, str) else None,
-    }
     if status == 413:
-        return DspProtocolError(kind, 413, detail, code="invalid-message", **correlation)
-    return DspProtocolError(kind, 400, detail, code="invalid-message", **correlation)
+        return DspProtocolError(kind, 413, detail, code="invalid-message")
+    return DspProtocolError(kind, 400, detail, code="invalid-message")
 
 
-def _complete_error_document(error: DspProtocolError, path: Mapping[str, str], body: object) -> dict[str, Any]:
-    """Fill mandatory process correlation fields when malformed input omitted them."""
+def _own_process() -> tuple[str, str]:
+    """Return the stored identifiers of the process the gate resolved for its own party, or empty ones."""
+    consumer = _CONSUMER.get()
+    if consumer is None or consumer.process is None:
+        return "", ""
+    return consumer.process
+
+
+def _complete_error_document(error: DspProtocolError) -> dict[str, Any]:
+    """Serialize an error, holding in a process area no process identifier but the party's own.
+
+    ``providerPid`` and ``consumerPid`` are the values stored on the process the
+    gate resolved as the authenticated party's own, or ``""``: an identifier the
+    error carries that is not that process's, such as the empty ones of the
+    uniform not-found error, becomes ``""``, so nothing taken from the request
+    is ever echoed.
+    """
     document = error.as_document()
     if error.kind in {"negotiation", "transfer"}:
-        mapping = body if isinstance(body, Mapping) else {}
-        document.setdefault("providerPid", path.get("providerPid") or mapping.get("providerPid") or "")
-        document.setdefault("consumerPid", mapping.get("consumerPid") or "")
-        for field_name in ("providerPid", "consumerPid"):
-            value = document[field_name]
-            if not isinstance(value, str) or any(0xD800 <= ord(character) <= 0xDFFF for character in value):
-                document[field_name] = ""
+        for field_name, own in zip(("providerPid", "consumerPid"), _own_process(), strict=True):
+            value = document.get(field_name)
+            document[field_name] = own if value is None or value == own else ""
     return document
 
 
@@ -148,7 +155,7 @@ async def _scope(provider: DspProvider, request: OpenAPIRequest):
     if kind != "catalog":
         consumer = _CONSUMER.get()
         if consumer is None:
-            raise process_not_found(kind, request.path_params.get("providerPid", ""))
+            raise process_not_found(kind)
         extras["consumer"] = consumer.party
         extras["consumer_expires_at"] = consumer.expires_at
     batch = provider.automatic_batch()
@@ -165,19 +172,13 @@ async def _scope(provider: DspProvider, request: OpenAPIRequest):
 
 def _request_error(error: OpenAPIRequestError) -> OpenAPIResponse:
     """Convert neutral request failures to DSP's schema-validated error response."""
-    protocol_error = _schema_error(
-        error.operation.operation_id, error.detail, error.request.path_params, error.request.body, error.status
-    )
+    protocol_error = _schema_error(error.operation.operation_id, error.detail, error.status)
     return _protocol_error(protocol_error, error.request)
 
 
-def _protocol_error(error: DspProtocolError, request: OpenAPIRequest) -> OpenAPIResponse:
+def _protocol_error(error: DspProtocolError, _request: OpenAPIRequest) -> OpenAPIResponse:
     """Convert a DSP protocol exception to the neutral response contract."""
-    return OpenAPIResponse(
-        error.status_code,
-        _complete_error_document(error, request.path_params, request.body),
-        media_type="application/json",
-    )
+    return OpenAPIResponse(error.status_code, _complete_error_document(error), media_type="application/json")
 
 
 def _adapt_protocol_error(error: Exception, request: OpenAPIRequest) -> OpenAPIResponse:
@@ -194,14 +195,32 @@ _FIELD_VALUE = re.compile(r"[\x20-\x7e]+")
 
 @dataclass(frozen=True, slots=True)
 class _Party:
-    """The values the gate validated, used for the rest of the request."""
+    """The values the gate validated, used for the rest of the request.
+
+    ``process`` holds the stored ``providerPid`` and ``consumerPid`` of the
+    process the request addresses, once the gate has resolved it as the
+    party's own; it is ``None`` on the creation paths.
+    """
 
     party: str
     expires_at: datetime | None
+    process: tuple[str, str] | None = None
 
 
 _CONSUMER: ContextVar[_Party | None] = ContextVar("httk_serve_dsp_consumer", default=None)
 """Party authenticated by the gate for the request being served."""
+
+
+_PARTY_MAX_LENGTH = 4096
+"""Most characters of the party identifier an authenticator may return.
+
+The bound is fixed, independent of the ``identifier_length`` limit on
+consumer-chosen identifiers: the party is server-side state, and a deployment
+that tightens message identifiers must not break its own authenticated parties.
+"""
+
+_PARTY_LOG_LENGTH = 64
+"""Most characters of a malformed party identifier that are logged."""
 
 
 def _party(consumer: object) -> _Party:
@@ -259,7 +278,7 @@ class _ConsumerGate:
 
         authenticator = self.provider.authenticator
         if authenticator is None:
-            response = JSONResponse(process_not_found(kind, provider_pid).as_document(), status_code=404)
+            response = JSONResponse(process_not_found(kind).as_document(), status_code=404)
             await response(scope, receive, send_no_store)
             return
         authorizations = [
@@ -285,17 +304,28 @@ class _ConsumerGate:
                 or not is_json_encodable_text(reason)
             ):
                 raise RuntimeError("the consumer authenticator returned a malformed challenge")
-            error = authentication_failed(kind, provider_pid, status_code=status_code, code=code, reason=reason)
+            error = authentication_failed(kind, status_code=status_code, code=code, reason=reason)
             response = JSONResponse(
                 error.as_document(), status_code=status_code, headers={"WWW-Authenticate": www_authenticate}
             )
             await response(scope, receive, send_no_store)
             return
         party = _party(consumer)
-        if not creation and not await self.provider.owns(kind, provider_pid, party.party):
-            response = JSONResponse(process_not_found(kind, provider_pid).as_document(), status_code=404)
-            await response(scope, receive, send_no_store)
+        if not is_visible_ascii_identifier(party.party, _PARTY_MAX_LENGTH):
+            # An authenticator bug, not a client error: the party must be a bounded visible-ASCII identifier.
+            _LOGGER.error(
+                "the consumer authenticator returned a party that is not a bounded visible-ASCII identifier: %r",
+                party.party[:_PARTY_LOG_LENGTH],
+            )
+            await _route_error(scope, 500, "internal-error", "internal error", {})(scope, receive, send_no_store)
             return
+        if not creation:
+            process = await self.provider._owned_pids(kind, provider_pid, party.party)
+            if process is None:
+                response = JSONResponse(process_not_found(kind).as_document(), status_code=404)
+                await response(scope, receive, send_no_store)
+                return
+            party = _Party(party.party, party.expires_at, process)
         token = _CONSUMER.set(party)
         try:
             await self.app(scope, receive, send_no_store)
@@ -308,16 +338,18 @@ def _route_error(scope: Scope, status_code: int, code: str, reason: str, headers
 
     Under the negotiation and transfer areas the document echoes no request
     value, a ``404`` is the uniform :func:`~httk.serve.dsp.errors.process_not_found`
-    document, a ``405`` on a creation path allows only ``POST``, and the
-    response carries ``Cache-Control: no-store``; elsewhere it is a ``CatalogError``.
+    document, other documents carry only the stored identifiers of a process
+    the gate resolved as the party's own (otherwise ``""``), a ``405`` on a
+    creation path allows only ``POST``, and the response carries
+    ``Cache-Control: no-store``; elsewhere it is a ``CatalogError``.
     """
     route = classify_route(scope["path"], scope.get("root_path", ""))
     if route.kind == "catalog":
         return JSONResponse(error_document("catalog", reason, code=code), status_code, headers=dict(headers))
     if status_code == 404:
-        document = process_not_found(route.kind, route.provider_pid).as_document()
+        document = process_not_found(route.kind).as_document()
     else:
-        document = process_error_document(route.kind, reason, code, route.provider_pid)
+        document = process_error_document(route.kind, reason, code, *_own_process())
     if status_code == 405 and route.creation:
         # The router reports the methods of the provider-process route that shadows this path.
         headers = {**headers, "Allow": "POST"}
@@ -443,13 +475,31 @@ def create_dsp_app(
     the party after the body passes schema validation, which depends only on
     the body, and before any other check. Every negotiation and transfer
     response carries ``Cache-Control: no-store``. A malformed answer from the
-    authenticator is an internal error.
+    authenticator is an internal error, including a party identifier that is
+    not 1 to 4096 visible ASCII characters, a fixed bound independent of the
+    ``identifier_length`` limit, which is logged.
+
+    No response carries a value taken from the request. Error reasons are fixed
+    server text, and a negotiation or transfer error document carries in
+    ``providerPid`` and ``consumerPid`` only the identifiers stored on the
+    authenticated party's own process that the path addresses; otherwise both
+    are ``""``. The single exception is protocol-required: a party's own
+    ``consumerPid``, which it chose, appears in the documents of its own processes.
+
+    The request body is bounded by the ``request_body_bytes`` and
+    ``json_depth`` of :attr:`~httk.serve.dsp.provider.DspProvider.limits`: a
+    larger body answers ``413`` and a deeper one ``400``.
 
     In provider mode, while the application runs, its lifespan runs
     :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates
     the open processes of parties whose authentication has expired. Shutdown
-    stops the sweep and cancels the provider's pending callbacks. Two
-    applications created for one provider run two sweeps, which is harmless.
+    stops the application's sweep and cancels the provider's pending automatic
+    callbacks, including those started through another running application of
+    the same provider. The provider counts its running applications: only when
+    the last of them shuts down is the callback poster the provider built for
+    itself, if any, closed and replaced with a fresh one, so a delivery in
+    flight through another application keeps its poster. Two applications
+    created for one provider run two sweeps, which is harmless.
 
     A request that reaches no operation answers with the ``application/json``
     DSP error document of its path's area: an unrouted path, including any
@@ -459,8 +509,10 @@ def create_dsp_app(
     application, including the authentication gate, with a ``500`` that
     reveals no detail, unless ``debug`` is set. The exception is then re-raised
     to the server, which logs it. Under the negotiation and transfer areas
-    these are the uniform not-found document and documents with an empty
-    ``consumerPid``, with ``Cache-Control: no-store``. A decoded path
+    these are the uniform not-found document and documents whose process
+    identifiers are empty, except that a ``405`` for a process the party owns
+    carries that process's stored identifiers, with ``Cache-Control:
+    no-store``. A decoded path
     containing a C0 control character or DEL answers the ``404`` before
     routing, authentication or ``endpoints``.
 
@@ -498,15 +550,21 @@ def create_dsp_app(
 
     @asynccontextmanager
     async def lifespan(_app: ServeApp):
-        sweep = None if provider.authenticator is None else asyncio.create_task(provider.sweep_expired())
+        provider._application_started()
+        sweep: asyncio.Task[None] | None = None
         try:
+            if provider.authenticator is not None:
+                sweep = asyncio.create_task(provider.sweep_expired())
             yield
         finally:
-            if sweep is not None:
-                sweep.cancel()
-                with suppress(asyncio.CancelledError):
-                    await sweep
-            await provider.cancel_automatic()
+            try:
+                if sweep is not None:
+                    sweep.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await sweep
+                await provider.cancel_automatic()
+            finally:
+                provider._application_stopped()
 
     contract = dsp_contract()
     operations = {
@@ -517,6 +575,10 @@ def create_dsp_app(
     }
     exception_handlers: Mapping[type[Exception], Callable[[Exception, OpenAPIRequest], OpenAPIResponse]] = {
         DspProtocolError: _adapt_protocol_error
+    }
+    limits: HttpLimits = {
+        "request_body_bytes": provider.limits["request_body_bytes"],
+        "json_depth": provider.limits["json_depth"],
     }
     app = create_openapi_app(
         contract,
@@ -529,6 +591,7 @@ def create_dsp_app(
         lifespan=lifespan,
         debug=debug,
         path_converters={"id": "path"},
+        limits=limits,
     )
     app.router.redirect_slashes = False
     app.add_exception_handler(404, _not_found)

@@ -77,10 +77,15 @@ def _https_origin(field_name: str, value: object) -> str:
     return text.rstrip("/")
 
 
+_VISIBLE_ASCII = re.compile(r"[\x21-\x7e]+")
+
+
 def _mount_path(value: object) -> str:
     text = _nonempty("dsp_mount", value)
     if (
-        not text.startswith("/")
+        not text.isascii()
+        or _VISIBLE_ASCII.fullmatch(text) is None
+        or not text.startswith("/")
         or text == "/"
         or text.endswith("/")
         or "//" in text

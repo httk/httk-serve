@@ -1,8 +1,9 @@
 """Hardened outbound HTTPS JSON webhook delivery.
 
 This module is a general-purpose hardened outbound webhook client: strict
-HTTPS URL parsing (rejecting userinfo, query, fragment, control characters,
-and non-ASCII after IDNA), literal and resolved addresses filtered by an
+HTTPS URL parsing (rejecting userinfo, query, fragment, an empty port, control
+characters, and non-ASCII after IDNA, also offered for admission checks as
+:func:`check_callback_url`), literal and resolved addresses filtered by an
 explicit table of rejected networks (:func:`is_public_unicast_address`), a
 connection pinned to a resolved numeric address with TLS SNI carrying the
 original logical hostname (a DNS-rebinding defence), a bounded HTTP/1.1
@@ -341,10 +342,14 @@ def _parse_callback_url(url: str, *, allow_private_addresses: bool = False) -> _
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
+        or "?" in url
+        or "#" in url
     ):
         raise WebhookTransportError("callback URL must be an absolute HTTPS URL without userinfo, query, or fragment")
+    if parsed.netloc.endswith(":"):
+        raise WebhookTransportError("callback URL port must not be empty")
+    if port == 0:
+        raise WebhookTransportError("callback URL port must be in 1..65535")
     try:
         hostname = parsed.hostname.encode("idna").decode("ascii")
         request_target = (parsed.path or "/").encode("ascii").decode("ascii")
@@ -360,6 +365,51 @@ def _parse_callback_url(url: str, *, allow_private_addresses: bool = False) -> _
     if port != 443:
         host_header = f"{host_header}:{port}"
     return _WebhookTarget(hostname, port, host_header, request_target)
+
+
+_NUMERIC_HOST_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*", re.ASCII)
+"""A lowercase host label that the C library's ``inet_aton`` may read as part of an IPv4 address."""
+
+
+def _local_host_name(hostname: str) -> bool:
+    """Report whether a lowercase, non-literal URL host names the local host or is a numeric IPv4 shorthand."""
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        return False
+    name = hostname.rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    labels = [label for label in name.split(".") if label]
+    return all(_NUMERIC_HOST_LABEL.fullmatch(label) for label in labels)
+
+
+def check_callback_url(url: str, *, allow_private_addresses: bool = False) -> None:
+    """Admit a callback URL from untrusted input without resolving its host.
+
+    The check is the parse :class:`PinnedHttpsJsonPoster` applies before each
+    delivery, so a URL admitted here is one the poster will attempt: an
+    absolute ``https`` URL with no userinfo, no query or fragment (not even an
+    empty ``?`` or ``#``), no empty port, a port in ``1..65535``, an
+    IDNA-encodable host and an ASCII path without spaces or control
+    characters. Unless ``allow_private_addresses`` is set it also refuses a
+    host literal in a rejected network (:func:`is_public_unicast_address`),
+    ``localhost`` and names below it, and numeric IPv4 shorthands such as
+    ``2130706433``, ``0x7f000001`` or ``127.1``. A host name that resolves to a
+    rejected address is refused only when the poster resolves it at delivery
+    time. The function bounds no length; callers cap untrusted input first.
+
+    :param url: Untrusted callback URL.
+    :param allow_private_addresses: Skip the address and local-name policy,
+        for loopback test fixtures only.
+    :raises WebhookTransportError: If the URL is not admissible; the detail is
+        fixed text that never repeats the URL.
+    """
+    target = _parse_callback_url(url, allow_private_addresses=allow_private_addresses)
+    if not allow_private_addresses and _local_host_name(target.hostname):
+        raise WebhookTransportError("callback URL host names the local host")
 
 
 async def _resolve_public_addresses(
@@ -859,6 +909,7 @@ __all__ = [
     "PinnedHttpsJsonPoster",
     "WebhookSender",
     "WebhookTransportError",
+    "check_callback_url",
     "deliver_with_retries",
     "is_public_unicast_address",
     "join_url_path",

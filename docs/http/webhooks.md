@@ -11,10 +11,35 @@ poster = PinnedHttpsJsonPoster(max_concurrency=32, max_concurrency_per_host=4)
 await deliver_with_retries(poster, "https://consumer.example/callback", {"type": "Event"})
 ```
 
-Only HTTPS URLs without userinfo, query or fragment are accepted. The poster
-resolves the host itself, dials the exact numeric address it validated (TLS
+Only HTTPS URLs without userinfo, query or fragment (not even an empty `?` or
+`#`) or an empty port are accepted. The poster resolves the host itself, dials the exact numeric address it validated (TLS
 and `Host` keep the original name, a DNS-rebinding defence), ignores proxy
 settings, follows no redirects, and bounds the response's headers and body.
+
+## Admitting a callback URL
+
+A protocol that stores a peer-supplied callback URL should refuse an unusable
+one when it is supplied, not when the first delivery fails.
+`check_callback_url(url, *, allow_private_addresses=False)` applies the
+poster's own parse without resolving anything, and, unless
+`allow_private_addresses`, also refuses `localhost`, names below it and
+numeric IPv4 shorthands that C resolvers read as addresses (`2130706433`,
+`0x7f000001`, `127.1`). It raises `WebhookTransportError` with fixed text that
+never repeats the URL, and bounds no length, so cap untrusted input first:
+
+```python
+from httk.serve.http import WebhookTransportError, check_callback_url
+
+if len(url) > 2048:
+    raise ValueError("callback URL is too long")
+try:
+    check_callback_url(url)
+except WebhookTransportError:
+    raise ValueError("callback URL is not admissible") from None
+```
+
+A host name that resolves to a rejected address passes admission and is
+refused by the poster at delivery time.
 
 ## Address policy
 

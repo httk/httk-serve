@@ -89,6 +89,8 @@ def create_app(
         authenticator=sessions,
         callback_sender=callback_sender,
         utc_clock=sessions.clock,
+        # The TCK's callback listener is https://localhost:8443, a loopback address.
+        allow_private_callback_addresses=True,
     )
     app = compose_asgi_apps(
         [

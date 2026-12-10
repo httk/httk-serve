@@ -12,7 +12,7 @@ from .accept import (
 from .api import JsonDocument, JsonDocumentFactory, create_file_map_app, json_get_app, jsonld_get_app
 from .apptypes import ResponseHook, ServeApp
 from .fields import is_field_name, is_field_value, validated_headers
-from .identifiers import is_json_encodable_text, urn_uuid, xsd_utc_timestamp
+from .identifiers import is_json_encodable_text, is_visible_ascii_identifier, urn_uuid, xsd_utc_timestamp
 from .limits import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
 from .sessions import (
     ANONYMOUS_SESSION_PROTOCOL,
@@ -27,6 +27,7 @@ from .webhook import (
     PinnedHttpsJsonPoster,
     WebhookSender,
     WebhookTransportError,
+    check_callback_url,
     deliver_with_retries,
     is_public_unicast_address,
     join_url_path,
@@ -51,6 +52,7 @@ __all__ = [
     "WebhookTransportError",
     "best_quality_ignoring_parameterised",
     "best_quality_matching_parameters",
+    "check_callback_url",
     "create_anonymous_session_app",
     "create_file_map_app",
     "deliver_with_retries",
@@ -59,6 +61,7 @@ __all__ = [
     "is_field_value",
     "is_json_encodable_text",
     "is_public_unicast_address",
+    "is_visible_ascii_identifier",
     "join_url_path",
     "json_get_app",
     "jsonld_get_app",

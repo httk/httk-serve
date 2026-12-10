@@ -77,16 +77,16 @@ def _validated_error(response) -> dict[str, JsonValue]:
     return document
 
 
-def _internal_error(type_name: str, provider_pid: str | None = None) -> dict[str, JsonValue]:
-    """The JSON 500 document; process areas carry the route's provider process segment and an empty consumerPid."""
+def _internal_error(type_name: str, *, process: bool = False) -> dict[str, JsonValue]:
+    """The JSON 500 document; in a process area both process identifiers are empty, whatever the route held."""
     document: dict[str, JsonValue] = {
         "@context": [DSP_CONTEXT],
         "@type": type_name,
         "reason": ["internal error"],
         "code": "internal-error",
     }
-    if provider_pid is not None:
-        document |= {"providerPid": provider_pid, "consumerPid": ""}
+    if process:
+        document |= {"providerPid": "", "consumerPid": ""}
     return document
 
 
@@ -590,7 +590,8 @@ def test_consumer_operations_only_reach_the_owners_processes(case: _Case) -> Non
         unknown = empty.client.request(case.method, path, json=body, headers=_bearer(foreign))
         assert refused.status_code == unknown.status_code == 404
         assert _wire(refused) == _wire(unknown)
-        assert _validated_error(refused)["providerPid"] == pid
+        # Neither the route's provider process segment nor the body's identifiers are echoed.
+        assert (_validated_error(refused)["providerPid"], refused.json()["consumerPid"]) == ("", "")
         # The provider refuses another party on its own, without the HTTP gate.
         method = getattr(harness.provider, case.provider_method)
         arguments = (pid,) if body is None else (pid, body)
@@ -714,7 +715,7 @@ def test_scope_rejects_unauthenticated_process_requests_without_the_gate() -> No
     assert _wire(bare) == _wire(gated, ignore=("cache-control",))
     # The creation path declares no 404, so its refusal is an internal error; nothing is created.
     assert request.status_code == 500
-    assert _validated_error(request) == _internal_error("ContractNegotiationError", "")
+    assert _validated_error(request) == _internal_error("ContractNegotiationError", process=True)
     assert request.headers["cache-control"] == "no-store"
     assert list(harness.provider._state._negotiations) == [pid]
 
@@ -758,7 +759,7 @@ def test_verification_with_no_published_dataset_is_an_invalid_agreement() -> Non
         with TestClient(harness.app, base_url=BASE, raise_server_exceptions=False) as client:
             failed = client.post(path, json=verification, headers=_bearer(token))
         assert failed.status_code == 500
-        assert _validated_error(failed) == _internal_error("ContractNegotiationError", pid)
+        assert _validated_error(failed) == _internal_error("ContractNegotiationError", process=True)
         assert failed.headers["cache-control"] == "no-store"
         assert harness.negotiation_state(token, pid) == "AGREED"
 
@@ -1054,11 +1055,11 @@ def _internal_errors(authenticator: _Misbehaving) -> None:
                 headers=_bearer("token"),
             ),
         ]
-    for response, route_pid in zip(responses, (pid, ""), strict=True):
+    for response in responses:
         assert response.status_code == 500, response.text
         assert "www-authenticate" not in response.headers
-        # The body reveals nothing beyond the route's own provider process segment.
-        assert _validated_error(response) == _internal_error("ContractNegotiationError", route_pid)
+        # The body reveals nothing of the request, not even the route's provider process segment.
+        assert _validated_error(response) == _internal_error("ContractNegotiationError", process=True)
         assert response.headers["cache-control"] == "no-store"
     assert list(provider._state._negotiations) == [pid]
 
@@ -1115,12 +1116,17 @@ def test_other_methods_on_a_foreign_process_get_the_uniform_404(method: str) -> 
             assert _wire(refused) == _wire(unknown)
             assert "allow" not in refused.headers
             if method != "HEAD":
-                assert _validated_error(refused)["providerPid"] == pid
+                document = _validated_error(refused)
+                assert (document["providerPid"], document["consumerPid"]) == ("", "")
             owned = harness.client.request(method, path, headers=_bearer(owner))
             if method == "HEAD" and "HEAD" in allowed:
                 assert owned.status_code == 200
                 continue
             assert owned.status_code == 405
+            if method != "HEAD":
+                # The owner's 405 carries its own process's stored identifiers.
+                document = _validated_error(owned)
+                assert (document["providerPid"], document["consumerPid"]) == (pid, "c1")
             assert {item.strip() for item in owned.headers["allow"].split(",")} == allowed
             assert owned.headers["cache-control"] == "no-store"
 
@@ -1210,7 +1216,7 @@ def test_session_endpoint_and_gate_are_route_relative_under_a_root_path() -> Non
         gated = client.get(f"/dsp/2025-1/negotiations/{MISSING}", headers=_bearer(token))
         assert gated.status_code == 404
         assert gated.headers["cache-control"] == "no-store"
-        assert _validated_error(gated)["providerPid"] == MISSING
+        assert _validated_error(gated)["providerPid"] == ""
         challenged = client.get(f"/dsp/2025-1/negotiations/{MISSING}")
         assert challenged.status_code == 401
         assert challenged.headers["www-authenticate"] == _REALM

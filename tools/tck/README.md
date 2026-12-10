@@ -58,9 +58,11 @@ pinned image changes; do not drop scenarios to accommodate failures.
 by `create_data_plane_app` at `/data`), an `AnonymousSessions` authenticator,
 `create_dsp_app(..., endpoints={"session": create_anonymous_session_app(sessions)})`
 at `/dsp`, all composed with `compose_asgi_apps`. Identifiers are
-`https://localhost:8000/...` IRIs. Callbacks use `PinnedHttpsJsonPoster` with
-private addresses allowed; only callbacks to `https://localhost:8443/` are sent,
-and certificate verification stays enabled against this run's certificate.
+`https://localhost:8000/...` IRIs. The provider is created with
+`allow_private_callback_addresses=True`, so it admits the TCK's loopback
+`callbackAddress`, and callbacks use `PinnedHttpsJsonPoster` with private
+addresses allowed; only callbacks to `https://localhost:8443/` are sent, and
+certificate verification stays enabled against this run's certificate.
 
 Before tests start, the fixture issues one anonymous session token from its own
 session issuer (with its default random per-process key) and writes

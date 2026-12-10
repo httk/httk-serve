@@ -31,6 +31,7 @@ from .config import (
     DspPublicationRecord,
 )
 from .data_plane import DATA_PLANE_REALM, create_data_plane_app
+from .limits import DEFAULT_DSP_LIMITS, DspLimits
 from .models import (
     AgreementRecord,
     CatalogueProfile,
@@ -56,6 +57,7 @@ __all__ = [
     "DCAT_AP_MINIMAL_PROFILE",
     "DCAT_MEDIA_TYPE",
     "DCAT_PROFILE",
+    "DEFAULT_DSP_LIMITS",
     "DSP_2025_1_SPECIFICATION",
     "DSP_2025_1_SPECIFICATIONS",
     "DSP_CONTEXT",
@@ -83,6 +85,7 @@ __all__ = [
     "DspCataloguePolicy",
     "DspCatalogueRepresentation",
     "DspDatasetPublication",
+    "DspLimits",
     "DspProtocolError",
     "DspProvider",
     "DspProviderConfig",

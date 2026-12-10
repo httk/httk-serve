@@ -2,12 +2,36 @@
 
 These helpers carry no protocol vocabulary: they normalise a UUID factory
 result to the ``urn:uuid:`` URN form, render a timezone-aware datetime as an
-XSD/RFC 3339 UTC timestamp, and report whether a string is free of lone UTF-16
-surrogate code points. Protocol packages such as :mod:`httk.serve.dsp` consume
-them for on-the-wire message construction.
+XSD/RFC 3339 UTC timestamp, report whether a string is free of lone UTF-16
+surrogate code points, and admit bounded visible-ASCII identifiers from
+untrusted input. Protocol packages such as :mod:`httk.serve.dsp` consume them
+for on-the-wire message construction and request validation.
 """
 
+import re
 from datetime import UTC, datetime
+
+_VISIBLE_ASCII = re.compile(r"[\x21-\x7e]+")
+
+
+def is_visible_ascii_identifier(value: object, max_length: int) -> bool:
+    """Report whether a value is a bounded, non-empty visible-ASCII identifier.
+
+    The rule admits only strings of 1 to ``max_length`` characters drawn from
+    the printable ASCII range ``!`` through ``~``: no whitespace, no control
+    characters and no non-ASCII code points. The length is checked before the
+    content, so an oversized value costs no pattern scan.
+
+    :param value: Untrusted value to test; anything other than a string is refused.
+    :param max_length: Largest admitted length in characters.
+    :return: ``True`` when the value is such an identifier, otherwise ``False``.
+    """
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= max_length
+        and value.isascii()
+        and _VISIBLE_ASCII.fullmatch(value) is not None
+    )
 
 
 def is_json_encodable_text(value: str) -> bool:
@@ -53,4 +77,4 @@ def xsd_utc_timestamp(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-__all__ = ["is_json_encodable_text", "urn_uuid", "xsd_utc_timestamp"]
+__all__ = ["is_json_encodable_text", "is_visible_ascii_identifier", "urn_uuid", "xsd_utc_timestamp"]

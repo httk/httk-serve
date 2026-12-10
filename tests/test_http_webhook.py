@@ -20,6 +20,7 @@ from httk.serve.http.webhook import (
     _ResolvedAddress,
     _usable_addresses,
     _WebhookTarget,
+    check_callback_url,
     deliver_with_retries,
     is_public_unicast_address,
     join_url_path,
@@ -542,6 +543,56 @@ def test_public_url_literals_pass_the_parse_step() -> None:
     assert _parse_callback_url("https://93.184.215.14/cb").hostname == "93.184.215.14"
     assert _parse_callback_url("https://[2606:4700::1111]/cb").host_header == "[2606:4700::1111]"
     assert _parse_callback_url("https://consumer.example/cb").hostname == "consumer.example"
+
+
+_INADMISSIBLE_CALLBACK_URLS = [
+    "http://consumer.example/cb",
+    "https:///cb",
+    "https://user@consumer.example/cb",
+    "https://consumer.example/cb?",
+    "https://consumer.example/cb?x=1",
+    "https://consumer.example/cb#",
+    "https://consumer.example:/cb",
+    "https://consumer.example:",
+    "https://[2606:4700::1111]:/cb",
+    "https://consumer.example:0/cb",
+    "https://consumer.example:65536/cb",
+    "https://consumer.example/a b",
+    "https://consumer.example/\x1b",
+    "https://127.0.0.1/cb",
+    "https://localhost/cb",
+    "https://LocalHost./cb",
+    "https://api.localhost/cb",
+    "https://2130706433/cb",
+    "https://0x7f000001/cb",
+    "https://127.1/cb",
+]
+
+
+@pytest.mark.parametrize("url", _INADMISSIBLE_CALLBACK_URLS)
+def test_check_callback_url_refuses_inadmissible_urls_with_fixed_text(url: str) -> None:
+    """Each refusal is a ``WebhookTransportError`` whose detail never repeats the URL."""
+    with pytest.raises(WebhookTransportError) as refusal:
+        check_callback_url(url)
+    assert url not in refusal.value.detail and "consumer" not in refusal.value.detail
+
+
+def test_check_callback_url_admits_public_urls_and_private_ones_only_when_allowed() -> None:
+    """Public names and literals pass without resolution; the local policy is skipped on request."""
+    for url in ("https://consumer.example/cb", "https://93.184.215.14:8443/cb", "https://1e100.example"):
+        assert check_callback_url(url) is None
+    for url in ("https://localhost:8443", "https://127.0.0.1/cb", "https://2130706433/cb"):
+        check_callback_url(url, allow_private_addresses=True)
+    for url in ("https://consumer.example:/cb", "https://consumer.example/cb?"):
+        with pytest.raises(WebhookTransportError):
+            check_callback_url(url, allow_private_addresses=True)
+
+
+def test_the_poster_parse_refuses_an_empty_port_and_empty_delimiters() -> None:
+    """The delivery-time parse shares the admission rules for ambiguous URL syntax."""
+    for url in ("https://consumer.example:/cb", "https://consumer.example/cb?", "https://consumer.example/cb#"):
+        with pytest.raises(WebhookTransportError):
+            _parse_callback_url(url)
 
 
 def test_resolved_answers_are_checked_against_the_table() -> None:

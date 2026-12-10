@@ -28,8 +28,14 @@ from httk.serve import ASGIAppMount, compose_asgi_apps
 from httk.serve.dsp import DspProvider, DspPublicationRecord, create_dsp_app
 
 
-def _check_error(response, status: int, type_name: str, code: str) -> dict[str, object]:
-    """Assert a DSP JSON error and the area's caching rule; return the document."""
+def _check_error(
+    response, status: int, type_name: str, code: str, process: tuple[str, str] = ("", "")
+) -> dict[str, object]:
+    """Assert a DSP JSON error and the area's caching rule; return the document.
+
+    A process-area document carries ``process``, the stored identifiers of the
+    party's own addressed process, or empty ones.
+    """
     assert response.status_code == status, response.text
     document = _validated_error(response)
     assert document["@type"] == type_name
@@ -37,7 +43,7 @@ def _check_error(response, status: int, type_name: str, code: str) -> dict[str, 
     if type_name == "CatalogError":
         assert "cache-control" not in response.headers
     else:
-        assert document["consumerPid"] == ""
+        assert (document["providerPid"], document["consumerPid"]) == process
         assert response.headers["cache-control"] == "no-store"
     return document
 
@@ -102,10 +108,10 @@ def test_unknown_paths_and_methods_answer_dsp_json_errors(mode: str) -> None:
             for method, path, headers, status, type_name, allow in checks:
                 response = client.request(method, prefix + path, headers=headers)
                 code = "not-found" if status == 404 else "method-not-allowed"
-                document = _check_error(response, status, type_name, code)
-                if type_name != "CatalogError":
-                    # Only the route's own provider process segment is carried, "" on a creation path.
-                    assert document["providerPid"] == (pid if f"/{pid}" in path else ""), (method, path)
+                # Only a 405 for the owner's own process carries its stored identifiers; nothing
+                # else carries any, and none is ever taken from the route.
+                process = (pid, "c1") if status == 405 and f"/{pid}" in path else ("", "")
+                _check_error(response, status, type_name, code, process)
                 assert response.headers.get("allow") == allow, (method, path)
                 assert "location" not in response.headers
             # For the owner, an unrouted path under its process is the same 404 a foreign party gets.
@@ -187,7 +193,7 @@ def test_gate_failures_answer_the_json_500(caplog: pytest.LogCaptureFixture) -> 
     ):
         response = client.get(f"/dsp/2025-1/transfers/{MISSING}", headers=_bearer("token"))
     assert response.status_code == 500
-    assert _validated_error(response) == _internal_error("TransferError", MISSING)
+    assert _validated_error(response) == _internal_error("TransferError", process=True)
     assert response.headers["cache-control"] == "no-store"
     assert "malformed" not in response.text
     assert [record for record in caplog.records if record.name.startswith("httk.serve.dsp")] == []
