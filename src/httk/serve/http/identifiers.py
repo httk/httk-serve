@@ -16,7 +16,13 @@ def is_json_encodable_text(value: str) -> bool:
     :param value: String to test for lone surrogate code points.
     :return: ``False`` when the string contains a lone surrogate, otherwise ``True``.
     """
-    return not any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+    if value.isascii():
+        return True
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def urn_uuid(value: object) -> str:

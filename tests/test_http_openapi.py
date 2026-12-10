@@ -228,7 +228,7 @@ def test_openapi_app_adapts_invalid_request_and_supports_bodyless_and_path_conve
         deleted = client.get("/files/a/nested/file")
         invalid_response = client.post("/items/one", json={"value": "yes"})
     assert invalid.status_code == 400
-    assert "document does not satisfy" in invalid.json()["detail"]
+    assert invalid.json()["detail"] == "a member has the wrong type"
     assert deleted.status_code == 204
     assert deleted.headers["x-deleted"] == "a/nested/file"
     assert invalid_response.status_code == 500
@@ -455,3 +455,50 @@ def test_request_headers_keep_raw_arrival_order_and_absent_names_absent() -> Non
     assert dict(headers) == {"x-odd": "1, 2", "accept": "a"}
     assert list(headers) == ["x-odd", "accept"]
     assert "x-trace" not in headers
+
+
+def test_only_response_validation_carries_the_full_schema_diagnostic() -> None:
+    """A contract error for a response names the failing member; a request error carries no document data."""
+    seen: list[OpenAPIRequestError] = []
+
+    def record(error: OpenAPIRequestError) -> OpenAPIResponse:
+        seen.append(error)
+        return error_response(error)
+
+    app = create_openapi_app(
+        document(),
+        {
+            "item": lambda item, body: OpenAPIResponse(
+                200, {"path": item, "query": "", "header": "", "value": 7}, media_type="application/json"
+            ),
+            "delete": lambda path: OpenAPIResponse(204),
+        },
+        schemas=OpenAPISchemaRegistry(SCHEMAS),
+        request_error_handler=record,
+    )
+    with TestClient(app) as client:
+        with pytest.raises(OpenAPIContractError) as contract_error:
+            client.post("/items/one", json={"value": "yes"})
+        assert "7 is not of type 'string' at $.value" in str(contract_error.value)
+        cause = contract_error.value.__cause__
+        assert isinstance(cause, OpenAPISchemaError)
+        assert cause.diagnostic == "7 is not of type 'string' at $.value"
+
+        marker = "MARKER-not-a-string"
+        response = client.post("/items/one", json={"value": [marker], marker: marker})
+    assert response.status_code == 400
+    [error] = seen
+    assert marker not in error.detail and marker not in str(error)
+    schema_error = error.__context__
+    assert isinstance(schema_error, OpenAPISchemaError) and error.__suppress_context__
+    assert schema_error.diagnostic is None
+    assert marker not in repr(vars(schema_error)) and marker not in str(schema_error)
+    assert schema_error.__cause__ is None and schema_error.__context__ is None
+    assert error.detail in {"a member has the wrong type", "the document contains an unexpected member"}
+
+    registry = OpenAPISchemaRegistry(SCHEMAS)
+    with pytest.raises(OpenAPISchemaError) as plain:
+        registry.validate("https://example.test/request", {"value": [marker]})
+    assert plain.value.diagnostic is None
+    assert marker not in str(plain.value)
+    assert plain.value.__cause__ is None and plain.value.__context__ is None

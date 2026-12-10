@@ -18,7 +18,9 @@ required, so traversal declarations are rejected. Starlette `FileResponse`
 provides GET/HEAD, ranges, ETag, modification time, content length, conditional
 responses, and normal MIME inference. A new response is built for each request:
 replaced files and current metadata are visible immediately, while missing
-files return 404.
+files return 404. Other paths, including trailing-slash variants (which are not
+redirected) and paths holding a control character, answer a fixed plain-text
+`404`; see {doc}`untrusted_input`.
 
 The helper has no DSP metadata or access-control behavior. Mount it alongside
 a DSP application when the publication declarations and file paths have been

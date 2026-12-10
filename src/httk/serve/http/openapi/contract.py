@@ -79,15 +79,18 @@ class OpenAPIContract:
         known = sorted(operation.operation_id for operation in self.operations)
         raise OpenAPIContractError(f"unknown OpenAPI operation id: {operation_id} (known: {known})")
 
-    def validate(self, schema_id: str, document: Any) -> None:
+    def validate(self, schema_id: str, document: Any, *, diagnostic: bool = False) -> None:
         """Validate a JSON-compatible value against a bundled schema.
 
         :param schema_id: Schema ``$id``.
         :param document: JSON-compatible value to validate.
+        :param diagnostic: Whether a failure carries the full validator
+            diagnostic, which quotes the document; see
+            :meth:`httk.serve.http.openapi.OpenAPISchemaRegistry.validate`.
         :raises httk.serve.http.openapi.OpenAPISchemaError: If the schema is
             unavailable or validation fails.
         """
-        self.schemas.validate(schema_id, document)
+        self.schemas.validate(schema_id, document, diagnostic=diagnostic)
 
 
 @cache

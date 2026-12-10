@@ -3,20 +3,43 @@
 import hashlib
 import inspect
 import json
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
-from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
 
+from ._routing import _guarded_starlette
 from .accept import best_quality_matching_parameters, parse_accept, parse_media_type
 from .apptypes import ServeApp
-from .fields import _combined_fields
+from .fields import _combined_fields, validated_headers
 
 type JsonDocument = Mapping[str, object]
 type JsonDocumentFactory = Callable[[], JsonDocument | Awaitable[JsonDocument]]
+
+_HEADER_TEXT = re.compile(r"[\t\x20-\x7e]+")
+"""Visible ASCII, space and horizontal tab: an operator-configured header value."""
+
+_PROFILE_IRI = re.compile(r"[\x21-\x7e]+")
+"""A profile IRI placed between ``<`` and ``>``: visible ASCII without ``<``, ``>`` or ``"``."""
+
+
+def _operator_header(setting: str, name: str, value: str) -> None:
+    """Validate one operator-configured response header at construction.
+
+    :param setting: Constructor argument name used in the error message.
+    :param name: Response header name.
+    :param value: Response header value.
+    :raises ValueError: If the value is not a non-empty single-line field value of visible ASCII.
+    """
+    try:
+        validated_headers(((name, value),))
+    except ValueError as error:
+        raise ValueError(f"{setting} must be a non-empty single-line header value") from error
+    if _HEADER_TEXT.fullmatch(value) is None:
+        raise ValueError(f"{setting} must contain only visible ASCII, spaces and tabs")
 
 
 def _canonical_get_path(path: object) -> str:
@@ -66,19 +89,34 @@ def json_get_app(
 ) -> ServeApp:
     """Create a lightweight application serving one live JSON document.
 
+    Every response header is built from these settings and the served
+    document, never from the request. Requests that reach no route get
+    Starlette's plain-text ``404``/``405``, an unacceptable ``Accept`` the
+    fixed plain-text ``406``, trailing-slash variants of the route are not
+    redirected, and a decoded path holding a C0 control character or DEL
+    answers the plain ``404`` before routing.
+
     :param document: JSON mapping or live zero-argument document factory.
     :param path: Canonical root-relative route, normally ``/`` for mounting.
     :param media_type: JSON response media type, including optional parameters.
     :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
     :param cache_control: Optional ``Cache-Control`` response value.
     :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
-    :param debug: Whether Starlette debug responses are enabled.
+    :param debug: Whether Starlette debug responses are enabled. Starlette's
+        debug error page renders request headers, bodies and frame locals, so
+        it must never be enabled on a reachable deployment.
     :return: A mountable application serving the declared JSON resource.
+    :raises TypeError: If ``document`` is neither a mapping nor a callable.
+    :raises ValueError: If ``path`` is not canonical, ``media_type`` is not a
+        JSON media type, or a header setting is not a valid single-line
+        visible-ASCII header value (``profile`` also without spaces, ``<``,
+        ``>`` or ``"``).
     """
     route_path = _canonical_get_path(path)
     if not isinstance(document, Mapping) and not callable(document):
         raise TypeError("document must be a mapping or zero-argument document factory")
     parse_media_type(media_type)
+    _operator_header("media_type", "Content-Type", media_type)
     for name, value in (
         ("profile", profile),
         ("cache_control", cache_control),
@@ -86,6 +124,14 @@ def json_get_app(
     ):
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise ValueError(f"{name} must be a non-empty string or None")
+    if profile is not None:
+        if _PROFILE_IRI.fullmatch(profile) is None or any(character in profile for character in '<>"'):
+            raise ValueError('profile must be an IRI of visible ASCII without spaces, "<", ">" or \'"\'')
+        _operator_header("profile", "Link", f'<{profile}>; rel="profile"')
+    if cache_control is not None:
+        _operator_header("cache_control", "Cache-Control", cache_control)
+    if cors_allow_origin is not None:
+        _operator_header("cors_allow_origin", "Access-Control-Allow-Origin", cors_allow_origin)
 
     async def json_document(request: Request) -> Response:
         if not _accepts_media_type(_combined(request, "accept"), media_type):
@@ -111,7 +157,7 @@ def json_get_app(
             return Response(status_code=304, headers=headers)
         return Response(content, media_type=media_type, headers=headers)
 
-    app = Starlette(debug=debug, routes=[Route(route_path, json_document, methods=["GET"])])
+    app = _guarded_starlette(debug=debug, routes=[Route(route_path, json_document, methods=["GET"])])
     app.state.json_document = document
     return app
 
@@ -134,8 +180,12 @@ def jsonld_get_app(
     :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
     :param cache_control: Optional ``Cache-Control`` response value.
     :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
-    :param debug: Whether Starlette debug responses are enabled.
+    :param debug: Whether Starlette debug responses are enabled. Starlette's
+        debug error page renders request headers, bodies and frame locals, so
+        it must never be enabled on a reachable deployment.
     :return: A mountable application serving the declared JSON-LD resource.
+    :raises ValueError: If ``media_type`` is not ``application/ld+json`` or
+        :func:`json_get_app` rejects a setting.
     """
     _major, minor, _parameters = parse_media_type(media_type)
     if minor != "ld+json":
@@ -154,9 +204,18 @@ def jsonld_get_app(
 def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False) -> ServeApp:
     """Create an application exposing only explicitly mapped files.
 
+    A request for any other path, or for a mapped file that no longer exists,
+    gets the plain-text ``404``; a method other than ``GET`` the plain ``405``.
+    Trailing-slash variants are not redirected, and a decoded path holding a
+    C0 control character or DEL answers the plain ``404`` before routing.
+
     :param files: Root-relative URL paths mapped to filesystem paths.
-    :param debug: Whether Starlette debug responses are enabled.
+    :param debug: Whether Starlette debug responses are enabled. Starlette's
+        debug error page renders request headers, bodies and frame locals, so
+        it must never be enabled on a reachable deployment.
     :return: A mountable application serving the declared files.
+    :raises TypeError: If ``files`` is not a mapping or a value is not a path.
+    :raises ValueError: If a URL path is not canonical or is repeated.
     """
     if not isinstance(files, Mapping):
         raise TypeError("files must be a mapping of URL paths to filesystem paths")
@@ -188,7 +247,7 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
         mapped_file.__name__ = f"mapped_file_{len(routes)}"
         routes.append(Route(url_path, mapped_file, methods=["GET"]))
         seen.add(url_path)
-    return Starlette(debug=debug, routes=routes)
+    return _guarded_starlette(debug=debug, routes=routes)
 
 
 __all__ = [

@@ -1,0 +1,97 @@
+"""Private routing guards shared by the httk-serve application constructors."""
+
+import re
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import BaseRoute, Match, Mount, Router
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
+"""A C0 control character (U+0000 to U+001F) or DEL (U+007F)."""
+
+
+class _RejectControlCharacters:
+    """Answer a fixed plain ``404`` for an HTTP path holding a C0 control character or DEL.
+
+    Starlette route patterns end in ``$``, which also matches before a final
+    newline, so a decoded path such as ``/item%0A`` could otherwise reach a
+    route under a name that is not the route's. The check covers the decoded
+    ``path`` and ``root_path`` of every ``http`` scope before routing; the
+    response carries no request value.
+
+    A composing application passes its ``router`` and a ``delegate`` predicate:
+    a path whose first full match is a :class:`~starlette.routing.Mount` of an
+    application the predicate accepts, one that applies this guard itself, is
+    passed on, so that application answers in its own error style.
+
+    :param app: Downstream ASGI application.
+    :param router: The router whose mounts may answer for themselves.
+    :param delegate: Whether a mounted application applies the guard itself.
+    """
+
+    def __init__(
+        self, app: ASGIApp, router: Router | None = None, delegate: Callable[[ASGIApp], bool] | None = None
+    ) -> None:
+        self.app = app
+        self.router = router
+        self.delegate = delegate
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            root_path = scope.get("root_path", "")
+            if (
+                not isinstance(path, str)
+                or not isinstance(root_path, str)
+                or _CONTROL_CHARACTER.search(path)
+                or _CONTROL_CHARACTER.search(root_path)
+            ) and not self._delegated(scope):
+                await PlainTextResponse("Not Found", status_code=404)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+    def _delegated(self, scope: Scope) -> bool:
+        """Report whether the router would hand ``scope`` to a mount that guards itself."""
+        if self.router is None or self.delegate is None:
+            return False
+        for route in self.router.routes:
+            match, _child_scope = route.matches(scope)
+            if match is Match.FULL:
+                return isinstance(route, Mount) and self.delegate(route.app)
+        return False
+
+
+def _applies_guard(app: object) -> bool:
+    """Report whether an application was built with the shared control-character guard."""
+    return isinstance(app, Starlette) and any(
+        middleware.cls is _RejectControlCharacters for middleware in app.user_middleware
+    )
+
+
+def _guarded_starlette(
+    *,
+    routes: Sequence[BaseRoute],
+    debug: bool = False,
+    lifespan: Callable[[Starlette], Any] | None = None,
+    delegate: Callable[[ASGIApp], bool] | None = None,
+) -> Starlette:
+    """Construct a Starlette application with the shared routing guards.
+
+    Trailing-slash redirects are disabled, because Starlette builds their
+    ``Location`` from the request's ``Host`` header, and the control-character
+    guard is the first user middleware; middleware added later wraps it.
+
+    :param routes: The application's routes.
+    :param debug: Whether Starlette debug responses are enabled.
+    :param lifespan: Optional Starlette lifespan callable.
+    :param delegate: For a composing application, whether a mounted
+        application applies the guard itself and may answer for its paths.
+    :return: The guarded application.
+    """
+    app = Starlette(debug=debug, routes=routes, lifespan=lifespan)
+    app.router.redirect_slashes = False
+    app.add_middleware(_RejectControlCharacters, router=app.router, delegate=delegate)
+    return app

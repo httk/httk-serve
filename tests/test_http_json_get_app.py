@@ -134,3 +134,23 @@ def test_repeated_accept_and_if_none_match_lines_are_combined() -> None:
     assert accepted.status_code == 200
     assert cached.status_code == 304
     assert empty.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"cache_control": "public\r\nX-Injected: 1"}, "cache_control"),
+        ({"cache_control": "max-age=\x0060"}, "cache_control"),
+        ({"cors_allow_origin": "https://example.test\n"}, "cors_allow_origin"),
+        ({"cors_allow_origin": "https://exämple.test"}, "cors_allow_origin"),
+        ({"profile": "https://example.test/a>; rel=next, <https://evil.example"}, "profile"),
+        ({"profile": "https://example.test/a b"}, "profile"),
+        ({"profile": 'https://example.test/"a'}, "profile"),
+        ({"profile": "https://example.test/\r\n"}, "profile"),
+        ({"media_type": 'application/json; profile="a\r\nX-Injected: 1"'}, "media_type"),
+    ],
+)
+def test_operator_header_settings_are_validated_at_construction(settings: dict[str, str], message: str) -> None:
+    """Header settings must be single-line visible ASCII, and the profile a bare IRI."""
+    with pytest.raises(ValueError, match=message):
+        json_get_app({"a": 1}, **settings)  # type: ignore[arg-type]

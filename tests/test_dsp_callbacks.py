@@ -41,6 +41,13 @@ def request() -> dict[str, object]:
     }
 
 
+class _Transport:
+    """Offer the abort used when an exchange fails before completing."""
+
+    def abort(self) -> None:
+        """Simulate an immediate connection abort."""
+
+
 def test_callback_url_joins_trailing_slash_bases_once() -> None:
     """Callback paths are stable for bases with and without a trailing slash."""
     assert callback_url("https://consumer.example/callback", "/negotiations/c/offers") == (
@@ -86,6 +93,8 @@ def test_default_sender_dials_the_validated_address_with_original_tls_and_host()
 
     class Writer:
         """Capture the request emitted by a pinned test connector."""
+
+        transport = _Transport()
 
         def __init__(self) -> None:
             """Create an empty request capture."""
@@ -151,6 +160,8 @@ def test_default_sender_caps_resolution_and_ignores_proxy_environment(monkeypatc
 
     class Writer:
         """Provide a successful empty response writer for the callback transport seam."""
+
+        transport = _Transport()
 
         def write(self, _data: bytes) -> None:
             """Accept one request payload.
@@ -226,6 +237,8 @@ def test_default_sender_only_falls_back_before_a_request_is_sent() -> None:
     class Writer:
         """Offer the minimal stream-writer API used by the sender."""
 
+        transport = _Transport()
+
         def write(self, _data: bytes) -> None:
             """Accept the one request."""
 
@@ -272,6 +285,8 @@ def test_default_sender_falls_back_after_connection_establishment_fails() -> Non
 
     class Writer:
         """Offer the minimal stream-writer API used by the sender."""
+
+        transport = _Transport()
 
         def write(self, _data: bytes) -> None:
             """Accept the one request."""

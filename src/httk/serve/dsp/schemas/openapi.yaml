@@ -75,6 +75,12 @@ paths:
             application/json:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/catalog/catalog-error-schema.json
+        '413':
+          description: The request body exceeds the provider's size limit.
+          content:
+            application/json:
+              schema:
+                $ref: https://w3id.org/dspace/2025/1/catalog/catalog-error-schema.json
   /2025-1/catalog/datasets/{id}:
     get:
       operationId: dataset_request
@@ -128,6 +134,7 @@ paths:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-schema.json
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '413': {$ref: '#/components/responses/NegotiationTooLarge'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '502':
           $ref: '#/components/responses/NegotiationError'
@@ -141,6 +148,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '413': {$ref: '#/components/responses/NegotiationTooLarge'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/events:
@@ -157,6 +165,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '413': {$ref: '#/components/responses/NegotiationTooLarge'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/agreement/verification:
@@ -173,6 +182,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '413': {$ref: '#/components/responses/NegotiationTooLarge'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
         '502': {$ref: '#/components/responses/NegotiationError'}
@@ -190,6 +200,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
+        '413': {$ref: '#/components/responses/NegotiationTooLarge'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/transfers/{providerPid}:
@@ -224,6 +235,7 @@ paths:
               schema:
                 $ref: https://w3id.org/dspace/2025/1/transfer/transfer-process-schema.json
         '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '413': {$ref: '#/components/responses/TransferTooLarge'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
         '502': {$ref: '#/components/responses/TransferError'}
@@ -241,6 +253,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '413': {$ref: '#/components/responses/TransferTooLarge'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/suspension:
@@ -257,6 +270,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '413': {$ref: '#/components/responses/TransferTooLarge'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/completion:
@@ -273,6 +287,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '413': {$ref: '#/components/responses/TransferTooLarge'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/termination:
@@ -289,6 +304,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
+        '413': {$ref: '#/components/responses/TransferTooLarge'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
 components:
@@ -331,6 +347,12 @@ components:
         application/json:
           schema:
             $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
+    NegotiationTooLarge:
+      description: The request body exceeds the provider's size limit.
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
     NegotiationUnauthenticated:
       description: >-
         No party authenticated: a missing, foreign-scheme, invalid or expired authorization. The RFC 6750 challenge
@@ -349,6 +371,12 @@ components:
       headers:
         WWW-Authenticate:
           $ref: '#/components/headers/WWWAuthenticateOnInvalidRequest'
+      content:
+        application/json:
+          schema:
+            $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
+    TransferTooLarge:
+      description: The request body exceeds the provider's size limit.
       content:
         application/json:
           schema:

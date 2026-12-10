@@ -100,19 +100,25 @@ def _error_kind(operation_id: str) -> ErrorKind:
     return "catalog"
 
 
-def _schema_error(operation_id: str, detail: str, path: Mapping[str, str], body: object) -> DspProtocolError:
-    """Convert adapter validation errors into official protocol error objects."""
+def _schema_error(
+    operation_id: str, detail: str, path: Mapping[str, str], body: object, status: int = 400
+) -> DspProtocolError:
+    """Convert adapter validation errors into official protocol error objects.
+
+    The adapter's status is ``413`` for a body over its size limit and ``400``
+    otherwise; both are declared on every operation with a request body.
+    """
     mapping = body if isinstance(body, Mapping) else {}
     provider_pid = path.get("providerPid") or mapping.get("providerPid")
     consumer_pid = mapping.get("consumerPid")
-    return DspProtocolError(
-        _error_kind(operation_id),
-        400,
-        detail,
-        code="invalid-message",
-        provider_pid=provider_pid if isinstance(provider_pid, str) else None,
-        consumer_pid=consumer_pid if isinstance(consumer_pid, str) else None,
-    )
+    kind = _error_kind(operation_id)
+    correlation = {
+        "provider_pid": provider_pid if isinstance(provider_pid, str) else None,
+        "consumer_pid": consumer_pid if isinstance(consumer_pid, str) else None,
+    }
+    if status == 413:
+        return DspProtocolError(kind, 413, detail, code="invalid-message", **correlation)
+    return DspProtocolError(kind, 400, detail, code="invalid-message", **correlation)
 
 
 def _complete_error_document(error: DspProtocolError, path: Mapping[str, str], body: object) -> dict[str, Any]:
@@ -160,7 +166,7 @@ async def _scope(provider: DspProvider, request: OpenAPIRequest):
 def _request_error(error: OpenAPIRequestError) -> OpenAPIResponse:
     """Convert neutral request failures to DSP's schema-validated error response."""
     protocol_error = _schema_error(
-        error.operation.operation_id, error.detail, error.request.path_params, error.request.body
+        error.operation.operation_id, error.detail, error.request.path_params, error.request.body, error.status
     )
     return _protocol_error(protocol_error, error.request)
 

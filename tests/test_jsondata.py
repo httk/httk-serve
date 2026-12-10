@@ -85,3 +85,51 @@ def test_dsp_models_reexports_the_same_freeze_json() -> None:
     """The DSP models re-export is the object defined in httk.serve.jsondata."""
     assert dsp_models.freeze_json is jsondata.freeze_json
     assert dsp_models.thaw_json is jsondata.thaw_json
+
+
+def test_freeze_and_thaw_do_not_recurse_on_deep_values() -> None:
+    """Depth 100 000 neither exhausts the stack nor changes the value."""
+    depth = 100_000
+    source: list[object] = []
+    current = source
+    for _level in range(depth):
+        child: list[object] = []
+        current.append({"k": child, "n": 1.5})
+        current = child
+    frozen = freeze_json(source)
+    thawed = thaw_json(frozen)
+    for _level in range(depth):
+        assert isinstance(frozen, tuple) and isinstance(thawed, list)
+        frozen_entry, thawed_entry = frozen[0], thawed[0]
+        assert isinstance(frozen_entry, MappingProxyType) and isinstance(thawed_entry, dict)
+        assert frozen_entry["n"] == thawed_entry["n"] == 1.5
+        frozen, thawed = frozen_entry["k"], thawed_entry["k"]
+    assert frozen == () and thawed == []
+
+
+def test_freeze_preserves_order_types_and_first_error() -> None:
+    """Iterative freezing keeps key order, converts every level, and reports errors depth-first."""
+    frozen = freeze_json({"b": [1, (2, {"z": None, "a": True})], "a": "x"})
+    assert isinstance(frozen, MappingProxyType)
+    assert list(frozen) == ["b", "a"]
+    assert frozen == {"b": (1, (2, {"z": None, "a": True})), "a": "x"}
+    with pytest.raises(TypeError, match="keys must be strings"):
+        freeze_json({"a": [{"ok": 1}, {2: "bad"}], "b": {3}})
+    with pytest.raises(ValueError, match="must be finite"):
+        freeze_json([[1.0], [float("nan")], object()])
+    assert thaw_json([1, (2,)]) == [1, (2,)]  # type: ignore[arg-type]  # a list is a scalar to thaw
+
+
+def test_freeze_and_thaw_reject_self_containing_values() -> None:
+    """A container that contains itself is refused instead of looping."""
+    looped: list[object] = []
+    looped.append([looped])
+    with pytest.raises(ValueError, match="contain themselves"):
+        freeze_json(looped)
+    mapping: dict[str, object] = {}
+    proxy = MappingProxyType(mapping)
+    mapping["self"] = proxy
+    with pytest.raises(ValueError, match="contain themselves"):
+        thaw_json(proxy)  # type: ignore[arg-type]
+    shared = [1]
+    assert freeze_json([shared, shared]) == ((1,), (1,))

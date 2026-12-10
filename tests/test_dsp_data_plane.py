@@ -818,7 +818,6 @@ def test_the_data_plane_answers_as_an_rfc6750_protected_resource(harness: DataHa
         (DATA_PATH, [("Authorization", f"Bearer {credential}x")], DENIED),
         ("/data/unknown.parquet", [("Authorization", f"Bearer {credential}")], DENIED),
         ("/data/", [("Authorization", f"Bearer {credential}")], DENIED),
-        ("/data/secret.parquet%0A", [("Authorization", f"Bearer {credential}")], DENIED),
         ("/data/unknown.parquet", [], required),
     ]
     for path, headers, (status, challenge) in cases:
@@ -826,6 +825,10 @@ def test_the_data_plane_answers_as_an_rfc6750_protected_resource(harness: DataHa
         assert (response.status_code, response.headers.get("www-authenticate")) == (status, challenge), path
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["error"]
+    # A control character never reaches the data plane: the composing parent answers its fixed 404.
+    response = harness.client.get("/data/secret.parquet%0A", headers={"Authorization": f"Bearer {credential}"})
+    assert (response.status_code, response.text) == (404, "Not Found")
+    assert "www-authenticate" not in response.headers
     # A credential that grants nothing here looks the same on a known and an unknown path.
     wrong = "x" * 43
     assert _wire(harness.pull(wrong)) == _wire(harness.pull(wrong, "/data/unknown.parquet"))

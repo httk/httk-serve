@@ -9,6 +9,8 @@ from starlette.applications import Starlette
 from starlette.routing import BaseRoute, Mount
 from starlette.types import Receive, Scope, Send
 
+from .http._routing import _applies_guard, _guarded_starlette
+
 
 def _validate_mount_path(path: object) -> str:
     """Validate and return a canonical absolute mount path."""
@@ -111,6 +113,14 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
     startup unwinds children that already started. The returned parent owns
     lifespan coordination but not application configuration or data.
 
+    A request matching no mount gets Starlette's plain-text ``404``, and a
+    mount path without its trailing slash is not redirected (Starlette would
+    build the ``Location`` from the request's ``Host``). A decoded path holding
+    a C0 control character or DEL answers the plain ``404`` before routing,
+    unless it routes to a child built by an *httk-serve* constructor that
+    applies the same guard, which then answers in its own error style; no
+    other child ever sees such a path.
+
     :param mounts: Service mounts with paths other than ``/``.
     :param root: Optional ``ASGIAppMount`` at ``/`` used as the fallback route.
     :return: Parent Starlette application containing the requested mounts.
@@ -138,4 +148,9 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
                 await stack.enter_async_context(child.lifespan())
             yield
 
-    return Starlette(routes=routes, lifespan=lifespan)
+    return _guarded_starlette(routes=routes, lifespan=lifespan, delegate=_mounted_guarded_child)
+
+
+def _mounted_guarded_child(app: object) -> bool:
+    """Report whether a mount serves a child that applies the control-character guard itself."""
+    return isinstance(app, _MountedChild) and _applies_guard(app.app)

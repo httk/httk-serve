@@ -162,6 +162,28 @@ it returns.
 
 ## Errors
 
+Request failures the adapter detects reach `request_error_handler` as an
+`OpenAPIRequestError`. Its `detail` is fixed server text that never contains a
+request value, so it may be placed in a response, and its `status` is the
+status to answer with: `413` for a body over the `request_body_bytes` limit,
+`400` otherwise. Declare both on operations with a request body. Body limits,
+strict JSON parsing and the no-echo rule are described in {doc}`untrusted_input`.
+A status the operation does not declare is never answered: the adapter raises
+`OpenAPIContractError`, as for any other undeclared response.
+
+A handler response that fails its declared schema raises `OpenAPIContractError`
+with the full validator diagnostic (the failing value and its JSON path), for
+the server's log; the client gets the server's plain `500`. Request
+validation never computes that diagnostic. `OpenAPISchemaRegistry.validate`
+and `contract.validate` give it only when called with `diagnostic=True`, which
+is meant for documents the server produced.
+
+Requests that reach no operation get Starlette's plain-text `404` or `405`;
+trailing-slash variants of routes are not redirected, and a path holding a
+control character answers the plain `404` before routing. `debug=True` renders
+Starlette's debug page, which shows request headers, bodies and frame locals;
+never enable it on a reachable deployment.
+
 Use `exception_handlers` only for deliberate protocol exception types, such as a
 protocol's declared error object. Unexpected handler exceptions are left to the
 underlying server; the adapter does not mask programmer errors. `path_converters`

@@ -1,0 +1,99 @@
+# Untrusted requests: limits and no echo
+
+The applications built by `create_openapi_app`, `json_get_app`,
+`jsonld_get_app`, `create_file_map_app` and `compose_asgi_apps` treat every
+request as untrusted. They bound what a client can make them buffer or walk,
+and they never send any part of a request back.
+
+## Limits
+
+`create_openapi_app` takes one optional `limits=` mapping, an `HttpLimits`.
+Every key is optional; omitted keys keep their defaults, which are generous
+for legitimate traffic:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `request_body_bytes` | 16 MiB (16 777 216) | largest accepted request body; a larger one answers `413` |
+| `json_depth` | 256 | deepest accepted nesting of JSON arrays and objects; a top-level object or array is depth 1 |
+
+```python
+from httk.serve.http.openapi import create_openapi_app
+
+app = create_openapi_app(
+    contract,
+    operations,
+    request_error_handler=handle_request_error,
+    limits={"request_body_bytes": 1024 * 1024, "json_depth": 64},
+)
+```
+
+`resolve_limits(limits, defaults)` merges a partial mapping onto its defaults
+(`DEFAULT_HTTP_LIMITS` here) and returns a read-only mapping. An unknown key
+or a non-positive value is a `ValueError`; a value that is not an `int`,
+including `True` and `False`, is a `TypeError`. It is generic over the key set,
+so a protocol package can define a larger structure whose defaults include
+these keys and resolve it the same way.
+
+The adapter reads a request body only for an operation that declares one. A
+`Content-Length` must be decimal digits only (`400` otherwise) and within
+`request_body_bytes` (`413` otherwise) before anything is read; the body is
+then counted chunk by chunk, so a chunked body without `Content-Length` is
+bounded too, and a client that disconnects mid-body gets a `400`. The body
+must be strict UTF-8 JSON: no `NaN` or `Infinity` literals, no number that
+overflows to infinity (such as `1e400`), no lone surrogate in any string or
+object key, and no nesting deeper than `json_depth`, which also covers
+documents too deep for Python's parser. Each failure reaches the
+`request_error_handler` as an `OpenAPIRequestError` whose `status` is `413`
+for an oversized body and `400` otherwise; the handler should answer with that
+status, and the contract should declare it.
+
+The checks after parsing cost a fraction of the parse itself: the nesting
+walk runs once per array or object, and the surrogate check runs only when
+the text holds a `\uD800`-`\uDFFF` escape, since strict UTF-8 decoding
+already rejects encoded surrogates. Measured on one CPU core with Python
+3.12, the slowest documents found take about 0.4 s per MiB to parse and check
+(16 MiB arrays of 250-deep nested arrays, about 6.5 s, of which 3.5 s is
+`json.loads`); arrays of empty objects or of numbers take 0.05 to 0.1 s per
+MiB and string-heavy documents less. The default limit is generous for
+legitimate traffic, not cheap for hostile traffic: a protocol package should
+set `request_body_bytes` to what its messages actually need.
+
+## No echo
+
+No response contains a value taken from the request (path, query, headers or
+body), not even escaped. A crafted link must not make the server's response
+carry text an attacker chose, which a reader would attribute to the server's
+operator.
+
+- The `detail` of every adapter-generated `OpenAPIRequestError` is fixed
+  server text. It may name a parameter as the contract declares it, but never
+  a value; such a parameter name comes from the operator's contract, not from
+  the request. A JSON Schema mismatch is described only by the class of the failed
+  keyword ("a required member is missing", "a member has the wrong type",
+  "the document contains an unexpected member", "a member has an unsupported
+  value", "a member has an invalid format", "a member is out of range", or
+  "the request document does not match the contract"); the instance, its
+  location and property names are never used. A `request_error_handler` that
+  places `detail` in its response therefore stays echo-free.
+- The `404`, `405`, `406` and `500` answers the applications generate
+  themselves are fixed plain text. Headers are server-built: `Allow`, `ETag`,
+  `Link`, `Content-Type` and the operator's settings, never `Accept`.
+- Trailing-slash redirects are disabled, because Starlette builds their
+  `Location` from the request's `Host` header. A slash variant of a route,
+  including a mount path without its slash in `compose_asgi_apps`, is a `404`.
+- A decoded path or `root_path` holding a C0 control character (U+0000 to
+  U+001F) or DEL answers the plain `404` before routing, because Starlette's
+  route patterns would otherwise admit a final newline. Under
+  `compose_asgi_apps` the composing parent answers it, unless the path routes
+  to a child built by one of these constructors, which then answers in its own
+  error style; no other child sees such a path.
+- `json_get_app` validates its header settings (`media_type`, `profile`,
+  `cache_control`, `cors_allow_origin`) at construction: each must be a
+  single-line value of visible ASCII, and `profile` an IRI without spaces,
+  `<`, `>` or `"`.
+
+## Debug mode
+
+`debug=True` makes Starlette render its debug error page, which shows request
+headers, bodies and frame locals. It is for local development only and must
+never be enabled on a reachable deployment.

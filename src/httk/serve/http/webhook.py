@@ -2,12 +2,14 @@
 
 This module is a general-purpose hardened outbound webhook client: strict
 HTTPS URL parsing (rejecting userinfo, query, fragment, control characters,
-and non-ASCII after IDNA), DNS resolution filtered to globally-routable
-addresses only, a connection pinned to a resolved numeric address with TLS SNI
-carrying the original logical hostname (a DNS-rebinding defence), a bounded
-HTTP/1.1 request and response cycle with header-size caps and Content-Length /
-chunked / close-delimited body framing, per-address retry, a concurrency
-semaphore, and layered connect/read/DNS/total timeouts.
+and non-ASCII after IDNA), literal and resolved addresses filtered by an
+explicit table of rejected networks (:func:`is_public_unicast_address`), a
+connection pinned to a resolved numeric address with TLS SNI carrying the
+original logical hostname (a DNS-rebinding defence), a bounded HTTP/1.1
+request and response cycle with header-size caps and strictly parsed
+Content-Length / chunked / close-delimited body framing, per-address retry,
+global and optional per-host concurrency slots, name resolution in a bounded
+poster-owned thread pool, and layered connect/read/DNS/total timeouts.
 
 It carries no protocol vocabulary. The Data Space Protocol consumes it through
 :mod:`httk.serve.dsp.callbacks`, which retains the DSP-facing spelling of these
@@ -15,14 +17,16 @@ names.
 """
 
 import asyncio
-import functools
 import ipaddress
 import json
+import math
+import re
 import socket
 import ssl
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from httk.serve.jsondata import JsonValue
@@ -35,6 +39,68 @@ type _Connector = Callable[
 
 _HEADER_LIMIT = 65_536
 
+_STATUS_CODE = re.compile(rb"[0-9]{3}")
+_CONTENT_LENGTH = re.compile(r"[0-9]{1,20}")
+_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,16}")
+
+_REJECTED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.ip_network(network)
+    for network in (
+        # IPv4: "this network", private, shared, loopback, link-local, protocol
+        # assignments, documentation, 6to4 relay anycast, benchmarking,
+        # multicast, and reserved (including the limited broadcast address).
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        # IPv6: unspecified, loopback, IPv4-compatible, IPv4-mapped,
+        # IPv4-translated, NAT64 (well-known and local-use), discard-only,
+        # IETF protocol assignments (including Teredo), benchmarking, ORCHID,
+        # documentation, 6to4, SRv6 SIDs, unique-local, link-local,
+        # deprecated site-local, and multicast.
+        "::/128",
+        "::1/128",
+        "::/96",
+        "::ffff:0:0/96",
+        "::ffff:0:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "100::/64",
+        "2001::/32",
+        "2001:2::/48",
+        "2001:10::/28",
+        "2001:20::/28",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20",
+        "5f00::/16",
+        "fc00::/7",
+        "fe80::/10",
+        "fec0::/10",
+        "ff00::/8",
+    )
+)
+"""Networks a callback must never reach, independent of the interpreter's ``is_global`` tables."""
+
+_EMBEDDING_NETWORKS: tuple[ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.IPv6Network(network) for network in ("::/96", "::ffff:0:0/96", "::ffff:0:0:0/96", "64:ff9b::/96")
+)
+"""IPv6 prefixes whose last 32 bits carry an IPv4 address."""
+
+_LOCAL_NAT64_NETWORK = ipaddress.IPv6Network("64:ff9b:1::/48")
+"""The RFC 8215 local-use NAT64 prefix, whose /48 layout (RFC 6052) splits the IPv4 address around bits 64-71."""
+
 
 class WebhookTransportError(RuntimeError):
     """Represent an outbound webhook transport or URL-policy failure.
@@ -45,6 +111,15 @@ class WebhookTransportError(RuntimeError):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
+
+
+class CallbackCapacityError(WebhookTransportError):
+    """Report that no delivery slot became free within the poster's ``queue_timeout``.
+
+    The delivery was never attempted, so the peer is not at fault.
+
+    :param detail: Safe fixed detail suitable for local process-delivery state.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,14 +155,173 @@ def join_url_path(base_url: str, path: str) -> str:
     return f"{base_url.rstrip('/')}{path}"
 
 
-def _public_address(host: str, *, allow_private_addresses: bool = False) -> None:
-    """Reject a literal address unsuitable for outbound peer webhooks."""
+def _embedded_ipv4(address: ipaddress.IPv6Address) -> tuple[ipaddress.IPv4Address, ...]:
+    """Return the IPv4 addresses an IPv6 address carries by a standard embedding.
+
+    Covers IPv4-compatible, IPv4-mapped, IPv4-translated and well-known-prefix
+    NAT64 addresses (the last 32 bits), local-use NAT64 ``64:ff9b:1::/48``
+    (the RFC 6052 /48 layout: bits 48 to 63 and 72 to 87, skipping the
+    ``u`` octet), 6to4 (bits 16 to 48), and Teredo (server and client). The
+    extraction is defence in depth: every one of these prefixes, 6to4's
+    ``2002::/16`` and Teredo's ``2001::/32`` included, is itself in the
+    rejected table.
+    """
+    embedded: list[ipaddress.IPv4Address] = []
+    value = int(address)
+    if any(address in network for network in _EMBEDDING_NETWORKS):
+        embedded.append(ipaddress.IPv4Address(value & 0xFFFFFFFF))
+    if address in _LOCAL_NAT64_NETWORK:
+        embedded.append(ipaddress.IPv4Address((((value >> 64) & 0xFFFF) << 16) | ((value >> 40) & 0xFFFF)))
+    if address.sixtofour is not None:
+        embedded.append(address.sixtofour)
+    if address.teredo is not None:
+        embedded.extend(address.teredo)
+    return tuple(embedded)
+
+
+def is_public_unicast_address(address: str) -> bool:
+    """Report whether a textual IP address may be the target of an outbound callback.
+
+    The policy is an explicit table of rejected networks rather than the
+    interpreter's ``is_global``, so it is the same on every supported Python
+    version. Rejected are, for IPv4, ``0.0.0.0/8``, ``10.0.0.0/8``,
+    ``100.64.0.0/10``, ``127.0.0.0/8``, ``169.254.0.0/16``, ``172.16.0.0/12``,
+    ``192.0.0.0/24``, ``192.0.2.0/24``, ``192.88.99.0/24``, ``192.168.0.0/16``,
+    ``198.18.0.0/15``, ``198.51.100.0/24``, ``203.0.113.0/24``, ``224.0.0.0/4``
+    and ``240.0.0.0/4``; for IPv6, ``::/128``, ``::1/128``, ``::/96``,
+    ``::ffff:0:0/96``, ``::ffff:0:0:0/96``, ``64:ff9b::/96``,
+    ``64:ff9b:1::/48``, ``100::/64``, ``2001::/32``, ``2001:2::/48``,
+    ``2001:10::/28``, ``2001:20::/28``, ``2001:db8::/32``, ``2002::/16``,
+    ``3fff::/20``, ``5f00::/16``, ``fc00::/7``, ``fe80::/10``, ``fec0::/10``
+    and ``ff00::/8``. An IPv4 address embedded in an IPv6 address (mapped,
+    compatible, translated, NAT64, 6to4 or Teredo) is checked against the table
+    too, and a scoped IPv6 address (``%zone``) is rejected.
+
+    :param address: Textual IPv4 or IPv6 address, without brackets or port.
+    :return: ``True`` only for a parseable, unscoped address outside every
+        rejected network, including any IPv4 address it embeds.
+    """
+    if not isinstance(address, str):
+        return False
     try:
-        address = ipaddress.ip_address(host)
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [parsed]
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.scope_id is not None:
+            return False
+        candidates.extend(_embedded_ipv4(parsed))
+    return not any(
+        candidate.version == network.version and candidate in network
+        for candidate in candidates
+        for network in _REJECTED_NETWORKS
+    )
+
+
+_REJECTED_ADDRESS = "callback address must not target a private or reserved IP address"
+
+
+def _public_address(host: str, *, allow_private_addresses: bool = False) -> None:
+    """Reject a URL host literal unsuitable for outbound peer webhooks; DNS names pass to resolution."""
+    try:
+        ipaddress.ip_address(host)
     except ValueError:
         return
-    if not allow_private_addresses and not address.is_global:
-        raise WebhookTransportError("callback address must not target a private or reserved IP address")
+    if not allow_private_addresses and not is_public_unicast_address(host):
+        raise WebhookTransportError(_REJECTED_ADDRESS)
+
+
+def _resolved_address(
+    family: int, sockaddr: tuple[Any, ...], *, allow_private_addresses: bool
+) -> tuple[str, int] | tuple[str, int, int, int]:
+    """Validate one resolved socket address and return the tuple to dial.
+
+    :param family: ``AF_INET`` or ``AF_INET6``.
+    :param sockaddr: The resolver's socket address.
+    :param allow_private_addresses: Skip the address table when ``True``.
+    :return: The pinned socket address.
+    :raises WebhookTransportError: If the answer is not a numeric address of
+        its family, or the policy rejects it.
+    """
+    malformed = WebhookTransportError("callback host resolved to a malformed address")
+    if not isinstance(sockaddr, tuple) or len(sockaddr) not in (2, 4):
+        raise malformed
+    host, port = sockaddr[0], sockaddr[1]
+    if not isinstance(host, str) or type(port) is not int:
+        raise malformed
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        raise malformed from None
+    if family == socket.AF_INET and len(sockaddr) == 2 and parsed.version == 4:
+        pinned: tuple[str, int] | tuple[str, int, int, int] = (host, port)
+        scope = 0
+    elif (
+        family == socket.AF_INET6
+        and len(sockaddr) == 4
+        and parsed.version == 6
+        and type(sockaddr[2]) is int
+        and type(sockaddr[3]) is int
+    ):
+        pinned = (host, port, sockaddr[2], sockaddr[3])
+        scope = sockaddr[3]
+    else:
+        raise malformed
+    if not allow_private_addresses and (scope != 0 or not is_public_unicast_address(host)):
+        raise WebhookTransportError(_REJECTED_ADDRESS)
+    return pinned
+
+
+def _usable_addresses(
+    answers: list[tuple[Any, ...]], *, allow_private_addresses: bool = False
+) -> tuple[_ResolvedAddress, ...]:
+    """Validate ``getaddrinfo`` answers into deduplicated pinned stream addresses.
+
+    Answers of another family or socket type are skipped; any other answer
+    must be a numeric address the policy accepts, or the whole resolution is
+    rejected and nothing is dialed.
+
+    :param answers: ``getaddrinfo`` result tuples.
+    :param allow_private_addresses: Skip the address table when ``True``.
+    :return: Pinned addresses in resolver order.
+    :raises WebhookTransportError: If an answer is malformed or rejected, or none is usable.
+    """
+    addresses: list[_ResolvedAddress] = []
+    seen: set[tuple[int, tuple[str, int] | tuple[str, int, int, int]]] = set()
+    for answer in answers:
+        if not isinstance(answer, tuple) or len(answer) != 5:
+            raise WebhookTransportError("callback host resolved to a malformed address")
+        family, socket_type, _protocol, _canonical_name, sockaddr = answer
+        if family not in (socket.AF_INET, socket.AF_INET6) or socket_type != socket.SOCK_STREAM:
+            continue
+        pinned = _ResolvedAddress(
+            family, _resolved_address(family, sockaddr, allow_private_addresses=allow_private_addresses)
+        )
+        identity = (pinned.family, pinned.sockaddr)
+        if identity not in seen:
+            seen.add(identity)
+            addresses.append(pinned)
+    if not addresses:
+        raise WebhookTransportError("callback host resolved to no usable public addresses")
+    return tuple(addresses)
+
+
+async def _getaddrinfo(target: _WebhookTarget, executor: ThreadPoolExecutor | None) -> list[tuple[Any, ...]]:
+    """Resolve a webhook host in ``executor`` (the loop's default when ``None``), without a deadline.
+
+    :param target: Parsed webhook target.
+    :param executor: Thread pool running the blocking resolver call.
+    :return: The raw ``getaddrinfo`` answers.
+    :raises WebhookTransportError: If the host cannot be resolved.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            executor, lambda: socket.getaddrinfo(target.hostname, target.port, type=socket.SOCK_STREAM)
+        )
+    except (socket.gaierror, UnicodeError) as error:
+        raise WebhookTransportError("callback host could not be resolved") from error
 
 
 def _parse_callback_url(url: str, *, allow_private_addresses: bool = False) -> _WebhookTarget:
@@ -136,39 +370,10 @@ async def _resolve_public_addresses(
 ) -> tuple[_ResolvedAddress, ...]:
     """Resolve and validate webhook addresses while retaining pinned socket tuples."""
     try:
-        answers = await asyncio.wait_for(
-            asyncio.get_running_loop().getaddrinfo(target.hostname, target.port, type=socket.SOCK_STREAM),
-            timeout,
-        )
+        answers = await asyncio.wait_for(_getaddrinfo(target, None), timeout)
     except TimeoutError as error:
         raise WebhookTransportError("callback DNS resolution timed out") from error
-    except socket.gaierror as error:
-        raise WebhookTransportError("callback host could not be resolved") from error
-    addresses: list[_ResolvedAddress] = []
-    seen: set[tuple[int, tuple[str, int] | tuple[str, int, int, int]]] = set()
-    for family, socket_type, _protocol, _canonical_name, sockaddr in answers:
-        if family not in (socket.AF_INET, socket.AF_INET6) or socket_type != socket.SOCK_STREAM:
-            continue
-        if not isinstance(sockaddr, tuple) or len(sockaddr) not in (2, 4):
-            continue
-        if not isinstance(sockaddr[0], str) or not isinstance(sockaddr[1], int):
-            continue
-        if family == socket.AF_INET:
-            pinned_sockaddr: tuple[str, int] | tuple[str, int, int, int] = (sockaddr[0], sockaddr[1])
-        elif len(sockaddr) == 4 and isinstance(sockaddr[2], int) and isinstance(sockaddr[3], int):
-            pinned_sockaddr = (sockaddr[0], sockaddr[1], sockaddr[2], sockaddr[3])
-        else:
-            continue
-        address = sockaddr[0]
-        _public_address(address, allow_private_addresses=allow_private_addresses)
-        pinned = _ResolvedAddress(family, pinned_sockaddr)
-        identity = (pinned.family, pinned.sockaddr)
-        if identity not in seen:
-            seen.add(identity)
-            addresses.append(pinned)
-    if not addresses:
-        raise WebhookTransportError("callback host resolved to no usable public addresses")
-    return tuple(addresses)
+    return _usable_addresses(answers, allow_private_addresses=allow_private_addresses)
 
 
 async def _open_pinned_connection(
@@ -208,6 +413,44 @@ async def _validate_callback_url(url: str) -> None:
     await _resolve_public_addresses(target, 5.0)
 
 
+@dataclass(slots=True)
+class _HostSlot:
+    """The per-host slots of one callback host and how many deliveries hold or await them."""
+
+    semaphore: asyncio.Semaphore
+    users: int = 0
+
+
+class _CapacityHold:
+    """The capacity slots one delivery holds, released exactly once.
+
+    :param release: Callback returning the slots to the poster.
+    """
+
+    __slots__ = ("_release", "_released", "deferred")
+
+    def __init__(self, release: Callable[[], None]) -> None:
+        self._release = release
+        self._released = False
+        self.deferred = False
+
+    def release(self) -> None:
+        """Return the slots unless they were already returned."""
+        if not self._released:
+            self._released = True
+            self._release()
+
+    def release_when_done(self, future: asyncio.Future[Any]) -> None:
+        """Keep the slots until ``future`` completes, whenever that is, then return them."""
+        self.deferred = True
+        future.add_done_callback(self._release_after)
+
+    def _release_after(self, future: asyncio.Future[Any]) -> None:
+        if not future.cancelled():
+            future.exception()  # Retrieved, so an abandoned failure is not reported as unhandled.
+        self.release()
+
+
 class PinnedHttpsJsonPoster:
     """Send one HTTPS JSON POST through a validated, pinned socket.
 
@@ -217,15 +460,41 @@ class PinnedHttpsJsonPoster:
     not consult proxy or environment settings; redirects are not implemented.
     Both DNS and the complete operation have finite deadlines.
 
+    A delivery first waits for a per-host slot (when
+    ``max_concurrency_per_host`` is set; hosts are keyed by their lowercase
+    IDNA name or address literal) and then for one of ``max_concurrency``
+    global slots. That wait does not count against ``total_timeout``, which
+    starts once the slots are held; it is bounded only by ``queue_timeout``.
+    Per-host slot entries exist only while a delivery holds or awaits them.
+
+    URL host literals and every resolved address must pass
+    :func:`is_public_unicast_address`, unless ``allow_private_addresses`` is
+    set. Name resolution runs in a pool of ``max_concurrency`` threads owned by
+    the poster. A resolution that overruns its deadline keeps its slots until
+    its thread actually returns, so stalled resolver threads never exceed the
+    slot count; the same holds for a ``resolver`` seam, which is never
+    cancelled. The pool is created on first use and lives as long as the
+    poster; an owner that discards a poster calls :meth:`close`, for example
+    from its application's shutdown, so the pool's idle threads end.
+
     :param connect_timeout: Maximum seconds for TCP connect and TLS handshake.
     :param read_timeout: Maximum seconds for reading a complete response body.
     :param dns_timeout: Maximum seconds for DNS resolution.
-    :param total_timeout: Maximum seconds from the start of resolution through response completion.
+    :param total_timeout: Maximum seconds from the start of resolution, once
+        the slots are held, through response completion.
     :param response_body_limit: Maximum response bytes consumed before rejection.
-    :param max_concurrency: Maximum simultaneous resolution and send operations.
-    :param allow_private_addresses: Skip global-address filtering when ``True``; the default rejects private targets.
+    :param max_concurrency: Maximum simultaneous resolution and send operations,
+        and the size of the resolver thread pool.
+    :param max_concurrency_per_host: Maximum simultaneous operations to one
+        callback host, or ``None`` for no per-host bound.
+    :param queue_timeout: Maximum seconds to wait for the slots, after which
+        :class:`CallbackCapacityError` is raised; ``None`` waits indefinitely.
+    :param allow_private_addresses: Skip the address policy when ``True``; the
+        default rejects private, reserved and other non-public targets.
     :param resolver: Optional test seam that resolves public pinned addresses.
     :param connector: Optional test seam that dials a supplied pinned address.
+    :raises ValueError: If a timeout is not positive and finite, or a limit is
+        out of range.
     """
 
     def __init__(
@@ -237,6 +506,8 @@ class PinnedHttpsJsonPoster:
         total_timeout: float = 20.0,
         response_body_limit: int = 65_536,
         max_concurrency: int = 8,
+        max_concurrency_per_host: int | None = None,
+        queue_timeout: float | None = None,
         allow_private_addresses: bool = False,
         resolver: _Resolver | None = None,
         connector: _Connector | None = None,
@@ -247,19 +518,33 @@ class PinnedHttpsJsonPoster:
             raise ValueError("response_body_limit must be non-negative")
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least one")
+        if max_concurrency_per_host is not None and (
+            isinstance(max_concurrency_per_host, bool)
+            or not isinstance(max_concurrency_per_host, int)
+            or max_concurrency_per_host < 1
+        ):
+            raise ValueError("max_concurrency_per_host must be None or an integer of at least one")
+        if queue_timeout is not None and (
+            isinstance(queue_timeout, bool)
+            or not isinstance(queue_timeout, int | float)
+            or not math.isfinite(queue_timeout)
+            or queue_timeout <= 0
+        ):
+            raise ValueError("queue_timeout must be None or a positive finite number of seconds")
         self._connect_timeout = connect_timeout
         self._read_timeout = read_timeout
         self._dns_timeout = dns_timeout
         self._total_timeout = total_timeout
         self._response_body_limit = response_body_limit
+        self._max_concurrency = max_concurrency
         self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._max_concurrency_per_host = max_concurrency_per_host
+        self._host_slots: dict[str, _HostSlot] = {}
+        self._queue_timeout = queue_timeout
         self._allow_private_addresses = allow_private_addresses
-        if resolver is not None:
-            self._resolver: _Resolver = resolver
-        else:
-            self._resolver = functools.partial(
-                _resolve_public_addresses, allow_private_addresses=allow_private_addresses
-            )
+        self._executor: ThreadPoolExecutor | None = None
+        self._closed = False
+        self._resolver: _Resolver = self._resolve_in_pool if resolver is None else resolver
         self._connector = _open_pinned_connection if connector is None else connector
 
     async def __call__(self, url: str, document: dict[str, JsonValue]) -> int:
@@ -268,16 +553,15 @@ class PinnedHttpsJsonPoster:
         :param url: Complete webhook URL.
         :param document: Plain JSON message document.
         :return: Peer HTTP response status code.
+        :raises CallbackCapacityError: If ``queue_timeout`` passes before the slots are free.
         :raises WebhookTransportError: If URL policy, transport, or response-size checks fail.
         """
         target = _parse_callback_url(url, allow_private_addresses=self._allow_private_addresses)
         payload = json.dumps(document, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        hold = await self._acquire(target.hostname.lower())
         try:
-            await asyncio.wait_for(self._semaphore.acquire(), self._total_timeout)
-        except TimeoutError as error:
-            raise WebhookTransportError("callback operation timed out while waiting for capacity") from error
-        try:
-            return await asyncio.wait_for(self._send(target, payload), self._total_timeout)
+            async with asyncio.timeout(self._total_timeout):
+                return await self._send(target, payload, hold)
         except WebhookTransportError:
             raise
         except TimeoutError as error:
@@ -285,14 +569,101 @@ class PinnedHttpsJsonPoster:
         except (OSError, ssl.SSLError) as error:
             raise WebhookTransportError(f"callback transport failed: {error.__class__.__name__}") from error
         finally:
-            self._semaphore.release()
+            if not hold.deferred:
+                hold.release()
 
-    async def _send(self, target: _WebhookTarget, payload: bytes) -> int:
-        """Resolve, dial a validated address, write one request, and read its bounded response."""
+    def close(self) -> None:
+        """Shut down the resolver thread pool, if this poster created one.
+
+        Queued resolutions are cancelled and running resolver threads are not
+        awaited. Afterwards, a delivery that would resolve through the pool
+        fails with :class:`WebhookTransportError`; a ``resolver`` seam is not
+        affected. Calling it again does nothing.
+        """
+        self._closed = True
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    async def _acquire(self, host: str) -> _CapacityHold:
+        """Wait for the host's slot, when bounded, and then a global slot.
+
+        :param host: Lowercase IDNA host name or address literal.
+        :return: The hold that returns both slots.
+        :raises CallbackCapacityError: If ``queue_timeout`` passes first.
+        """
+        slot: _HostSlot | None = None
+        if self._max_concurrency_per_host is not None:
+            slot = self._host_slots.get(host)
+            if slot is None:
+                slot = self._host_slots[host] = _HostSlot(asyncio.Semaphore(self._max_concurrency_per_host))
+            slot.users += 1
+        held_host = held_global = False
         try:
-            addresses = await asyncio.wait_for(self._resolver(target, self._dns_timeout), self._dns_timeout)
-        except TimeoutError as error:
-            raise WebhookTransportError("callback DNS resolution timed out") from error
+            async with asyncio.timeout(self._queue_timeout):
+                if slot is not None:
+                    await slot.semaphore.acquire()
+                    held_host = True
+                await self._semaphore.acquire()
+                held_global = True
+        except TimeoutError:
+            raise CallbackCapacityError("callback delivery timed out waiting for capacity") from None
+        finally:
+            if not held_global:
+                if slot is not None and held_host:
+                    slot.semaphore.release()
+                self._leave_host(host, slot)
+        return _CapacityHold(lambda: self._release(host, slot))
+
+    def _release(self, host: str, slot: _HostSlot | None) -> None:
+        """Return a global slot and the host's slot, if any."""
+        self._semaphore.release()
+        if slot is not None:
+            slot.semaphore.release()
+            self._leave_host(host, slot)
+
+    def _leave_host(self, host: str, slot: _HostSlot | None) -> None:
+        """Forget a host's slot entry once no delivery holds or awaits it."""
+        if slot is None:
+            return
+        slot.users -= 1
+        if slot.users == 0 and self._host_slots.get(host) is slot:
+            del self._host_slots[host]
+
+    async def _resolve_in_pool(self, target: _WebhookTarget, _timeout: float) -> tuple[_ResolvedAddress, ...]:
+        """Resolve in the poster's own thread pool, which is created on first use.
+
+        The caller applies the deadline without cancelling this coroutine, so it
+        completes only when the resolver thread returns.
+        """
+        if self._closed:
+            raise WebhookTransportError("callback poster is closed")
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(
+                max_workers=self._max_concurrency, thread_name_prefix="httk-webhook-resolver"
+            )
+        answers = await _getaddrinfo(target, self._executor)
+        return _usable_addresses(answers, allow_private_addresses=self._allow_private_addresses)
+
+    async def _send(self, target: _WebhookTarget, payload: bytes, hold: _CapacityHold) -> int:
+        """Resolve, dial a validated address, write one request, and read its bounded response.
+
+        A resolution still running at its deadline, or when the total deadline
+        cancels this coroutine, is not cancelled: ``hold`` keeps the slots until
+        it completes.
+        """
+        resolution = asyncio.ensure_future(self._resolver(target, self._dns_timeout))
+        try:
+            done, _pending = await asyncio.wait((resolution,), timeout=self._dns_timeout)
+        except BaseException:
+            hold.release_when_done(resolution)
+            raise
+        if not done:
+            hold.release_when_done(resolution)
+            raise WebhookTransportError("callback DNS resolution timed out")
+        if resolution.cancelled():
+            raise WebhookTransportError("callback poster is closed")
+        addresses = resolution.result()
         last_error: WebhookTransportError | None = None
         for address in addresses:
             try:
@@ -300,17 +671,36 @@ class PinnedHttpsJsonPoster:
             except WebhookTransportError as error:
                 last_error = error
                 continue
+            completed = False
             try:
                 writer.write(self._request_bytes(target, payload))
                 await writer.drain()
-                return await self._read_response(reader)
+                status = await self._read_response(reader)
+                completed = True
+                return status
             finally:
-                writer.close()
-                with suppress(Exception):
-                    await asyncio.wait_for(writer.wait_closed(), self._read_timeout)
+                if completed:
+                    await self._close(writer)
+                else:
+                    writer.transport.abort()
         if last_error is None:
             raise WebhookTransportError("callback connection failed")
         raise last_error
+
+    async def _close(self, writer: asyncio.StreamWriter) -> None:
+        """Close a connection after a complete exchange, aborting it if the close stalls.
+
+        A failed or cancelled exchange aborts the transport instead, without
+        waiting, so ``total_timeout`` bounds the whole send.
+        """
+        writer.close()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), self._read_timeout)
+        except asyncio.CancelledError:
+            writer.transport.abort()
+            raise
+        except Exception:
+            writer.transport.abort()
 
     @staticmethod
     def _request_bytes(target: _WebhookTarget, payload: bytes) -> bytes:
@@ -331,11 +721,10 @@ class PinnedHttpsJsonPoster:
     async def _read_response(self, reader: asyncio.StreamReader) -> int:
         """Read one bounded HTTP/1.1 response without allowing a body to grow unbounded."""
         status_line = await self._readline(reader)
-        try:
-            _protocol, status_text, _reason = status_line.decode("ascii").rstrip("\r\n").split(" ", 2)
-            status = int(status_text)
-        except (UnicodeDecodeError, ValueError) as error:
-            raise WebhookTransportError("callback returned an invalid HTTP status line") from error
+        parts = status_line[:-2].split(b" ", 2)
+        if len(parts) != 3 or not parts[0].startswith(b"HTTP/") or _STATUS_CODE.fullmatch(parts[1]) is None:
+            raise WebhookTransportError("callback returned an invalid HTTP status line")
+        status = int(parts[1])
         headers: dict[str, str] = {}
         header_bytes = len(status_line)
         while True:
@@ -353,11 +742,10 @@ class PinnedHttpsJsonPoster:
         if headers.get("transfer-encoding", "").lower() == "chunked":
             await self._read_chunked_body(reader)
         elif "content-length" in headers:
-            try:
-                size = int(headers["content-length"])
-            except ValueError as error:
-                raise WebhookTransportError("callback returned an invalid Content-Length") from error
-            if size < 0 or size > self._response_body_limit:
+            if _CONTENT_LENGTH.fullmatch(headers["content-length"]) is None:
+                raise WebhookTransportError("callback returned an invalid Content-Length")
+            size = int(headers["content-length"])
+            if size > self._response_body_limit:
                 raise WebhookTransportError("callback response body exceeded the configured limit")
             await self._readexactly(reader, size)
         else:
@@ -369,12 +757,10 @@ class PinnedHttpsJsonPoster:
         received = 0
         while True:
             line = await self._readline(reader)
-            try:
-                size = int(line.split(b";", 1)[0].strip(), 16)
-            except ValueError as error:
-                raise WebhookTransportError("callback returned an invalid chunk size") from error
-            if size < 0:
+            size_text = line.split(b";", 1)[0].strip()
+            if _CHUNK_SIZE.fullmatch(size_text) is None:
                 raise WebhookTransportError("callback returned an invalid chunk size")
+            size = int(size_text, 16)
             if size == 0:
                 while await self._readline(reader) != b"\r\n":
                     pass
@@ -435,35 +821,45 @@ async def deliver_with_retries(
 ) -> None:
     """Deliver a document through a sender at most ``attempts`` times, requiring a 2xx status.
 
+    A ``CallbackCapacityError`` ends delivery at once and propagates
+    unchanged: the sender's own capacity is exhausted, so retrying would only
+    queue again. Once every attempt has failed, the last failure is raised; a
+    ``WebhookTransportError`` from the sender is re-raised as the same object.
+
     :param sender: Awaitable sender returning a peer HTTP status code.
     :param url: Complete webhook URL passed to the sender.
     :param document: Plain JSON message document passed to the sender.
     :param attempts: Maximum number of delivery attempts before failing.
+    :raises CallbackCapacityError: If the sender found no delivery capacity in time.
     :raises WebhookTransportError: If no attempt yields a 2xx acknowledgement.
     """
-    last_detail = "callback delivery was not attempted"
+    failure = WebhookTransportError("callback delivery was not attempted")
     for _attempt in range(attempts):
         try:
             status = await sender(url, document)
+        except CallbackCapacityError:
+            raise
         except WebhookTransportError as error:
-            last_detail = error.detail
+            failure = error
             continue
         except Exception as error:
-            last_detail = f"callback transport failed: {error.__class__.__name__}"
+            failure = WebhookTransportError(f"callback transport failed: {error.__class__.__name__}")
             continue
         if isinstance(status, bool) or not isinstance(status, int):
-            last_detail = "callback sender did not return an HTTP status code"
+            failure = WebhookTransportError("callback sender did not return an HTTP status code")
             continue
         if 200 <= status < 300:
             return
-        last_detail = f"callback returned HTTP {status}"
-    raise WebhookTransportError(last_detail)
+        failure = WebhookTransportError(f"callback returned HTTP {status}")
+    raise failure
 
 
 __all__ = [
+    "CallbackCapacityError",
     "PinnedHttpsJsonPoster",
     "WebhookSender",
     "WebhookTransportError",
     "deliver_with_retries",
+    "is_public_unicast_address",
     "join_url_path",
 ]

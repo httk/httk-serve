@@ -3,21 +3,24 @@
 import contextlib
 import inspect
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from starlette.applications import Starlette
 from starlette.background import BackgroundTask
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .._routing import _guarded_starlette
 from ..apptypes import ResponseHook, ServeApp
 from ..fields import _combined_fields
-from .schemas import OpenAPISchemaError, OpenAPISchemaRegistry
+from ..identifiers import is_json_encodable_text
+from ..limits import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
+from .schemas import _MISMATCH, OpenAPISchemaError, OpenAPISchemaRegistry
 
 if TYPE_CHECKING:
     # Deferred to break the import cycle: contract.py imports OpenAPIContractError,
@@ -40,16 +43,25 @@ class OpenAPIContractError(ValueError):
 class OpenAPIRequestError(ValueError):
     """Report adapter-generated request parsing or validation failure.
 
+    The adapter's own details are fixed server text: they never contain a value
+    taken from the request, so a handler may place them in a response. They
+    may name a parameter as the contract declares it.
+
     :param operation: The matching operation.
     :param detail: Human-readable request failure detail.
     :param request: Partial normalized request values.
+    :param status: HTTP status suggested for the response: ``400`` for a
+        malformed request, ``413`` for a request body over the size limit.
     """
 
-    def __init__(self, operation: "OpenAPIOperation", detail: str, request: "OpenAPIRequest") -> None:
+    def __init__(
+        self, operation: "OpenAPIOperation", detail: str, request: "OpenAPIRequest", *, status: int = 400
+    ) -> None:
         super().__init__(detail)
         self.operation = operation
         self.detail = detail
         self.request = request
+        self.status = status
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,21 +405,173 @@ def _validate_parameters(request: OpenAPIRequest) -> None:
             )
 
 
-async def _read_request_body(operation: OpenAPIOperation, request: Request) -> OpenAPIRequest:
-    """Read required JSON and report strict parsing failures as request errors."""
+_CONTENT_LENGTH = re.compile(r"[0-9]{1,20}")
+"""A ``Content-Length`` value: decimal digits only, without sign, space or separator."""
+
+_BODY_TOO_LARGE = "request body exceeds the size limit"
+_BODY_INCOMPLETE = "request body was not received completely"
+_BODY_NOT_JSON = "request body must be valid UTF-8 JSON"
+_BODY_TOO_DEEP = "request body nests deeper than the limit"
+_BODY_NON_FINITE = "request body must not contain non-finite numbers"
+_BODY_SURROGATE = "request body must not contain unpaired surrogates"
+
+
+class _InvalidJson(ValueError):
+    """Carry the fixed detail of a strict JSON parsing failure."""
+
+
+def _reject_constant(_name: str) -> float:
+    """Reject the ``NaN``, ``Infinity`` and ``-Infinity`` literals Python's parser accepts."""
+    raise _InvalidJson(_BODY_NON_FINITE)
+
+
+def _finite_float(text: str) -> float:
+    """Parse a JSON number, rejecting one that overflows to infinity such as ``1e400``."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise _InvalidJson(_BODY_NON_FINITE)
+    return value
+
+
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+"""A ``\\uD800``-``\\uDFFF`` escape, the only way a decoded UTF-8 text can yield a surrogate."""
+
+_CONTAINERS = (dict, list)
+_SMALL = 8
+"""Containers up to this size are scanned directly, larger ones are first classified by member type."""
+
+
+def _check_json_document(document: object, max_depth: int, *, check_text: bool) -> None:
+    """Enforce the nesting limit and, when asked, reject lone surrogates in every string and key.
+
+    The walk is iterative and breadth-first, one nesting level at a time, so
+    it cannot exhaust the interpreter stack. A top-level object or array is at
+    depth 1. Each container's member types are classified with C-level
+    builtins first, so arrays and objects of scalars cost no per-member Python
+    work beyond that classification.
+
+    :param document: Parsed JSON document.
+    :param max_depth: Deepest accepted nesting of arrays and objects.
+    :param check_text: Whether to check strings and keys for lone surrogates.
+    :raises _InvalidJson: If the document is too deep or holds a lone surrogate.
+    """
+    texts: list[str] = []
+    level: list[Any] = [document] if type(document) in _CONTAINERS and document else []
+    if type(document) is str:
+        texts.append(document)
+    depth = 1
+    while level:
+        deeper: list[Any] = []
+        for value in level:
+            if type(value) is dict:
+                if check_text:
+                    texts.extend(value)
+                members: Any = value.values()
+            else:
+                members = value
+            if len(members) > _SMALL:
+                kinds = set(map(type, members))
+                if check_text and str in kinds:
+                    texts.extend([member for member in members if type(member) is str])
+                if dict in kinds or list in kinds:
+                    if depth >= max_depth:
+                        raise _InvalidJson(_BODY_TOO_DEEP)
+                    deeper.extend([member for member in members if type(member) in _CONTAINERS and member])
+                continue
+            for member in members:
+                kind = type(member)
+                if kind is dict or kind is list:
+                    if depth >= max_depth:
+                        raise _InvalidJson(_BODY_TOO_DEEP)
+                    if member:
+                        deeper.append(member)
+                elif kind is str and check_text:
+                    texts.append(member)
+        level = deeper
+        depth += 1
+    if check_text and not is_json_encodable_text("".join(texts)):
+        raise _InvalidJson(_BODY_SURROGATE)
+
+
+def _parse_json_body(content: bytes, max_depth: int) -> Any:
+    """Decode a strict UTF-8 JSON request body.
+
+    Strict UTF-8 decoding rejects encoded surrogates, so a lone surrogate can
+    only come from a ``\\u`` escape; strings and keys are checked only when the
+    text holds a candidate escape.
+
+    :param content: Complete request body.
+    :param max_depth: Deepest accepted nesting of arrays and objects.
+    :return: The parsed document.
+    :raises _InvalidJson: If the body is not strict UTF-8 JSON within the limits.
+    """
+    try:
+        text = content.decode("utf-8")
+        document = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
+    except _InvalidJson:
+        raise
+    except RecursionError as error:
+        raise _InvalidJson(_BODY_TOO_DEEP) from error
+    except (UnicodeDecodeError, ValueError) as error:
+        raise _InvalidJson(_BODY_NOT_JSON) from error
+    _check_json_document(document, max_depth, check_text=_SURROGATE_ESCAPE.search(text) is not None)
+    return document
+
+
+async def _read_bounded_body(
+    operation: OpenAPIOperation, request: Request, normalized: OpenAPIRequest, limit: int
+) -> bytes:
+    """Read a request body of at most ``limit`` bytes.
+
+    A declared ``Content-Length`` must be decimal digits only and within the
+    limit before anything is read; the stream is then counted chunk by chunk,
+    so a chunked body is bounded too.
+
+    :param operation: The matched operation.
+    :param request: The Starlette request whose body is read once.
+    :param normalized: Normalized request values carried by any error.
+    :param limit: Largest accepted body in bytes.
+    :return: The complete body.
+    :raises OpenAPIRequestError: If the declared or received body is malformed,
+        incomplete, or over the limit.
+    """
+    declared = normalized.header("content-length")
+    if declared is not None:
+        if _CONTENT_LENGTH.fullmatch(declared) is None:
+            raise OpenAPIRequestError(operation, "Content-Length must be a decimal byte count", normalized)
+        if int(declared) > limit:
+            raise OpenAPIRequestError(operation, _BODY_TOO_LARGE, normalized, status=413)
+    chunks: list[bytes] = []
+    received = 0
+    try:
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > limit:
+                raise OpenAPIRequestError(operation, _BODY_TOO_LARGE, normalized, status=413)
+            chunks.append(chunk)
+    except ClientDisconnect as error:
+        raise OpenAPIRequestError(operation, _BODY_INCOMPLETE, normalized) from error
+    return b"".join(chunks)
+
+
+async def _read_request_body(
+    operation: OpenAPIOperation, request: Request, limits: Mapping[str, int]
+) -> OpenAPIRequest:
+    """Read required JSON and report strict parsing failures as request errors.
+
+    An operation without a request body contract never reads the body.
+    """
     normalized = _normal_request(operation, request)
     if operation.request_schema is None:
         return normalized
     content_type = normalized.header("content-type")
     if content_type is None or content_type.split(";", 1)[0].strip().lower() != "application/json":
         raise OpenAPIRequestError(operation, "Content-Type must be application/json", normalized)
+    content = await _read_bounded_body(operation, request, normalized, limits["request_body_bytes"])
     try:
-        body = json.loads(
-            (await request.body()).decode("utf-8"),
-            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"invalid JSON constant {value}")),
-        )
-    except (UnicodeDecodeError, ValueError) as error:
-        raise OpenAPIRequestError(operation, "request body must be valid UTF-8 JSON", normalized) from error
+        body = _parse_json_body(content, limits["json_depth"])
+    except _InvalidJson as error:
+        raise OpenAPIRequestError(operation, str(error), normalized) from None
     return _normal_request(operation, request, body)
 
 
@@ -459,7 +623,7 @@ def _response(operation: OpenAPIOperation, value: OpenAPIResponse, schemas: Open
         raise OpenAPIContractError(f"undeclared response media type {media_type} for {operation.operation_id}")
     assert contract[1] is not None
     try:
-        schemas.validate(contract[1], value.body)
+        schemas.validate(contract[1], value.body, diagnostic=True)
     except OpenAPISchemaError as error:
         raise OpenAPIContractError(f"invalid response for {operation.operation_id}: {error}") from error
     if not _is_json_media_type(media_type):
@@ -530,6 +694,7 @@ def create_openapi_app(
     lifespan: Callable[[ServeApp], Any] | None = None,
     debug: bool = False,
     path_converters: Mapping[str, str] | None = None,
+    limits: HttpLimits | None = None,
 ) -> ServeApp:
     """Create a Starlette app from a constrained OpenAPI 3.1 contract.
 
@@ -543,6 +708,19 @@ def create_openapi_app(
     body, and any whole-request injection to the handler's parameters by name; see
     :func:`~httk.serve.http.openapi.operation`.
 
+    Request bodies are read only for operations declaring one, at most
+    ``request_body_bytes`` of them, and parsed as strict UTF-8 JSON: no
+    ``NaN``/``Infinity`` literals, no number overflowing to infinity, no lone
+    surrogate in any string or key, and no nesting deeper than ``json_depth``.
+    Every request failure reaches ``request_error_handler`` as an
+    :class:`~httk.serve.http.openapi.OpenAPIRequestError` whose ``detail`` is
+    fixed server text containing no request value and whose ``status`` is
+    ``413`` for an oversized body and ``400`` otherwise; a schema mismatch is
+    described only by the class of the failed keyword. Requests that reach no
+    operation get Starlette's plain-text ``404``/``405``, trailing-slash
+    variants of routes are not redirected, and a decoded path holding a C0
+    control character or DEL answers the plain ``404`` before routing.
+
     :param contract: Parsed contract, or a caller-owned OpenAPI path document.
     :param operations: Operation-id-to-handler mapping.
     :param implementation: Object whose methods resolve class-defined function
@@ -551,7 +729,9 @@ def create_openapi_app(
         Required and used when ``contract`` is a plain mapping; must not be
         supplied when ``contract`` is an
         :class:`~httk.serve.http.openapi.OpenAPIContract`.
-    :param request_error_handler: Converts request parsing or schema errors to a response.
+    :param request_error_handler: Converts request parsing or schema errors to a
+        response; it should answer with the error's ``status``, which the
+        operation must declare.
     :param exception_handlers: Exact protocol exception classes converted to responses.
     :param request_scope: Optional per-request async context manager entered around
         each handler call. It populates the :class:`~httk.serve.http.openapi.OperationContext`
@@ -561,17 +741,24 @@ def create_openapi_app(
     :param scope_names: Names of the request-scope values the scope may supply,
         against which each operation's declared extras are validated.
     :param lifespan: Optional Starlette lifespan callable.
-    :param debug: Whether Starlette debug responses are enabled.
+    :param debug: Whether Starlette debug responses are enabled. Starlette's
+        debug error page renders request headers, bodies and frame locals, so
+        it must never be enabled on a reachable deployment.
     :param path_converters: OpenAPI path parameter to Starlette converter mapping.
+    :param limits: Request limits overriding
+        :data:`~httk.serve.http.limits.DEFAULT_HTTP_LIMITS` key by key.
     :return: Mountable Starlette application.
     :raises OpenAPIContractError: If the operations or the contract are incomplete
         or unsupported, if a handler cannot satisfy an operation's declared inputs
         by name, or if ``contract`` and ``schemas`` disagree about which schema
         registry to use.
+    :raises TypeError: If a ``limits`` value is not an ``int``.
+    :raises ValueError: If ``limits`` names an unknown key or a non-positive value.
     """
     from .binding import bind_operation  # local: see the TYPE_CHECKING import above
     from .contract import OpenAPIContract  # local: see the TYPE_CHECKING import above
 
+    resolved_limits = resolve_limits(limits, DEFAULT_HTTP_LIMITS)
     if isinstance(contract, OpenAPIContract):
         if schemas is not None:
             raise OpenAPIContractError("schemas must not be supplied together with an OpenAPIContract")
@@ -612,12 +799,13 @@ def create_openapi_app(
             normalized = _normal_request(operation, request)
             try:
                 _validate_parameters(normalized)
-                normalized = await _read_request_body(operation, request)
+                normalized = await _read_request_body(operation, request, resolved_limits)
                 if operation.request_schema is not None:
                     try:
                         schemas.validate(operation.request_schema, normalized.body)
                     except OpenAPISchemaError as error:
-                        raise OpenAPIRequestError(operation, str(error), normalized) from error
+                        # Fixed keyword-class text only; the error's message is server-side.
+                        raise OpenAPIRequestError(operation, error.reason or _MISMATCH, normalized) from None
                 if request_scope is None:
                     result = await invoke(normalized)
                 else:
@@ -638,7 +826,7 @@ def create_openapi_app(
 
         endpoint.__name__ = operation.operation_id
         routes.append(Route(route_path, endpoint, methods=[operation.method.upper()]))
-    return Starlette(debug=debug, routes=routes, lifespan=lifespan)
+    return _guarded_starlette(debug=debug, routes=routes, lifespan=lifespan)
 
 
 __all__ = [

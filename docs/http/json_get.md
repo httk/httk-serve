@@ -27,7 +27,10 @@ intended.
 Both applications provide GET and HEAD, JSON `Accept` handling, strong ETags,
 conditional requests, cache control, wildcard CORS by default, and an optional
 RFC 6906 profile link. Their routes default to `/`, which is convenient when an
-application is mounted with `compose_asgi_apps`.
+application is mounted with `compose_asgi_apps`. The header settings are
+validated at construction, every response header is built from them and the
+document, and other paths answer a fixed plain-text `404` without
+trailing-slash redirects; see {doc}`untrusted_input`.
 
 These are HTTP representation helpers, not linked-data protocols. They do not
 define discovery, prescribe JSON-LD terms, validate a schema or RDF graph, or

@@ -202,3 +202,26 @@ def test_handler_failures_in_the_catalogue_answer_the_json_500() -> None:
     assert response.status_code == 500
     assert _validated_error(response) == _internal_error("CatalogError")
     assert "cache-control" not in response.headers
+
+
+def test_an_oversized_declared_body_answers_the_dsp_413(caplog: pytest.LogCaptureFixture) -> None:
+    """A ``Content-Length`` above the default limit is refused with the area's DSP document, unread and unlogged."""
+    oversized = {"Content-Length": str(16 * 1024 * 1024 + 1), "Content-Type": "application/json"}
+    with Harness() as harness, caplog.at_level(logging.DEBUG):
+        token = harness.token()
+        cases = [
+            ("/dsp/2025-1/catalog/request", {}, "CatalogError"),
+            ("/dsp/2025-1/negotiations/request", _bearer(token), "ContractNegotiationError"),
+        ]
+        for path, headers, type_name in cases:
+            response = harness.client.post(path, content=b"{}", headers={**headers, **oversized})
+            assert response.status_code == 413, response.text
+            document = _validated_error(response)
+            assert document["@type"] == type_name
+            assert (document["code"], document["reason"]) == (
+                "invalid-message",
+                ["request body exceeds the size limit"],
+            )
+        assert harness.provider._state._negotiations == {}
+    assert not [record for record in caplog.records if record.exc_info is not None]
+    assert "Traceback" not in caplog.text

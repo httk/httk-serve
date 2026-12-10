@@ -56,7 +56,7 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 42  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 53  # non-trivial and exact: pins the contract's declared error-status count too
 
     # version_discovery declares NO error response at all, so the loop above contributes
     # zero assertions for it. _error_kind classifies it with the catalogue operations,
@@ -290,3 +290,21 @@ def test_every_raisable_protocol_error_pair_is_declared() -> None:
     # error), rather than letting an undeclared status slip toward an OpenAPIContractError
     # at runtime.
     assert undeclared == set()
+
+
+def test_every_body_operation_declares_the_statuses_the_adapter_can_emit() -> None:
+    """The shared adapter answers a request error with 400, or 413 for an oversized body.
+
+    Both must be declared, with the area's error schema, on every operation that
+    reads a request body, or the adapter's response would be a contract error.
+    """
+    contract = dsp_contract()
+    body_operations = [operation for operation in contract.operations if operation.request_schema is not None]
+    assert len(body_operations) == 11
+    for operation in body_operations:
+        kind = _error_kind(operation.operation_id)
+        for status in (400, 413):
+            contracts = operation.response_contracts(status)
+            assert [(media, _schema_kind(schema)) for media, schema in contracts if schema is not None] == [
+                ("application/json", kind)
+            ], (operation.operation_id, status)
