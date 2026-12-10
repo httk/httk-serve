@@ -341,13 +341,15 @@ class CallbackScheduler:
                 self._pump()
             await asyncio.sleep(0)
 
-    async def _drop(self, selected: Callable[[Delivery], bool]) -> list[Delivery]:
+    async def _drop(self, selected: Callable[[Delivery], bool]) -> tuple[list[Delivery], int]:
         """Remove the selected queued deliveries, cancel the selected running ones, and wait for them.
 
         Repeats until none is left, since a delivery deferred meanwhile is
-        queued again. Returns every selected delivery that never started.
+        queued again. Returns every selected delivery that never started, and
+        how many queued deliveries were removed and running ones cancelled.
         """
         unstarted: list[Delivery] = []
+        dropped = 0
         while True:
             for party in tuple(self._queues):
                 queue = self._queues[party]
@@ -356,6 +358,7 @@ class CallbackScheduler:
                     if selected(delivery):
                         unstarted.append(delivery)
                         self._settled(delivery)
+                        dropped += 1
                 if kept:
                     self._queues[party] = kept
                 else:
@@ -363,6 +366,7 @@ class CallbackScheduler:
             running = [(task, delivery) for task, delivery in self._running.items() if selected(delivery)]
             if not running:
                 break
+            dropped += len(running)
             for task, _delivery in running:
                 task.cancel()
             await asyncio.gather(*(task for task, _delivery in running), return_exceptions=True)
@@ -371,7 +375,7 @@ class CallbackScheduler:
             unstarted.extend(delivery for task, delivery in running if task.cancelled() and not delivery.started)
             await asyncio.sleep(0)
         self._pump()
-        return unstarted
+        return unstarted, dropped
 
     async def cancel(self) -> None:
         """Drop every queued delivery and cancel every running one, settling reservations held while waiting.
@@ -380,21 +384,27 @@ class CallbackScheduler:
         ``cancelled`` coroutine; a running delivery settles its own
         reservation when it is cancelled.
         """
-        for delivery in await self._drop(lambda _delivery: True):
+        unstarted, _dropped = await self._drop(lambda _delivery: True)
+        for delivery in unstarted:
             if delivery.cancelled is not None:
                 try:
                     await asyncio.shield(delivery.cancelled())
                 except Exception:
                     _LOGGER.exception("settling a cancelled DSP callback failed")
 
-    async def abandon(self, processes: Collection[tuple[ProcessKind, str]]) -> None:
+    async def abandon(self, processes: Collection[tuple[ProcessKind, str]]) -> int:
         """Drop the queued and cancel the running deliveries of the given processes, settling nothing.
 
         For processes about to be evicted: their reservations disappear with them.
+        A delivery still held for its response (:meth:`hold_process`) is
+        neither queued nor running, so it is not touched.
 
         :param processes: ``(kind, providerPid)`` keys of the processes.
+        :return: Number of queued deliveries dropped and running ones cancelled;
+            ``0`` when nothing was awaited.
         """
-        await self._drop(lambda delivery: delivery.process in processes)
+        _unstarted, dropped = await self._drop(lambda delivery: delivery.process in processes)
+        return dropped
 
 
 __all__ = ["MAX_DEFERRALS", "CallbackScheduler", "DeferredDelivery", "Delivery", "running_delivery"]

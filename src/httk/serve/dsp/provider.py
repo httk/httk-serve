@@ -780,7 +780,10 @@ class DspProvider:
           ``expired_party_grace_seconds`` ago, with its agreement and data
           credentials; its queued automatic callbacks are dropped and its
           running ones cancelled first, and the processes are found and evicted
-          in one step, so that none gets a new callback in between;
+          in one step, so that none gets a new callback in between. A process
+          whose only callback is still held for the response that admitted it
+          is kept, and evicted by a later run once the callback was released
+          and abandoned, or given back;
         - a ``TERMINATED`` negotiation, and a ``COMPLETED`` or ``TERMINATED``
           transfer, terminal for at least ``terminal_retention_seconds``;
         - a ``FINALIZED`` negotiation and its agreement once its consumer has
@@ -811,7 +814,11 @@ class DspProvider:
         evicted, kept = await self._state.evict_expired(cutoff, busy=busy)
         while kept:
             assert scheduler is not None
-            await scheduler.abandon(kept)
+            # A process busy only with a delivery held for its response has nothing to
+            # abandon; it is kept for a later run, since looping would never let the
+            # response's hook release it.
+            if not await scheduler.abandon(kept):
+                break
             removed, kept = await self._state.evict_expired(cutoff, busy=busy)
             evicted += removed
         evicted += await self._state.evict_retained(

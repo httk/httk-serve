@@ -495,7 +495,9 @@ settling: the failure is logged as an error and `terminal_at` is left unset,
 and the next `evict_records()` sets it to its own time, from which the process
 is retained as usual. `evict_records()` finds and evicts the records of rule 1
 in one step, after dropping their waiting callbacks, so none gets a new
-callback in between.
+callback in between. A process whose callback is still held for the response
+that admitted it (the response has not been sent yet) is kept, and evicted by
+a later run.
 
 ## Protected datasets and the data plane
 

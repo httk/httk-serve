@@ -1162,6 +1162,49 @@ def test_every_record_of_a_party_expired_beyond_its_grace_is_evicted_and_its_cal
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("outcome", ["released", "discarded"])
+def test_a_process_whose_callback_is_held_for_its_response_is_kept_for_a_later_eviction_run(outcome: str) -> None:
+    """Eviction of an expired party returns although the response hook holding its callback has not run yet."""
+
+    async def exercise() -> None:
+        tarpit, clock = Tarpit(), Clock()
+        provider = _provider(tarpit, clock)
+        batch = provider.automatic_batch()
+        created = await provider.request_negotiation(
+            _negotiation_request("n1"), consumer=ALICE, consumer_expires_at=EXPIRY, _automatic_batch=batch
+        )
+        pid = str(created["providerPid"])
+        scheduler = _scheduler(provider)
+        assert scheduler.busy("negotiation", pid)
+        abandon = scheduler.abandon
+        calls: list[int] = []
+
+        async def counted(processes: frozenset[tuple[str, str]]) -> int:
+            assert len(calls) < 3, "evict_records keeps abandoning a held callback"
+            calls.append(await abandon(processes))  # type: ignore[arg-type]
+            return calls[-1]
+
+        scheduler.abandon = counted  # type: ignore[method-assign]
+        clock.now = EXPIRY + timedelta(seconds=provider.limits["expired_party_grace_seconds"])
+        assert await provider.evict_records() == 0
+        assert calls == [0]
+        assert pid in provider._state._negotiations
+        if outcome == "released":
+            await provider.release_automatic(batch)
+            assert await provider.evict_records() == 1
+            assert calls == [0, 1]
+        else:
+            provider._discard_automatic(batch)
+            assert await provider.evict_records() == 1
+            assert calls == [0]
+        assert provider._state._negotiations == {}
+        await provider.drain_automatic()
+        _assert_scheduler_idle(scheduler)
+        assert tarpit.calls == []
+
+    asyncio.run(exercise())
+
+
 def test_a_terminal_process_with_a_queued_callback_is_kept_until_the_callback_settles() -> None:
     async def exercise() -> None:
         tarpit, clock = Tarpit(), Clock()
