@@ -157,8 +157,17 @@ def test_function_failure_answers_fixed_500(tmp_path: Path, caplog: pytest.LogCa
         "/about%00",
         "/about%7F",
         "/about%09",
+        "/%20",
+        "/%20about",
+        "/about%20",
+        "/%20.%20",
         "/%2Fstyle.css",
         "/static%2F..%2Fstyle.css",
+        "/style.css/",
+        "/about.anything",
+        "/about.rst",
+        "/about.html/",
+        "/about.md/",
     ],
 )
 def test_non_canonical_routes_answer_404(tmp_path: Path, path: str) -> None:
@@ -199,12 +208,71 @@ def test_static_files_and_the_catch_all_route_still_work(tmp_path: Path) -> None
     assert reserved.status_code == 404 and asset.status_code == 404
 
 
-def test_route_alias_suffix_renders_under_the_source_route(tmp_path: Path) -> None:
-    with _client(_site(tmp_path)) as client:
-        response = client.get("/about.anything")
-    assert response.status_code == 200
-    assert "data-route='about'" in response.text
-    assert "anything" not in response.text
+def test_route_alias_suffix_is_rejected_while_dotted_stems_resolve(tmp_path: Path) -> None:
+    src = _site(tmp_path)
+    (src / "content" / "release-2.1.md").write_text("Release 2.1", encoding="utf-8")
+    with _client(src) as client:
+        assert client.get("/about.anything").status_code == 404
+        assert client.get("/about.rst").status_code == 404
+        dotted = client.get("/release-2.1")
+    assert dotted.status_code == 200
+    assert "data-route='release-2.1'" in dotted.text
+    assert "Release 2.1" in dotted.text
+
+
+def test_static_files_stream_via_file_response(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = _site(tmp_path)
+    (src / "static" / "style.css").write_text("0123456789", encoding="utf-8")
+
+    def fail_render(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("static file should stream without SiteEngine.render")
+
+    monkeypatch.setattr(SiteEngine, "render", fail_render)
+    with _client(src) as client:
+        full = client.get("/style.css")
+        partial = client.get("/style.css", headers={"Range": "bytes=0-3"})
+    assert (full.status_code, full.text) == (200, "0123456789")
+    assert full.headers["x-content-type-options"] == "nosniff"
+    assert full.headers["x-frame-options"] == "SAMEORIGIN"
+    assert (partial.status_code, partial.text) == (206, "0123")
+
+
+def test_postvars_requires_exact_media_type(tmp_path: Path) -> None:
+    src = _function_site(tmp_path, "def execute(global_data, name='none'):\n    return name\n", "?name")
+    with _client(src) as client:
+        spoofed = client.post(
+            "/greet",
+            content=b'{"name":"Alice"}',
+            headers={"content-type": "text/plain; x=application/json"},
+        )
+        exact = client.post(
+            "/greet",
+            content=b'{"name":"Alice"}',
+            headers={"content-type": "application/json; charset=utf-8"},
+        )
+    assert spoofed.status_code == 200 and "Hello none!" in spoofed.text
+    assert exact.status_code == 200 and "Hello Alice!" in exact.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"a":' * 10 + "1" + "}" * 10,
+        '{"token": 1e400}',
+        '{"token": NaN}',
+        '{"token": "\\ud800"}',
+        '{"token": "a", "token": "b"}',
+    ],
+)
+def test_table_page_enforces_strict_json_limits(tmp_path: Path, body: str) -> None:
+    with _client(_site(tmp_path), limits={"json_depth": 5}) as client:
+        response = client.post(
+            "/_httk/serve/table/page",
+            content=body,
+            headers={"content-type": "application/json"},
+        )
+    assert response.status_code == 400
+    assert response.text == "Invalid table pagination request."
 
 
 # -- POST bounds ----------------------------------------------------------------------------

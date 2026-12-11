@@ -1128,3 +1128,93 @@ def test_the_total_timeout_bounds_a_send_to_a_peer_that_never_reads_or_closes() 
         await server.wait_closed()
 
     asyncio.run(exercise())
+
+
+def test_callback_host_canonicalizes_ipv6_literals_and_trailing_dots() -> None:
+    assert callback_host("https://[2001:0db8:0000:0000::0001]/a") == "2001:db8::1"
+    assert callback_host("https://[2001:db8::1]/b") == "2001:db8::1"
+    assert callback_host("https://example.com./a") == "example.com"
+    assert callback_host("https://EXAMPLE.COM/b") == "example.com"
+
+    async def exercise() -> None:
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def held(
+            _target: _WebhookTarget, _address: _ResolvedAddress, _timeout: float
+        ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            started.set()
+            await release.wait()
+            return _no_content_reader(), cast("asyncio.StreamWriter", _Writer())
+
+        poster = PinnedHttpsJsonPoster(
+            max_concurrency=4,
+            max_concurrency_per_host=1,
+            queue_timeout=0.05,
+            resolver=_public_resolver,
+            connector=held,
+        )
+        first = asyncio.create_task(poster("https://same.example/a", {}))
+        await started.wait()
+        with pytest.raises(CallbackCapacityError):
+            await poster("https://same.example./b", {})
+        release.set()
+        assert await first == 204
+
+        release.clear()
+        started.clear()
+        ipv6_poster = PinnedHttpsJsonPoster(
+            max_concurrency=4,
+            max_concurrency_per_host=1,
+            queue_timeout=0.05,
+            allow_private_addresses=True,
+            resolver=_resolver,
+            connector=held,
+        )
+        first_v6 = asyncio.create_task(ipv6_poster("https://[0:0:0:0:0:0:0:1]/a", {}))
+        await started.wait()
+        with pytest.raises(CallbackCapacityError):
+            await ipv6_poster("https://[::1]/b", {})
+        release.set()
+        assert await first_v6 == 204
+
+    asyncio.run(exercise())
+
+
+def test_chunked_response_bounds_trailers_and_chunk_extensions() -> None:
+    async def run_with(raw_response: bytes) -> int:
+        async def connector(
+            _target: _WebhookTarget, _address: _ResolvedAddress, _timeout: float
+        ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            reader = asyncio.StreamReader()
+            reader.feed_data(raw_response)
+            reader.feed_eof()
+            return reader, cast("asyncio.StreamWriter", _Writer())
+
+        poster = PinnedHttpsJsonPoster(resolver=_public_resolver, connector=connector)
+        return await poster("https://peer.example/cb", {})
+
+    async def exercise() -> None:
+        # Valid chunked response with a modest extension and trailer still succeeds.
+        ok = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;ext=1\r\nok\r\n0\r\nX-Trailer: ok\r\n\r\n"
+        assert await run_with(ok) == 200
+
+        # Excessive trailers exceed the shared header/trailer byte cap.
+        big_trailers = (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n"
+            + (b"X-T: " + b"a" * 4000 + b"\r\n") * 20
+            + b"\r\n"
+        )
+        with pytest.raises(WebhookTransportError, match="headers exceeded"):
+            await run_with(big_trailers)
+
+        # Repeated chunk extensions exceed the chunk-framing byte cap even with a tiny body.
+        big_extensions = (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            + (b"1;" + b"e" * 4000 + b"\r\nx\r\n") * 20
+            + b"0\r\n\r\n"
+        )
+        with pytest.raises(WebhookTransportError, match="chunk framing exceeded"):
+            await run_with(big_extensions)
+
+    asyncio.run(exercise())

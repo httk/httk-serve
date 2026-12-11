@@ -19,6 +19,7 @@ def test_file_map_is_allowlisted_and_supports_file_response_semantics(tmp_path: 
         assert response.content == b"abcdef"
         assert response.headers["content-length"] == "6"
         assert response.headers["content-type"].startswith("text/csv")
+        assert response.headers["x-content-type-options"] == "nosniff"
         assert "etag" in response.headers
         assert "last-modified" in response.headers
 
@@ -51,6 +52,7 @@ def test_file_map_observes_replacement_and_missing_files(tmp_path: Path) -> None
     assert first.content != second.content
     assert second.json() == {"replacement": True}
     assert missing.status_code == 404
+    assert missing.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.parametrize("path", ["data.csv", "/", "/a/../b", "//host/file", "/a//b", "/a/"])

@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from httk.serve.http import ServeApp
+from httk.serve.http._routing import _is_utf8
 from httk.serve.http.identifiers import is_json_encodable_text, is_visible_ascii_identifier
 from httk.serve.http.limits import HttpLimits
 from httk.serve.http.openapi import (
@@ -400,11 +401,13 @@ async def _internal_error(request: Request, _error: Exception) -> Response:
 
 
 class _RejectControlCharacters:
-    """Answer a decoded path holding a C0 control character or DEL with the DSP ``404`` before routing.
+    """Reject malformed HTTP paths and query strings in DSP JSON format before routing.
 
-    Starlette route patterns end in ``$``, which also matches before a final
-    newline, so such a path could otherwise reach an operation, the gate or an
-    ``endpoints`` application under a name that is not the route's.
+    A decoded ``path`` or ``root_path`` holding a C0 control character or DEL
+    answers the DSP ``404``; a raw ``query_string`` that is not valid UTF-8
+    answers the DSP ``400``. Running outside ``_Endpoints`` and
+    ``_ConsumerGate`` ensures mounted endpoints and protocol areas share the
+    same guard.
 
     :param app: Downstream ASGI application.
     """
@@ -413,9 +416,25 @@ class _RejectControlCharacters:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and _has_control_character(scope["path"]):
-            await _route_error(scope, 404, "not-found", "not found", {})(scope, receive, send)
-            return
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            root_path = scope.get("root_path", "")
+            if (
+                not isinstance(path, str)
+                or not isinstance(root_path, str)
+                or _has_control_character(path)
+                or _has_control_character(root_path)
+            ):
+                safe_scope = (
+                    scope
+                    if isinstance(path, str) and isinstance(root_path, str)
+                    else {**scope, "path": "", "root_path": ""}
+                )
+                await _route_error(safe_scope, 404, "not-found", "not found", {})(scope, receive, send)
+                return
+            if not _is_utf8(scope.get("query_string", b"")):
+                await _route_error(scope, 400, "invalid-request", "invalid request", {})(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 

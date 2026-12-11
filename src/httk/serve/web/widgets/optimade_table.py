@@ -115,7 +115,7 @@ def render(
 
     normalized_base_url = _base_url(base_url)
     normalized_entry_type = _identifier(entry_type, field="entry_type")
-    normalized_columns = _columns(columns)
+    normalized_columns, header_titles = _columns(columns)
     if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 500:
         raise OptimadeTableProtocolError("page_size must be an integer between 1 and 500")
     normalized_caption = _text(caption, field="caption", maximum=MAX_OPTIMADE_LABEL_CHARS)
@@ -168,10 +168,7 @@ def render(
     widget_id = escape(context.widget_id, quote=True)
     config_id = escape(f"httk-serve-optimade-table-{context.widget_id}-config", quote=True)
     headers = "".join(
-        f'<th scope="col" title="{escape(_header_title(column), quote=True)}" '
-        f'class="httk-serve-optimade-table__header httk-serve-optimade-table__header--{column["align"]}">'
-        f'{escape(cast(str, column["label"]), quote=False)}</th>'
-        for column in normalized_columns
+        _header_cell(column, title) for column, title in zip(normalized_columns, header_titles, strict=True)
     )
     summary_shell = (
         '<div class="httk-serve-optimade-table__summary" data-httk-serve-optimade-summary hidden></div>'
@@ -286,28 +283,39 @@ def _filter(value: object) -> str | None:
     return text
 
 
-def _columns(value: object) -> list[dict[str, object]]:
+def _columns(value: object) -> tuple[list[dict[str, object]], list[str | None]]:
     if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
         raise OptimadeTableProtocolError("columns must be a sequence of strings or mappings")
     if not 1 <= len(value) <= MAX_OPTIMADE_COLUMNS:
         raise OptimadeTableProtocolError(f"columns must contain between 1 and {MAX_OPTIMADE_COLUMNS} entries")
     result: list[dict[str, object]] = []
+    titles: list[str | None] = []
     keys: set[str] = set()
     for column in value:
+        has_title = False
+        explicit_title: str | None = None
         if isinstance(column, str):
             key = _identifier(column, field="column key")
             label = key
             align = "start"
         elif isinstance(column, Mapping):
-            if set(column) - {"key", "label", "align", "format", "description"} or "key" not in column:
+            if set(column) - {"key", "label", "align", "format", "description", "title"} or "key" not in column:
                 raise OptimadeTableProtocolError(
-                    "column mappings may contain only key, label, align, format, and description"
+                    "column mappings may contain only key, label, align, format, description, and title"
                 )
             key = _identifier(column["key"], field="column key")
             label = _text(column.get("label", key), field="column label", maximum=MAX_OPTIMADE_LABEL_CHARS)
             align = column.get("align", "start")
             if not isinstance(align, str) or align not in _ALIGNMENTS:
                 raise OptimadeTableProtocolError("column align must be start, center, or end")
+            if "title" in column:
+                has_title = True
+                raw_title = column["title"]
+                explicit_title = (
+                    None
+                    if raw_title is None
+                    else _text(raw_title, field="column title", maximum=MAX_OPTIMADE_TEXT_CHARS)
+                )
         else:
             raise OptimadeTableProtocolError("columns must contain only strings or mappings")
         normalized_format = (
@@ -321,22 +329,31 @@ def _columns(value: object) -> list[dict[str, object]]:
         if key in keys:
             raise OptimadeTableProtocolError("column keys must be unique")
         keys.add(key)
-        result.append(
-            {
-                "key": key,
-                "label": label,
-                "align": align,
-                **({"format": normalized_format} if normalized_format is not None else {}),
-                **({"description": normalized_description} if normalized_description is not None else {}),
-            }
-        )
-    return result
+        entry: dict[str, object] = {
+            "key": key,
+            "label": label,
+            "align": align,
+            **({"format": normalized_format} if normalized_format is not None else {}),
+            **({"description": normalized_description} if normalized_description is not None else {}),
+        }
+        result.append(entry)
+        titles.append(explicit_title if has_title else _header_title(entry))
+    return result, titles
 
 
 def _header_title(column: Mapping[str, object]) -> str:
     key = cast(str, column["key"])
     description = column.get("description")
     return f"{key} — {description}" if description is not None else key
+
+
+def _header_cell(column: Mapping[str, object], title: str | None) -> str:
+    title_attr = f' title="{escape(title, quote=True)}"' if title is not None else ""
+    return (
+        f'<th scope="col"{title_attr} '
+        f'class="httk-serve-optimade-table__header httk-serve-optimade-table__header--{column["align"]}">'
+        f'{escape(cast(str, column["label"]), quote=False)}</th>'
+    )
 
 
 def _column_format(value: object) -> str | dict[str, object]:

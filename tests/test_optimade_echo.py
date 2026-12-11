@@ -830,3 +830,48 @@ def test_hyphenated_include_tokens_are_refused_unless_served() -> None:
     )
     assert "evil" not in refused.text.replace(refused.json()["meta"]["query"]["representation"], "")
     assert served.status_code == 200, served.text
+
+
+def test_malformed_ipv6_host_rejected_and_not_used_in_links() -> None:
+    assert asgi._split_host("[::::]") is None
+    assert asgi._split_host("[::1%eth0]") is None
+    assert asgi._split_host("[0:0:0:0:0:0:0:1]:8080") == ("::1", 8080)
+
+    with pytest.raises(ValueError):
+        _schema_app(config=OptimadeConfig(allowed_hosts=("[::::]",)))
+
+    with TestClient(_schema_app(config=OptimadeConfig(allowed_hosts=("*",))), base_url="http://testserver") as client:
+        response = client.get("/v1/info", headers={"host": "[::::]"})
+    assert response.status_code == 200
+    assert "[::::]" not in response.text
+
+
+def test_next_link_percent_encodes_endpoint_path() -> None:
+    from httk.serve.optimade.endpoints.entries import generate_entry_endpoint_reply
+    from httk.serve.optimade.model.request import ValidatedParameters, ValidatedRequest
+
+    class _MoreResults(_Results):
+        more_data_available = True
+
+        def __iter__(self) -> Iterator[ResultRow]:
+            yield ResultRow(values={"id": "r1", "type": "_httk_structures~revs"})
+
+    request = ValidatedRequest(
+        endpoint="_httk_structures~revs",
+        endpoint_path="structures/id with space#frag?q/_httk_revs",
+        baseurl="http://testserver/v1/",
+        representation="/structures/id%20with%20space%23frag%3Fq/_httk_revs",
+        version="1.3.0",
+        query=ValidatedParameters(page_limit=1),
+        revisions=True,
+    )
+    document = generate_entry_endpoint_reply(
+        request,
+        OptimadeConfig(),
+        _MoreResults(count=1),
+        data_available=2,  # type: ignore[arg-type]
+    )
+    next_link = document["links"]["next"]
+    assert next_link.startswith("http://testserver/v1/structures/id%20with%20space%23frag%3Fq/_httk_revs?")
+    assert " " not in next_link
+    assert "#" not in next_link

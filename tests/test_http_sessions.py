@@ -1,6 +1,8 @@
 """Checks for the anonymous-session tokens of ``httk.serve.http.sessions`` and their endpoint."""
 
+import asyncio
 import base64
+import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -256,9 +258,65 @@ def test_standalone_session_app_answers_any_path_and_rejects_other_issuers() -> 
         unrouted = client.post("/a%0Ab")
         assert unrouted.status_code == 404
         assert unrouted.headers["cache-control"] == "no-store"
+        assert unrouted.headers["x-content-type-options"] == "nosniff"
         assert unrouted.json() == {"error": "not_found"}
+        assert response.headers["x-content-type-options"] == "nosniff"
     with pytest.raises(TypeError):
         create_anonymous_session_app(object())  # type: ignore[arg-type]
+
+
+def test_standalone_session_app_guards_control_chars_and_non_utf8_query() -> None:
+    app = create_anonymous_session_app(_sessions())
+
+    async def raw_post(
+        path: str, *, root_path: str = "", query_string: bytes = b""
+    ) -> tuple[int, dict[str, str], dict[str, str]]:
+        messages: list[dict[str, object]] = []
+
+        async def receive() -> dict[str, object]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, object]) -> None:
+            messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("latin-1"),
+            "root_path": root_path,
+            "query_string": query_string,
+            "headers": [],
+            "client": ("127.0.0.1", 1),
+            "server": ("testserver", 80),
+            "state": {},
+        }
+        await app(scope, receive, send)
+        start = next(message for message in messages if message["type"] == "http.response.start")
+        headers = {
+            name.decode("latin-1").lower(): value.decode("latin-1")
+            for name, value in start["headers"]  # type: ignore[attr-defined]
+        }
+        body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")  # type: ignore[misc]
+        return int(start["status"]), headers, json.loads(body)  # type: ignore[arg-type]
+
+    for bad_path in ("/a\x00b", "/a\rb", "/a\x7fb"):
+        status, headers, payload = asyncio.run(raw_post(bad_path))
+        assert (status, payload) == (404, {"error": "not_found"})
+        assert headers["cache-control"] == "no-store"
+        assert headers["x-content-type-options"] == "nosniff"
+
+    status, headers, payload = asyncio.run(raw_post("/", root_path="/bad\x00root"))
+    assert (status, payload) == (404, {"error": "not_found"})
+    assert headers["x-content-type-options"] == "nosniff"
+
+    status, headers, payload = asyncio.run(raw_post("/", query_string=b"a=\xff"))
+    assert (status, payload) == (400, {"error": "invalid_request"})
+    assert headers["cache-control"] == "no-store"
+    assert headers["x-content-type-options"] == "nosniff"
 
 
 def test_sessions_never_load_dsp() -> None:

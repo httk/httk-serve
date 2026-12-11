@@ -195,6 +195,7 @@ function confirmLabels(shell, config, properties) {
     if (!kind) return;
     caption = `${caption}: ${kind.title}`;
     const header = table.querySelectorAll("thead th")[1];
+    if (header) header.title = kind.name;
     const target = header?.querySelector(".httk-serve-optimade-table__sort-link") ?? header;
     if (target) target.textContent = kind.unit ? `${kind.title} (${kind.unit})` : kind.title;
   }

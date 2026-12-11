@@ -91,7 +91,11 @@ def render(
             base_url=resolved_base_url,
             entry_type=entry_type,
             columns=[
-                {"key": key, "label": _SELECTED_KIND_LABEL if key == kind else _COLUMN_LABELS.get(key, key)}
+                {
+                    "key": key,
+                    "label": _SELECTED_KIND_LABEL if key == kind else _COLUMN_LABELS.get(key, key),
+                    **({"title": None} if key == kind else {}),
+                }
                 | ({"format": "formula"} if key == "chemical_formula_reduced" else {})
                 for key in columns
             ],

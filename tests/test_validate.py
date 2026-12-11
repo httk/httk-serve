@@ -428,3 +428,19 @@ def test_redirect_url_version_rejects_api_hint(hint: str, status: int) -> None:
     with pytest.raises(OptimadeError) as excinfo:
         redirect_url_version(make_request("/structures?api_hint=" + hint))
     assert excinfo.value.response_code == status
+
+
+def test_dimension_slices_bounds() -> None:
+    too_many = ",".join(f"d{i}[0:1:1]" for i in range(257))
+    with pytest.raises(OptimadeError) as excinfo:
+        validate_optimade_request(make_request(f"/structures/s1?dimension_slices={too_many}"), "1.3.0", SCHEMA)
+    assert excinfo.value.response_code == 400
+
+    too_long = f"{'a' * 129}[0:1:1]"
+    with pytest.raises(OptimadeError) as excinfo:
+        validate_optimade_request(make_request(f"/structures/s1?dimension_slices={too_long}"), "1.3.0", SCHEMA)
+    assert excinfo.value.response_code == 400
+
+    within = ",".join(f"d{i}[0:1:1]" for i in range(4))
+    validated = validate_optimade_request(make_request(f"/structures/s1?dimension_slices={within}"), "1.3.0", SCHEMA)
+    assert set(validated.query.dimension_slices) == {"d0", "d1", "d2", "d3"}

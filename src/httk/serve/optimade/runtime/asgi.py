@@ -1,5 +1,6 @@
 """Mount-aware Starlette runtime for the generic OPTIMADE engine."""
 
+import ipaddress
 import json
 import logging
 import re
@@ -37,7 +38,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # A DNS name or IPv4 address (lowercased before matching), with an optional trailing dot.
 _HOSTNAME_RE = re.compile(r'[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?')
-_IPV6_RE = re.compile(r'[0-9a-f:.]*:[0-9a-f:.]*')
 _PORT_RE = re.compile(r'[0-9]{1,5}')
 # The hosts a request may name without a configured base URL when
 # allowed_hosts is None, besides the address the connection was accepted on.
@@ -158,12 +158,23 @@ def _validated_cors_origins(origins: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_canonical_cors_origin(origin) for origin in origins))
 
 
+def _valid_ipv6(address: str) -> str | None:
+    """Return the canonical compressed IPv6 address if ``address`` is valid without a zone id."""
+    if "%" in address:
+        return None
+    try:
+        return ipaddress.IPv6Address(address).compressed
+    except ValueError:
+        return None
+
+
 def _split_host(value: str, *, bare_ipv6: bool = False) -> tuple[str, int | None] | None:
     """Split ``host[:port]`` into a normalized host and an optional port, or ``None`` if malformed.
 
     The host is a DNS name or IPv4 address (lowercased, without a trailing
-    dot) or a bracketed IPv6 address (lowercased, without the brackets);
-    ``bare_ipv6`` also admits an unbracketed IPv6 address without a port.
+    dot) or a bracketed IPv6 address (canonical compressed form, without the
+    brackets); ``bare_ipv6`` also admits an unbracketed IPv6 address without a
+    port.
     """
     if not value or len(value) > _MAX_HOST_LENGTH or not value.isascii():
         return None
@@ -171,17 +182,19 @@ def _split_host(value: str, *, bare_ipv6: bool = False) -> tuple[str, int | None
     port_text: str | None = None
     if value.startswith("["):
         address, bracket, rest = value[1:].partition("]")
-        if not bracket or _IPV6_RE.fullmatch(address) is None:
+        canonical = _valid_ipv6(address) if bracket else None
+        if canonical is None:
             return None
-        host = address
+        host = canonical
         if rest:
             if not rest.startswith(":"):
                 return None
             port_text = rest[1:]
     elif bare_ipv6 and value.count(":") > 1:
-        if _IPV6_RE.fullmatch(value) is None:
+        canonical = _valid_ipv6(value)
+        if canonical is None:
             return None
-        host = value
+        host = canonical
     else:
         host, colon, port = value.partition(":")
         if colon:

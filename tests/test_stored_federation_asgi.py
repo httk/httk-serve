@@ -1,6 +1,7 @@
 """ASGI coverage for the lazy stored-entry federation adapter."""
 
 import asyncio
+import logging
 import warnings
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -330,7 +331,7 @@ def test_multiple_sources_push_filter_sort_and_pagination() -> None:
             assert invalid_filter.status_code == 400
 
 
-def test_duplicate_public_ids_map_to_safe_http_500_and_remain_auditable() -> None:
+def test_duplicate_public_ids_map_to_safe_http_500_and_remain_auditable(caplog: pytest.LogCaptureFixture) -> None:
     duplicated = _structure("Na")
     with ExitStack() as stack:
         first_database = stack.enter_context(Backend.sqlite())
@@ -349,15 +350,21 @@ def test_duplicate_public_ids_map_to_safe_http_500_and_remain_auditable() -> Non
             )
         assert caught
 
-        with _client(adapter) as client:
+        with (
+            caplog.at_level(logging.ERROR, logger="httk.serve.optimade.backend.stores"),
+            _client(adapter) as client,
+        ):
             direct = client.get(f"/structures/{duplicate_id}")
             assert direct.status_code == 500
             detail = direct.json()["errors"][0]["detail"]
             assert duplicate_id not in detail
-            assert "first" in detail and "second" in detail
-            assert "audit_duplicate_ids" in detail
+            assert "first" not in detail and "second" not in detail
+            assert "audit_duplicate_ids" not in detail
             assert "SELECT" not in detail.upper()
             assert "source_index" not in detail
+            assert duplicate_id in caplog.text
+            assert "first" in caplog.text and "second" in caplog.text
+            assert "audit_duplicate_ids" in caplog.text
 
             page = client.get("/structures", params={"page_limit": "1"})
             assert page.status_code == 500

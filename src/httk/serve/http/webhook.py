@@ -413,18 +413,22 @@ def check_callback_url(url: str, *, allow_private_addresses: bool = False) -> No
 
 
 def _host_key(target: _WebhookTarget) -> str:
-    """Return the key of a parsed target's host for the per-host slots: its lowercase IDNA name or address literal."""
-    return target.hostname.lower()
+    """Return the canonical key of a parsed target's host for per-host slots."""
+    hostname = target.hostname.lower()
+    try:
+        return ipaddress.ip_address(hostname).compressed
+    except ValueError:
+        return hostname.rstrip(".")
 
 
 def callback_host(url: str) -> str:
     """Return the key under which :class:`PinnedHttpsJsonPoster` counts a URL's host for its per-host slots.
 
-    The key is the host's lowercase IDNA name or address literal, as the
-    poster's own parse yields it; two URLs share per-host slots exactly when
-    their keys are equal. A scheduler that keeps its own per-host bound, such
-    as the DSP provider's callback scheduler, uses it to count hosts the way
-    the poster does. The address policy is not applied.
+    The key is the canonicalized host: a lowercase IDNA name without trailing
+    dots, or a canonicalized IP address literal. Two URLs share per-host slots
+    exactly when their keys are equal. A scheduler that keeps its own per-host
+    bound, such as the DSP provider's callback scheduler, uses it to count
+    hosts the way the poster does. The address policy is not applied.
 
     :param url: Callback URL.
     :return: The host key.
@@ -812,7 +816,7 @@ class PinnedHttpsJsonPoster:
                 raise WebhookTransportError("callback returned malformed HTTP headers") from error
             headers[name.lower()] = value.strip()
         if headers.get("transfer-encoding", "").lower() == "chunked":
-            await self._read_chunked_body(reader)
+            await self._read_chunked_body(reader, header_bytes=header_bytes)
         elif "content-length" in headers:
             if _CONTENT_LENGTH.fullmatch(headers["content-length"]) is None:
                 raise WebhookTransportError("callback returned an invalid Content-Length")
@@ -824,23 +828,35 @@ class PinnedHttpsJsonPoster:
             await self._read_to_eof(reader)
         return status
 
-    async def _read_chunked_body(self, reader: asyncio.StreamReader) -> None:
-        """Read a chunked response while applying the configured decoded-body limit."""
+    async def _read_chunked_body(self, reader: asyncio.StreamReader, *, header_bytes: int = 0) -> None:
+        """Read a chunked response while applying decoded-body, chunk-framing, and trailer limits."""
         received = 0
+        framing_bytes = 0
         while True:
             line = await self._readline(reader)
+            framing_bytes += len(line)
+            if framing_bytes > _HEADER_LIMIT:
+                raise WebhookTransportError("callback response chunk framing exceeded the configured limit")
             size_text = line.split(b";", 1)[0].strip()
             if _CHUNK_SIZE.fullmatch(size_text) is None:
                 raise WebhookTransportError("callback returned an invalid chunk size")
             size = int(size_text, 16)
             if size == 0:
-                while await self._readline(reader) != b"\r\n":
-                    pass
-                return
+                trailer_bytes = header_bytes
+                while True:
+                    trailer = await self._readline(reader)
+                    if trailer == b"\r\n":
+                        return
+                    trailer_bytes += len(trailer)
+                    if trailer_bytes > _HEADER_LIMIT:
+                        raise WebhookTransportError("callback response headers exceeded the configured limit")
             received += size
             if received > self._response_body_limit:
                 raise WebhookTransportError("callback response body exceeded the configured limit")
             await self._readexactly(reader, size)
+            framing_bytes += 2
+            if framing_bytes > _HEADER_LIMIT:
+                raise WebhookTransportError("callback response chunk framing exceeded the configured limit")
             if await self._readexactly(reader, 2) != b"\r\n":
                 raise WebhookTransportError("callback returned malformed chunk framing")
 

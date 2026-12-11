@@ -83,6 +83,9 @@ export function formatCellValue(value, maximum = MAX_CELL_CHARS) {
 const SUMMARY_KEYWORDS = new Set(["AND", "OR", "NOT", "HAS", "ALL", "ANY", "ONLY", "CONTAINS", "STARTS", "ENDS", "WITH"]);
 const SUMMARY_OP_PREFIX = { "!=": "≠ ", "<=": "≤ ", ">=": "≥ ", "<": "< ", ">": "> " };
 const SUMMARY_PILL_MAX_CHARS = 256;
+const SORT_PROPERTY_RE = /^[a-z_][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
+const SORT_PROPERTY_MAX_CHARS = 128;
+const SORT_COMPONENTS_MAX = 16;
 
 /** Fixed label before the filter pills, so their values read as the visitor's own filter. */
 export const SUMMARY_FILTER_LABEL = "Your filter:";
@@ -233,6 +236,8 @@ export function parseSortPill(sort) {
     const descending = token.startsWith("-");
     const property = descending ? token.slice(1) : token;
     if (!property || property === "id") continue;
+    if (property.length > SORT_PROPERTY_MAX_CHARS || !SORT_PROPERTY_RE.test(property)) return null;
+    if (components.length >= SORT_COMPONENTS_MAX) return null;
     components.push({ property, descending });
   }
   return components.length ? components : null;
@@ -419,9 +424,10 @@ export function renderSummary(element, document, summary, pills, filterActive, p
     rendered = true;
   });
   if (pills?.sort) {
-    const text = pills.sort
+    const rawText = pills.sort
       .map((component) => `${fields[component.property]?.label ?? component.property} ${component.descending ? "↓" : "↑"}`)
       .join(", ");
+    const text = formatCellValue(rawText, SUMMARY_PILL_MAX_CHARS).text;
     const href = sortPillHref(sortQuery, search);
     element.append(summaryPill(document, "Sorted by", text, { href, ariaLabel: `Remove sort ${text}`, onRemove: onRemovePill }));
     rendered = true;

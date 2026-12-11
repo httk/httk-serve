@@ -322,13 +322,23 @@ def _raise_stored_error(error: Exception) -> NoReturn:
             for origin in origins
             if isinstance(getattr(origin, "source", None), str) and isinstance(getattr(origin, "backing", None), str)
         )
-        # The id may be the one a client requested: it goes to the server log only.
-        _LOGGER.error("duplicate public entry id %r in the stored federation", public_id)
-        detail = "Duplicate public entry id"
+        # The id and internal source/backing names go to the server log only.
         if origin_names:
-            detail += " was found in " + ", ".join(origin_names)
-        detail += "; run audit_duplicate_ids() on the stored federation."
-        raise OptimadeError(detail, 500, "Internal server error") from error
+            _LOGGER.error(
+                "duplicate public entry id %r in the stored federation (%s); run audit_duplicate_ids()",
+                public_id,
+                ", ".join(origin_names),
+            )
+        else:
+            _LOGGER.error(
+                "duplicate public entry id %r in the stored federation; run audit_duplicate_ids()",
+                public_id,
+            )
+        raise OptimadeError(
+            "Stored entry federation encountered a duplicate public entry id.",
+            500,
+            "Internal server error",
+        ) from error
     raise error
 
 

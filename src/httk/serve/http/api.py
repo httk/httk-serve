@@ -241,8 +241,13 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
 
         async def mapped_file(_request: Request, *, path: Path = target) -> Response:
             if not path.is_file():
-                return Response("Not Found", status_code=404, media_type="text/plain")
-            return FileResponse(path)
+                return Response(
+                    "Not Found",
+                    status_code=404,
+                    media_type="text/plain",
+                    headers={"X-Content-Type-Options": "nosniff"},
+                )
+            return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
 
         mapped_file.__name__ = f"mapped_file_{len(routes)}"
         routes.append(Route(url_path, mapped_file, methods=["GET"]))

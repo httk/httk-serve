@@ -256,6 +256,21 @@ test("sort pills drop id tiebreakers only; the authored default pills like any o
   assert.deepEqual(parseSortPill("nsites,-energy"), [{ property: "nsites", descending: false }, { property: "energy", descending: true }]);
   assert.equal(parseSortPill(null), null);
   assert.equal(parseSortPill(""), null);
+  // Non-identifier text, oversized names, and excessive component counts are rejected.
+  assert.equal(parseSortPill("We have moved our login portal"), null);
+  assert.equal(parseSortPill("nsites,We have moved"), null);
+  assert.equal(parseSortPill("a".repeat(129)), null);
+  assert.equal(parseSortPill(Array.from({ length: 17 }, (_, i) => `p${i}`).join(",")), null);
+});
+
+test("sort pill text is capped at 256 characters", () => {
+  const doc = stubDocument();
+  const el = stubElement();
+  const longSort = Array.from({ length: 16 }, (_, i) => ({ property: `prop_${String(i).padStart(2, "0")}_${"x".repeat(30)}`, descending: false }));
+  renderSummary(el, doc, { noun: "entries", fields: {} }, { filter: [], sort: longSort }, false, { dataReturned: null, dataAvailable: null });
+  const textNode = el.children[0].children[1];
+  assert.equal(textNode.text.trimStart().length, 256);
+  assert.equal(textNode.text.endsWith("…"), true);
 });
 
 test("the resolved authored default sort renders as a removable pill, same as a URL-overridden sort", () => {

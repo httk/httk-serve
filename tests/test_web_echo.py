@@ -103,11 +103,10 @@ def test_request_path_is_never_echoed(client: TestClient, path: str) -> None:
 
 
 def test_a_path_alias_never_reaches_the_page_route(client: TestClient) -> None:
-    # An existing page reached through an alias suffix renders under its own route only.
+    # An unknown suffix does not alias an existing content source and never echoes.
     response = client.get(f"/search.{quote(IDENTIFIER)}")
-    assert response.status_code == 200
+    assert response.status_code == 404
     _assert_no_echo(response, IDENTIFIER, "we_have_moved")
-    assert "data-route='search'" in response.text
 
 
 @pytest.mark.parametrize(
@@ -150,7 +149,9 @@ def test_table_query_within_bounds_is_kept_as_data_only(client: TestClient) -> N
 
 
 class _Text(HTMLParser):
-    """Collect the visible text of a page: text nodes outside scripts and styles."""
+    """Collect the visible text of a page: text nodes and user-visible attributes outside scripts and styles."""
+
+    _VISIBLE_ATTRS = frozenset({"title", "aria-label", "placeholder", "alt"})
 
     def __init__(self) -> None:
         super().__init__()
@@ -160,6 +161,11 @@ class _Text(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"script", "style"}:
             self._hidden += 1
+            return
+        if not self._hidden:
+            for name, value in attrs:
+                if name in self._VISIBLE_ATTRS and value:
+                    self.parts.append(value)
 
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style"}:

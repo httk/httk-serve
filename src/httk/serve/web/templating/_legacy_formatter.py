@@ -1,5 +1,6 @@
 import ast
 import string
+import threading
 from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
@@ -14,8 +15,15 @@ class UnquotedText(str):
 class HttkTemplateFormatter(string.Formatter):
     def __init__(self) -> None:
         super().__init__()
-        self._current_args: Sequence[Any] = ()
-        self._current_kwargs: Mapping[str, Any] = {}
+        self._state = threading.local()
+
+    @property
+    def _current_args(self) -> Sequence[Any]:
+        return getattr(self._state, "args", ())
+
+    @property
+    def _current_kwargs(self) -> Mapping[str, Any]:
+        return getattr(self._state, "kwargs", {})
 
     def format_field(self, value: Any, format_spec: str) -> str:
         return self._format_field(value, format_spec, quote=None)
@@ -121,9 +129,6 @@ class HttkTemplateFormatter(string.Formatter):
                 except (TypeError, ValueError, KeyError, IndexError):
                     return ""
 
-            if newspec == "" and call_func is None:
-                return str(val)
-
             if call_func is not None:
                 val = getattr(val, call_func)
                 newspec = "call" + spec.partition(":call")[-1]
@@ -174,10 +179,10 @@ class HttkTemplateFormatter(string.Formatter):
     ) -> str:
         previous_args = self._current_args
         previous_kwargs = self._current_kwargs
-        self._current_args = args
-        self._current_kwargs = kwargs
+        self._state.args = args
+        self._state.kwargs = kwargs
         try:
             return super().vformat(format_string, args, kwargs)
         finally:
-            self._current_args = previous_args
-            self._current_kwargs = previous_kwargs
+            self._state.args = previous_args
+            self._state.kwargs = previous_kwargs

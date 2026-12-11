@@ -196,16 +196,28 @@ def _parse_dimension_slices(value: str) -> dict[str, RequestedSlice]:
     :param value: Raw ``dimension_slices`` value.
     :return: Requested slices keyed by dimension name.
     :raises httk.serve.optimade.model.errors.OptimadeError: 400 with fixed text for a malformed
-        specification, a bound of ``2**63`` or more, or a zero step.
+        specification, an excessive slice count or name length, a bound of ``2**63`` or more,
+        or a zero step.
     """
+    parts = value.split(",", _NAME_COUNT_MAX)
+    if len(parts) > _NAME_COUNT_MAX:
+        raise _bad_parameter(
+            "dimension_slices",
+            "The dimension_slices parameter of this request is not a comma-separated list of "
+            "name[start:stop:step] slices with decimal integer bounds below 2^63.",
+        )
     result: dict[str, RequestedSlice] = {}
-    for part in value.split(","):
-        part = part.strip()
+    for raw_part in parts:
+        part = raw_part.strip()
         if part == "":
             continue
         match = _DIMENSION_SLICE_RE.fullmatch(part)
         bounds = [int(text) if text != "" else None for text in match.groups()[1:]] if match is not None else []
-        if match is None or any(bound is not None and bound >= _INTEGER_PARAMETER_LIMIT for bound in bounds):
+        if (
+            match is None
+            or len(match.group(1)) > _NAME_LENGTH_MAX
+            or any(bound is not None and bound >= _INTEGER_PARAMETER_LIMIT for bound in bounds)
+        ):
             raise _bad_parameter(
                 "dimension_slices",
                 "The dimension_slices parameter of this request is not a comma-separated list of "

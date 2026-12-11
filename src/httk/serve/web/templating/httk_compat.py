@@ -29,7 +29,6 @@ class HttkCompatTemplateEngine(JinjaTemplateEngine):
 
     def __init__(self, template_dir: Path) -> None:
         super().__init__(template_dir, template_suffixes=LEGACY_TEMPLATE_SUFFIXES)
-        self._legacy_formatter = HttkTemplateFormatter()
 
     def render(self, render_input: TemplateRenderInput) -> str:
         """Render page content using legacy-compatible template resolution.
@@ -63,7 +62,7 @@ class HttkCompatTemplateEngine(JinjaTemplateEngine):
 
         if template_key.endswith(".httkweb.html"):
             template_text = (self.template_dir / template_key).read_text(encoding="utf-8")
-            return self._legacy_formatter.format(template_text, **dict(context))
+            return HttkTemplateFormatter().format(template_text, **dict(context))
 
         template = self._environment.get_template(template_key)
         return template.render(**context)
@@ -78,4 +77,4 @@ class HttkCompatTemplateEngine(JinjaTemplateEngine):
         template_text = (self.template_dir / template_key).read_text(encoding="utf-8")
         working = dict(context)
         working["content"] = UnquotedText(content)
-        return self._legacy_formatter.format(template_text, **working)
+        return HttkTemplateFormatter().format(template_text, **working)

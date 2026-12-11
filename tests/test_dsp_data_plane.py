@@ -968,3 +968,19 @@ def test_distribution_download_url_is_a_required_keyword() -> None:
     with pytest.raises(TypeError):
         DistributionProfile(*values, distribution.access_url)  # type: ignore[call-arg]
     assert DistributionProfile(*values, download_url=None).download_url is None
+
+
+def test_data_plane_sets_nosniff_on_files_and_errors(tmp_path: Path) -> None:
+    with DataHarness(directory=tmp_path) as harness:
+        token = harness.token()
+        harness.secret_transfer(token)
+        credential = harness.credential()
+        ok = harness.client.get(DATA_PATH, headers={"Authorization": f"Bearer {credential}"})
+        unauth = harness.client.get(DATA_PATH)
+        wrong_method = harness.client.post(DATA_PATH)
+    assert ok.status_code == 200
+    assert ok.headers["x-content-type-options"] == "nosniff"
+    assert unauth.status_code == 401
+    assert unauth.headers["x-content-type-options"] == "nosniff"
+    assert wrong_method.status_code == 405
+    assert wrong_method.headers["x-content-type-options"] == "nosniff"

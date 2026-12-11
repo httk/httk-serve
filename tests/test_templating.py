@@ -1,7 +1,16 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
+from starlette.testclient import TestClient
+
+from httk.serve.web.api import create_asgi_app
 from httk.serve.web.engine.site_engine import SiteEngine
 from httk.serve.web.model.config import SiteConfig
+from httk.serve.web.templating._legacy_formatter import HttkTemplateFormatter, UnquotedText
+from httk.serve.web.templating.base import TemplateRenderInput
+from httk.serve.web.templating.httk_compat import HttkCompatTemplateEngine
 
 
 def _make_src(tmp_path: Path) -> Path:
@@ -113,3 +122,92 @@ def test_template_resolution_rejects_absolute_path(tmp_path: Path) -> None:
     html = result.body.decode("utf-8")
     assert "OUTSIDE-ABS" not in html
     assert "<h1>Hello</h1>" in html
+
+
+def test_legacy_formatter_escapes_getitem_and_getattr_values(tmp_path: Path) -> None:
+    formatter = HttkTemplateFormatter()
+    payload = "<script>alert('x')</script>&\""
+    obj = SimpleNamespace(label=payload, raw=UnquotedText("<b>ok</b>"))
+    data = {"q": payload, "raw": UnquotedText("<b>ok</b>"), "none_val": None}
+
+    escaped = "&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt;&amp;&quot;"
+    assert formatter.format("{data:getitem:q}", data=data) == escaped
+    assert formatter.format("{data:quote:getitem:q}", data=data) == escaped
+    assert formatter.format("{data:quote:getitem:raw}", data=data) == "&lt;b&gt;ok&lt;/b&gt;"
+    assert formatter.format("{data:getitem:raw}", data=data) == "<b>ok</b>"
+    assert formatter.format("{data:unquoted:getitem:q}", data=data) == payload
+    assert formatter.format("{data:getitem:none_val}", data=data) == ""
+    assert formatter.format("{data:getitem:missing}", data=data) == ""
+
+    assert formatter.format("{obj:getattr:label}", obj=obj) == escaped
+    assert formatter.format("{obj:quote:getattr:raw}", obj=obj) == "&lt;b&gt;ok&lt;/b&gt;"
+    assert formatter.format("{obj:getattr:raw}", obj=obj) == "<b>ok</b>"
+    assert formatter.format("{obj:unquoted:getattr:label}", obj=obj) == payload
+
+    src = _make_src(tmp_path)
+    (src / "templates" / "default.httkweb.html").write_text("<p>{query:getitem:q}</p>{content}", encoding="utf-8")
+    (src / "templates" / "base_default.httkweb.html").write_text("<html>{content}</html>", encoding="utf-8")
+    (src / "content" / "index.md").write_text("Hello", encoding="utf-8")
+    with TestClient(create_asgi_app(src, compatibility_mode=True)) as client:
+        response = client.get("/", params={"q": payload})
+    assert response.status_code == 200
+    assert escaped in response.text
+    assert "<script>" not in response.text
+
+
+def test_legacy_formatter_is_thread_safe_under_concurrent_renders(tmp_path: Path) -> None:
+    formatter = HttkTemplateFormatter()
+    barrier = threading.Barrier(8)
+
+    def render_direct(worker_id: int) -> str:
+        token = f"secret-{worker_id}"
+
+        def sync_probe() -> str:
+            barrier.wait(timeout=5)
+            return f"probe-{worker_id}"
+
+        template = "{flag:if::{{probe:call}}:{{query:getitem:q}}}|{items:repeat::{{item}}-{{query:getitem:q}};}"
+        return formatter.format(
+            template,
+            flag=True,
+            probe=sync_probe,
+            query={"q": token},
+            items=["a", "b"],
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(render_direct, range(8)))
+
+    for worker_id, output in enumerate(results):
+        token = f"secret-{worker_id}"
+        assert output == f"probe-{worker_id}:{token}|a-{token};b-{token};"
+        for other_id in range(8):
+            if other_id != worker_id:
+                assert f"secret-{other_id}" not in output
+
+    src = _make_src(tmp_path)
+    (src / "templates" / "default.httkweb.html").write_text(
+        "{flag:if::{{probe:call}}:{{query:getitem:q}}}",
+        encoding="utf-8",
+    )
+    engine = HttkCompatTemplateEngine(src / "templates")
+    engine_barrier = threading.Barrier(8)
+
+    def render_engine(worker_id: int) -> str:
+        def sync_probe() -> str:
+            engine_barrier.wait(timeout=5)
+            return f"w{worker_id}"
+
+        return engine.render(
+            TemplateRenderInput(
+                content_html="",
+                template_name="default",
+                base_template_name=None,
+                context={"flag": True, "probe": sync_probe, "query": {"q": f"tok-{worker_id}"}},
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        rendered = list(pool.map(render_engine, range(8)))
+
+    assert rendered == [f"w{i}:tok-{i}" for i in range(8)]

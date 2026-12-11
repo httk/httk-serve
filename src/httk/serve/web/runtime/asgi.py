@@ -9,8 +9,11 @@ full diagnostics of a failure go only to the ``logging`` channel and to
 
 import json
 import logging
+import stat
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from mimetypes import guess_type
+from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import parse_qsl
 
@@ -19,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route, request_response
 from starlette.types import Receive, Scope, Send
 
@@ -113,9 +116,16 @@ async def _handle_request(request: Request) -> Response:
         postvars=postvars,
         headers=_combined_fields(request.headers.raw),
     )
+    route = f"/{path}"
     try:
         # The leading slash makes a path such as "//page" keep its empty segment.
-        result = await run_in_threadpool(engine.render, f"/{path}", request=request_context)
+        resolved = await run_in_threadpool(engine.resolve, route)
+        if resolved.kind == "static" and resolved.source_path is not None:
+            static_response = await _static_response(request, resolved.source_path)
+            if static_response is not None:
+                return static_response
+            return await _not_found(request, depth=path.count("/"))
+        result = await run_in_threadpool(engine.render, route, request=request_context)
     except NotFoundError as exc:
         _LOGGER.debug("site route not found: %r", exc)
         return await _not_found(request, depth=path.count("/"))
@@ -133,6 +143,20 @@ async def _handle_request(request: Request) -> Response:
     return _page_response(request, result)
 
 
+async def _static_response(request: Request, source_path: Path) -> Response | None:
+    """Stream a resolved static file with the page headers without buffering it in memory."""
+
+    try:
+        stat_result = await run_in_threadpool(source_path.stat)
+    except OSError:
+        return None
+    if not stat.S_ISREG(stat_result.st_mode):
+        return None
+    content_type = guess_type(str(source_path))[0] or "application/octet-stream"
+    headers = _response_headers(request, no_store=False)
+    return FileResponse(source_path, media_type=content_type, headers=headers, stat_result=stat_result)
+
+
 async def _not_found(request: Request, *, depth: int) -> Response:
     """Answer a missing route with the site's own ``404`` page, or plain ``Not Found``."""
 
@@ -147,13 +171,20 @@ async def _not_found(request: Request, *, depth: int) -> Response:
     return _page_response(request, result)
 
 
+def _response_headers(request: Request, *, no_store: bool) -> dict[str, str]:
+    """Return the site page headers, forcing ``Cache-Control: no-store`` when needed."""
+
+    headers = dict(request.app.state.page_headers)
+    if no_store or request.method.upper() not in {"GET", "HEAD"}:
+        headers = {name: value for name, value in headers.items() if name.lower() != "cache-control"}
+        headers["Cache-Control"] = "no-store"
+    return headers
+
+
 def _page_response(request: Request, result: PageResult) -> Response:
     """Answer a rendered page or static file with the page headers and, when needed, ``no-store``."""
 
-    headers = dict(request.app.state.page_headers)
-    if result.no_store or request.method.upper() not in {"GET", "HEAD"}:
-        headers = {name: value for name, value in headers.items() if name.lower() != "cache-control"}
-        headers["Cache-Control"] = "no-store"
+    headers = _response_headers(request, no_store=result.no_store)
     return Response(
         content=result.body, status_code=result.status_code, media_type=result.content_type, headers=headers
     )
@@ -286,12 +317,12 @@ async def _handle_table_page(request: Request) -> Response:
             return _table_error("Table pagination request is too large.", status_code=413)
         return _table_error("Invalid table pagination request.", status_code=400)
     try:
-        payload = json.loads(
-            raw.decode("utf-8"),
+        payload = parse_strict_json(
+            raw,
+            request.app.state.limits["json_depth"],
             object_pairs_hook=_no_duplicate_object_pairs,
-            parse_constant=_reject_json_constant,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
+    except InvalidJson:
         return _table_error("Invalid table pagination request.", status_code=400)
     try:
         engine: SiteEngine = request.app.state.engine
@@ -329,10 +360,6 @@ def _table_error(message: str, *, status_code: int, headers: dict[str, str] | No
     response_headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
     response_headers.update(headers or {})
     return Response(message, status_code=status_code, media_type="text/plain", headers=response_headers)
-
-
-def _reject_json_constant(value: str) -> object:
-    raise ValueError(f"non-finite JSON constant: {value}")
 
 
 async def _read_body(request: Request, *, limit: int) -> bytes:
@@ -391,9 +418,9 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
         return {}
 
     raw = await _read_body(request, limit=limits["request_body_bytes"])
-    content_type = request.headers.get("content-type", "").lower()
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
-    if "application/x-www-form-urlencoded" in content_type:
+    if media_type == "application/x-www-form-urlencoded":
         body = raw.decode("utf-8", errors="replace")
         try:
             pairs = parse_qsl(body, keep_blank_values=True, max_num_fields=MAX_FORM_FIELDS)
@@ -401,7 +428,7 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
             raise _RejectedRequest(400) from None
         return dict(pairs)
 
-    if "application/json" in content_type:
+    if media_type == "application/json":
         try:
             payload = parse_strict_json(raw, limits["json_depth"])
         except InvalidJson as error:
@@ -416,7 +443,7 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
             return out_json
         return {}
 
-    if "multipart/form-data" in content_type:
+    if media_type == "multipart/form-data":
         parser = MultiPartParser(
             request.headers,
             _single_chunk(raw),

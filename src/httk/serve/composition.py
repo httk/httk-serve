@@ -7,7 +7,6 @@ from typing import Any
 from urllib.parse import quote
 
 from starlette.applications import Starlette
-from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import Receive, Scope, Send
@@ -147,7 +146,7 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
             children_by_id[app_id] = child
             children.append(child)
         if mount is not root:
-            routes.append(Route(mount.path, endpoint=_slash_redirect(mount.path), methods=_REDIRECTED_METHODS))
+            routes.append(Route(mount.path, endpoint=_SlashRedirect(mount.path)))
         routes.append(Mount(mount.path, app=child))
 
     @asynccontextmanager
@@ -160,24 +159,20 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
     return _guarded_starlette(routes=routes, lifespan=lifespan, delegate=_mounted_guarded_child)
 
 
-_REDIRECTED_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-"""Methods redirected from a mount path to its trailing-slash form; ``307`` keeps the method and body."""
-
-
-def _slash_redirect(path: str):
-    """Return an endpoint redirecting a mount path to its trailing-slash form.
+class _SlashRedirect:
+    """ASGI endpoint redirecting a mount path to its trailing-slash form for any HTTP method.
 
     The ``Location`` is the deployment's ``root_path`` (server configuration)
     followed by the mount path and ``/``; nothing in it comes from the request.
     """
-    target = path + "/"
 
-    async def redirect(request: Request) -> Response:
-        root_path = request.scope.get("root_path", "")
-        location = quote(f"{root_path}{target}", safe="/!$&'()*+,;=:@-._~")
-        return Response(status_code=307, headers={"Location": location})
+    def __init__(self, path: str) -> None:
+        self._target = path + "/"
 
-    return redirect
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        root_path = str(scope.get("root_path") or "").rstrip("/")
+        location = quote(f"{root_path}{self._target}", safe="/!$&'()*+,;=:@-._~")
+        await Response(status_code=307, headers={"Location": location})(scope, receive, send)
 
 
 def _mounted_guarded_child(app: object) -> bool:

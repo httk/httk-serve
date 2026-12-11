@@ -7,7 +7,7 @@ value taken from the request, so a caller may place it in a response.
 import json
 import math
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from starlette.requests import ClientDisconnect
@@ -103,7 +103,12 @@ def _check_json_document(document: object, max_depth: int, *, check_text: bool) 
         raise InvalidJson(_BODY_SURROGATE)
 
 
-def parse_strict_json(content: bytes, max_depth: int) -> Any:
+def parse_strict_json(
+    content: bytes,
+    max_depth: int,
+    *,
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None = None,
+) -> Any:
     """Decode a strict UTF-8 JSON request body.
 
     Strict UTF-8 decoding rejects encoded surrogates, so a lone surrogate can
@@ -112,12 +117,18 @@ def parse_strict_json(content: bytes, max_depth: int) -> Any:
 
     :param content: Complete request body.
     :param max_depth: Deepest accepted nesting of arrays and objects.
+    :param object_pairs_hook: Optional hook passed to :func:`json.loads`.
     :return: The parsed document.
     :raises InvalidJson: If the body is not strict UTF-8 JSON within the limits.
     """
     try:
         text = content.decode("utf-8")
-        document = json.loads(text, parse_constant=_reject_constant, parse_float=_finite_float)
+        document = json.loads(
+            text,
+            object_pairs_hook=object_pairs_hook,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
+        )
     except InvalidJson:
         raise
     except RecursionError as error:

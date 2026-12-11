@@ -225,7 +225,8 @@ def generate_entry_endpoint_reply(
     if data.more_data_available:
         query = request.query.as_query_dict()
         query['page_offset'] = str(request.query.page_offset + len(data_part))
-        links = {"next": request.baseurl + (request.endpoint_path or request.endpoint) + "?" + urlencode(query)}
+        path = quote(request.endpoint_path or request.endpoint, safe="/~")
+        links = {"next": request.baseurl + path + "?" + urlencode(query)}
     else:
         links = {"next": None}
     if config.schema_url is not None:

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -215,3 +216,50 @@ def test_composition_unwinds_started_children_when_startup_fails() -> None:
         raise AssertionError("startup should fail")
 
     assert events == ["first:start", "second:start", "first:stop"]
+
+
+def test_bare_mount_redirects_any_method_and_handles_root_path_slash() -> None:
+    events: list[str] = []
+    parent = compose_asgi_apps([ASGIAppMount("/api", service("api", events))])
+
+    async def raw_call(method: str, path: str, *, root_path: str = "") -> tuple[int, dict[str, str]]:
+        messages: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, Any]) -> None:
+            messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "root_path": root_path,
+            "query_string": b"",
+            "headers": [(b"host", b"evil.example")],
+            "client": ("127.0.0.1", 1),
+            "server": ("testserver", 80),
+            "state": {},
+        }
+        await parent(scope, receive, send)
+        start = next(message for message in messages if message["type"] == "http.response.start")
+        headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in start["headers"]}
+        return start["status"], headers
+
+    for root_path, expected in (
+        ("", "/api/"),
+        ("/", "/api/"),
+        ("/prefix", "/prefix/api/"),
+        ("/prefix/", "/prefix/api/"),
+    ):
+        status, headers = asyncio.run(raw_call("GET", "/api", root_path=root_path))
+        assert (status, headers["location"]) == (307, expected)
+
+    for method in ("TRACE", "PROPFIND", "MKCOL"):
+        status, headers = asyncio.run(raw_call(method, "/api"))
+        assert (status, headers["location"]) == (307, "/api/")

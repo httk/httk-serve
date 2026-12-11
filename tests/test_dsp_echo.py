@@ -12,6 +12,8 @@ response to another party, nor in one to a request that failed before the
 party's own process was resolved.
 """
 
+import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -487,3 +489,55 @@ def test_data_plane_responses_never_echo_the_request(harness: DataHarness) -> No
             "If-None-Match": f'"{m("etag")}"',
         },
     )
+
+
+def test_dsp_outer_guard_checks_root_path_and_non_utf8_query_before_endpoints(harness: DataHarness) -> None:
+    async def raw_call(
+        method: str, path: str, *, root_path: str = "", query_string: bytes = b""
+    ) -> tuple[int, dict[str, str], dict[str, Any]]:
+        messages: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, Any]) -> None:
+            messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("latin-1"),
+            "root_path": root_path,
+            "query_string": query_string,
+            "headers": [],
+            "client": ("127.0.0.1", 1),
+            "server": ("testserver", 80),
+            "state": {},
+        }
+        await harness.dsp_app(scope, receive, send)
+        start = next(message for message in messages if message["type"] == "http.response.start")
+        headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in start["headers"]}
+        body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")
+        return start["status"], headers, json.loads(body)
+
+    status, headers, body = asyncio.run(raw_call("POST", "/session", root_path="/bad\x00root"))
+    assert status == 404
+    assert headers["content-type"] == "application/json"
+    assert body["@type"] == "CatalogError"
+
+    status, headers, body = asyncio.run(raw_call("POST", "/session", query_string=b"x=\xff"))
+    assert status == 400
+    assert headers["content-type"] == "application/json"
+    assert body["@type"] == "CatalogError"
+    assert body["code"] == "invalid-request"
+
+    status, headers, body = asyncio.run(raw_call("GET", "/2025-1/negotiations/p1", query_string=b"x=\xff"))
+    assert status == 400
+    assert headers["content-type"] == "application/json"
+    assert headers["cache-control"] == "no-store"
+    assert body["@type"] == "ContractNegotiationError"
+    assert body["code"] == "invalid-request"

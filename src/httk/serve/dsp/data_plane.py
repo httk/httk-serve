@@ -35,7 +35,7 @@ DATA_PLANE_REALM = "https://schemas.httk.org/protocols/dsp-data-plane"
 
 _CHALLENGE = f'Bearer realm="{DATA_PLANE_REALM}"'
 _BEARER = re.compile(r"Bearer(?:[ \t]+(.*))?", re.IGNORECASE | re.ASCII | re.DOTALL)
-_NO_STORE = {"Cache-Control": "no-store"}
+_NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _INVALID_TOKEN = "the data credential does not grant this resource"
 
 
