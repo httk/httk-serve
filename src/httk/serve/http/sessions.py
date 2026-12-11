@@ -25,9 +25,9 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import Scope
 
-from ._routing import _CONTROL_CHARACTER, _is_utf8
+from ._routing import _RejectControlCharacters
 from .apptypes import ServeApp
 
 ANONYMOUS_SESSION_PROTOCOL = "https://schemas.httk.org/protocols/anonymous-session"
@@ -259,30 +259,10 @@ class AnonymousSessions:
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-class _RejectSessionControlCharacters:
-    """Reject control characters in ``path``/``root_path`` and non-UTF-8 queries in session JSON format."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            path = scope.get("path", "")
-            root_path = scope.get("root_path", "")
-            if (
-                not isinstance(path, str)
-                or not isinstance(root_path, str)
-                or _CONTROL_CHARACTER.search(path)
-                or _CONTROL_CHARACTER.search(root_path)
-            ):
-                await JSONResponse({"error": "not_found"}, status_code=404, headers=_NO_STORE)(scope, receive, send)
-                return
-            if not _is_utf8(scope.get("query_string", b"")):
-                await JSONResponse({"error": "invalid_request"}, status_code=400, headers=_NO_STORE)(
-                    scope, receive, send
-                )
-                return
-        await self.app(scope, receive, send)
+def _session_rejection(_scope: Scope, status: int) -> Response:
+    """Answer a malformed path (``404``) or query (``400``) with the endpoint's fixed JSON error."""
+    error = "not_found" if status == 404 else "invalid_request"
+    return JSONResponse({"error": error}, status_code=status, headers=_NO_STORE)
 
 
 def create_anonymous_session_app(sessions: AnonymousSessions) -> ServeApp:
@@ -334,7 +314,7 @@ def create_anonymous_session_app(sessions: AnonymousSessions) -> ServeApp:
         exception_handlers={404: not_found, 405: method_not_allowed, Exception: internal_error},
     )
     app.router.redirect_slashes = False
-    app.add_middleware(_RejectSessionControlCharacters)
+    app.add_middleware(_RejectControlCharacters, respond=_session_rejection)
     return app
 
 

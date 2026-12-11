@@ -144,14 +144,23 @@ async def _handle_request(request: Request) -> Response:
 
 
 async def _static_response(request: Request, source_path: Path) -> Response | None:
-    """Stream a resolved static file with the page headers without buffering it in memory."""
+    """Stream a resolved static file with the page headers without buffering it in memory.
+
+    :param request: The page request, which selects the page headers.
+    :param source_path: The resolved static file.
+    :return: The file response, or ``None`` when the file vanished or is not a regular file.
+    :raises OSError: If the file cannot be inspected or opened.
+    """
 
     try:
         stat_result = await run_in_threadpool(source_path.stat)
-    except OSError:
+    except FileNotFoundError:
         return None
     if not stat.S_ISREG(stat_result.st_mode):
         return None
+    # FileResponse opens the file only after sending its headers: an unreadable
+    # file must raise here, into the fixed 500, rather than start a 200.
+    await run_in_threadpool(lambda: source_path.open("rb").close())
     content_type = guess_type(str(source_path))[0] or "application/octet-stream"
     headers = _response_headers(request, no_store=False)
     return FileResponse(source_path, media_type=content_type, headers=headers, stat_result=stat_result)
@@ -306,8 +315,7 @@ async def _handle_reserved_httk_route(request: Request) -> Response:
 async def _handle_table_page(request: Request) -> Response:
     if request.method != "POST":
         return _table_error("Method not allowed.", status_code=405, headers={"Allow": "POST"})
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if content_type != "application/json":
+    if _media_type(request) != "application/json":
         return _table_error("Table pagination requires application/json.", status_code=415)
     limit = min(MAX_TABLE_POST_BODY_BYTES, request.app.state.limits["request_body_bytes"])
     try:
@@ -397,6 +405,18 @@ async def _single_chunk(content: bytes) -> AsyncGenerator[bytes, None]:
     yield content
 
 
+def _media_type(request: Request) -> str | None:
+    """Return the lowercase media type of the request body, or ``None`` for conflicting ``Content-Type`` fields.
+
+    A body with several ``Content-Type`` fields is refused rather than parsed
+    by whichever field comes first.
+    """
+    values = request.headers.getlist("content-type")
+    if len(values) > 1:
+        return None
+    return values[0].split(";", 1)[0].strip().lower() if values else ""
+
+
 async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict[str, str]:
     """Read and parse a page POST body within ``limits`` into string values.
 
@@ -418,7 +438,9 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
         return {}
 
     raw = await _read_body(request, limit=limits["request_body_bytes"])
-    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    media_type = _media_type(request)
+    if media_type is None:
+        raise _RejectedRequest(400)
 
     if media_type == "application/x-www-form-urlencoded":
         body = raw.decode("utf-8", errors="replace")

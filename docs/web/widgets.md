@@ -200,12 +200,15 @@ links require both a safe site-local `detail_route` and a selected
 `{"name": "join", "separator": ", "}`. Formula digit runs are rendered in
 `sub` elements; all formatter output remains text-only.
 
-A column mapping may also carry an optional `description`. Every column header
-always gets a `title` hover hint that starts with the prefixed OPTIMADE field
-name (its `key`), so a reader can discover the exact filterable field name by
-hovering the header; when `description` is set, the hint becomes
+A column mapping may also carry an optional `description`. By default every
+column header gets a `title` hover hint that starts with the prefixed OPTIMADE
+field name (its `key`), so a reader can discover the exact filterable field
+name by hovering the header; when `description` is set, the hint becomes
 `<key> — <description>`. The hint is baked into the `<th>` at render time and
-needs no JavaScript. The `description` is bounded like other display text and,
+needs no JavaScript. An explicit `title` replaces the hint, and `title=None`
+omits it: the OPTIMADE browser does so for its selected-kind column, whose key
+comes from the page URL, and sets the hint only once `/info` confirms that
+kind. The `description` is bounded like other display text and,
 when present, is also carried in the inert configuration.
 
 At page load, the browser validates the local configuration and negotiates the
@@ -263,8 +266,12 @@ and `data_available` meta counts) and describes the active filter and sort as
 pills. Filter description is all-or-nothing: a filter containing `OR`, `NOT`,
 parentheses, or any clause the widget cannot render in human terms produces no
 filter pills rather than a misleading partial description. The sort pill drops
-`id` components, which are pagination tiebreakers, and is omitted entirely when
-the effective sort equals the authored default. No summary output is emitted when
+`id` components, which are pagination tiebreakers, and pills the authored
+default like any other sort; an explicit empty `sort_query` URL parameter
+removes it.
+It is omitted when the sort names something other than at most 16 OPTIMADE
+property names of at most 128 characters each, and its text is truncated at
+256 characters. No summary output is emitted when
 `summary` is unset.
 
 When `sort_query` is set, column headers whose field the OPTIMADE service

@@ -407,9 +407,15 @@ def check_callback_url(url: str, *, allow_private_addresses: bool = False) -> No
     :raises WebhookTransportError: If the URL is not admissible; the detail is
         fixed text that never repeats the URL.
     """
+    _admitted_target(url, allow_private_addresses=allow_private_addresses)
+
+
+def _admitted_target(url: str, *, allow_private_addresses: bool) -> _WebhookTarget:
+    """Parse a callback URL and apply the local-name policy of :func:`check_callback_url`."""
     target = _parse_callback_url(url, allow_private_addresses=allow_private_addresses)
     if not allow_private_addresses and _local_host_name(target.hostname):
         raise WebhookTransportError("callback URL host names the local host")
+    return target
 
 
 def _host_key(target: _WebhookTarget) -> str:
@@ -537,15 +543,16 @@ class PinnedHttpsJsonPoster:
     Both DNS and the complete operation have finite deadlines.
 
     A delivery first waits for a per-host slot (when
-    ``max_concurrency_per_host`` is set; hosts are keyed by their lowercase
-    IDNA name or address literal) and then for one of ``max_concurrency``
+    ``max_concurrency_per_host`` is set; hosts are keyed by
+    :func:`~httk.serve.http.webhook.callback_host`) and then for one of ``max_concurrency``
     global slots. That wait does not count against ``total_timeout``, which
     starts once the slots are held; it is bounded only by ``queue_timeout``.
     Per-host slot entries exist only while a delivery holds or awaits them.
 
     URL host literals and every resolved address must pass
-    :func:`is_public_unicast_address`, unless ``allow_private_addresses`` is
-    set. Name resolution runs in a pool of ``max_concurrency`` threads owned by
+    :func:`is_public_unicast_address`, and the URL host must pass the
+    local-name check of :func:`check_callback_url`, unless
+    ``allow_private_addresses`` is set. Name resolution runs in a pool of ``max_concurrency`` threads owned by
     the poster. A resolution that overruns its deadline keeps its slots until
     its thread actually returns, so stalled resolver threads never exceed the
     slot count; the same holds for a ``resolver`` seam, which is never
@@ -632,7 +639,7 @@ class PinnedHttpsJsonPoster:
         :raises CallbackCapacityError: If ``queue_timeout`` passes before the slots are free.
         :raises WebhookTransportError: If URL policy, transport, or response-size checks fail.
         """
-        target = _parse_callback_url(url, allow_private_addresses=self._allow_private_addresses)
+        target = _admitted_target(url, allow_private_addresses=self._allow_private_addresses)
         payload = json.dumps(document, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
         hold = await self._acquire(_host_key(target))
         try:
@@ -814,8 +821,14 @@ class PinnedHttpsJsonPoster:
                 name, value = line.decode("ascii").rstrip("\r\n").split(":", 1)
             except (UnicodeDecodeError, ValueError) as error:
                 raise WebhookTransportError("callback returned malformed HTTP headers") from error
-            headers[name.lower()] = value.strip()
-        if headers.get("transfer-encoding", "").lower() == "chunked":
+            name = name.lower()
+            if name in headers and name in {"content-length", "transfer-encoding"}:
+                raise WebhookTransportError("callback returned repeated framing headers")
+            headers[name] = value.strip()
+        if "transfer-encoding" in headers:
+            # Only a lone chunked coding has bounded framing the poster can read.
+            if headers["transfer-encoding"].lower() != "chunked":
+                raise WebhookTransportError("callback returned an unsupported Transfer-Encoding")
             await self._read_chunked_body(reader, header_bytes=header_bytes)
         elif "content-length" in headers:
             if _CONTENT_LENGTH.fullmatch(headers["content-length"]) is None:

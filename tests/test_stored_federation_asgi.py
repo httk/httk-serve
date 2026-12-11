@@ -368,6 +368,11 @@ def test_duplicate_public_ids_map_to_safe_http_500_and_remain_auditable(caplog: 
 
             page = client.get("/structures", params={"page_limit": "1"})
             assert page.status_code == 500
+            # Nowhere in either document, meta and warnings included, do the internal names appear.
+            for response in (direct, page):
+                body = response.text
+                assert "first" not in body and "second" not in body
+                assert "audit_duplicate_ids" not in body
 
         federation = adapter.federations["structures"]
         with pytest.raises(DuplicateEntryIdError):

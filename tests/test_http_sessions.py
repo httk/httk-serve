@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from starlette.testclient import TestClient
 
+from httk.serve import ASGIAppMount, compose_asgi_apps
 from httk.serve.http import (
     ANONYMOUS_SESSION_PROTOCOL,
     ANONYMOUS_SESSION_VERSION,
@@ -265,12 +266,17 @@ def test_standalone_session_app_answers_any_path_and_rejects_other_issuers() -> 
         create_anonymous_session_app(object())  # type: ignore[arg-type]
 
 
-def test_standalone_session_app_guards_control_chars_and_non_utf8_query() -> None:
-    app = create_anonymous_session_app(_sessions())
+@pytest.mark.parametrize("composed", [False, True])
+def test_session_app_guards_control_chars_and_non_utf8_query(composed: bool) -> None:
+    """Standalone and mounted in a composition, the endpoint answers in its own JSON error style."""
+    sessions_app = create_anonymous_session_app(_sessions())
+    app = compose_asgi_apps([ASGIAppMount("/session", sessions_app)]) if composed else sessions_app
+    prefix = "/session" if composed else ""
 
     async def raw_post(
         path: str, *, root_path: str = "", query_string: bytes = b""
     ) -> tuple[int, dict[str, str], dict[str, str]]:
+        path = prefix + path
         messages: list[dict[str, object]] = []
 
         async def receive() -> dict[str, object]:

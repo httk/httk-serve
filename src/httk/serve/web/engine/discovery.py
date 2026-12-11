@@ -90,7 +90,9 @@ def _resolve_content_route(content_dir: Path, route: str) -> tuple[Path, str] | 
     The key is the matched source path relative to ``content_dir``: with its
     extension when the route named the file exactly, with ``.html`` when a
     ``.html`` request matched a source file of another extension, and otherwise
-    without an extension, keeping the route's trailing slash when present.
+    without an extension (a dotted stem such as ``release.html`` for
+    ``release.html.md`` included), keeping the route's trailing slash when
+    present.
     """
     trailing = "/" if route.endswith("/") else ""
     bare = route[:-1] if trailing else route
@@ -107,7 +109,6 @@ def _resolve_content_route(content_dir: Path, route: str) -> tuple[Path, str] | 
             if candidate.exists() and candidate.is_file() and _is_within(candidate, content_dir):
                 stem = candidate.relative_to(content_dir).with_suffix("").as_posix()
                 return candidate.resolve(), stem + ".html"
-        return None
 
     for ext in DEFAULT_CONTENT_EXTENSIONS:
         candidate = content_dir / f"{bare}{ext}"

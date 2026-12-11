@@ -14,6 +14,7 @@ from httk.serve.web.api import create_asgi_app, publish
 from httk.serve.web.engine.site_engine import SiteEngine
 from httk.serve.web.model.config import SiteConfig
 from httk.serve.web.runtime.asgi import DEFAULT_PAGE_HEADERS, DEFAULT_WEB_LIMITS, MAX_FORM_FIELDS, MAX_FORM_FILES
+from httk.serve.web.widgets.table import TableRuntime
 
 _PAGE_TEMPLATE = (
     "<main data-route='{{ page.relurl }}' data-base='{{ page.relbaseurl }}' "
@@ -264,15 +265,73 @@ def test_postvars_requires_exact_media_type(tmp_path: Path) -> None:
         '{"token": "a", "token": "b"}',
     ],
 )
-def test_table_page_enforces_strict_json_limits(tmp_path: Path, body: str) -> None:
+def test_table_page_enforces_strict_json_limits(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each body is refused by the parser itself, before the continuation runs; a valid one reaches it."""
+    calls: list[object] = []
+
+    def continuation(_self: object, payload: object) -> dict[str, object]:
+        calls.append(payload)
+        return {"rows": []}
+
+    monkeypatch.setattr(TableRuntime, "continuation", continuation)
     with _client(_site(tmp_path), limits={"json_depth": 5}) as client:
         response = client.post(
             "/_httk/serve/table/page",
             content=body,
             headers={"content-type": "application/json"},
         )
+        control = client.post(
+            "/_httk/serve/table/page",
+            content=b'{"token": "a"}',
+            headers={"content-type": "application/json"},
+        )
     assert response.status_code == 400
     assert response.text == "Invalid table pagination request."
+    assert control.status_code == 200
+    assert calls == [{"token": "a"}]
+
+
+def test_conflicting_content_type_fields_are_refused(tmp_path: Path) -> None:
+    """A body is never parsed by whichever of two ``Content-Type`` fields comes first."""
+    src = _function_site(tmp_path, "def execute(global_data, name='none'):\n    return name\n", "?name")
+    app = create_asgi_app(src, table_token_secret="s" * 32)
+    for first, second in ((b"application/json", b"text/plain"), (b"text/plain", b"application/json")):
+        headers = [(b"content-type", first), (b"content-type", second)]
+        page_status, _body, _calls = _asgi_call(app, [b'{"name":"Alice"}'], headers, path="/greet", raw_path=b"/greet")
+        table_status, _body, _calls = _asgi_call(
+            app, [b'{"token":"a"}'], headers, path="/_httk/serve/table/page", raw_path=b"/_httk/serve/table/page"
+        )
+        assert page_status == 400
+        assert table_status == 415
+
+
+def test_dotted_html_stem_resolves_like_the_published_route(tmp_path: Path) -> None:
+    src = _site(tmp_path)
+    (src / "content" / "release.html.md").write_text("Release notes", encoding="utf-8")
+    with _client(src) as client:
+        page = client.get("/release.html")
+    assert page.status_code == 200
+    assert "Release notes" in page.text
+
+
+def test_unreadable_static_file_answers_the_fixed_500_not_a_truncated_200(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _site(tmp_path)
+    locked = src / "static" / "locked.txt"
+    locked.write_text("locked", encoding="utf-8")
+    real_open = Path.open
+
+    def refuse_locked(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "locked.txt":
+            raise PermissionError("unreadable")
+        return real_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "open", refuse_locked)
+    with _client(src) as client:
+        response = client.get("/locked.txt")
+    assert response.status_code == 500
+    assert "locked" not in response.text
 
 
 # -- POST bounds ----------------------------------------------------------------------------

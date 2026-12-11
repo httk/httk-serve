@@ -35,10 +35,13 @@ operator. The rules follow the shared HTTP layer's
 ## Routes
 
 A decoded request path holding an empty segment (`//`), a `.` or `..` segment,
-a backslash, or a control character answers the `404` above. The paths the site
-supports are unchanged: `/`, `/page`, `/page/` (one trailing slash), and
-`/page.html` for a `page.md` source. Trailing-slash redirects are off and no
-other redirect is issued.
+leading or trailing whitespace, a backslash, or a control character answers the
+`404` above. The paths the site supports are unchanged: `/`, `/page`, `/page/`
+(one trailing slash), and `/page.html` for a `page.md` source. No other suffix
+is an alias (`/page.rst` does not serve `page.md`), a static file or a content
+file named with its extension takes no trailing slash, and a source whose stem
+holds dots, such as `release-2.1.md`, is served at `/release-2.1`. Trailing-slash
+redirects are off and no other redirect is issued.
 
 The route a page is rendered under, and so `page.relurl`, `page.absurl`,
 `page.functionurl`, `page.relbaseurl`, the table widget's `data-route`,
@@ -67,7 +70,9 @@ Every page `POST` body, whatever its content type, is read through the shared
 bounded reader: a `Content-Length` must be decimal digits only (`400`
 otherwise) and within the limit (`413` otherwise) before anything is read, and
 the body is counted chunk by chunk, so a chunked body is bounded too. The body
-is then parsed from those bytes:
+is then parsed from those bytes by its exact media type (parameters such as
+`charset` aside); a request with more than one `Content-Type` field answers
+`400`:
 
 - `application/x-www-form-urlencoded`: at most 1 000 fields, otherwise `400`.
 - `application/json`: strict UTF-8 JSON within `json_depth`, without `NaN`,
@@ -79,7 +84,9 @@ is then parsed from those bytes:
   `postvars` value is its file name; the content is discarded.
 
 The table pagination endpoint accepts at most 64 000 bytes, or
-`request_body_bytes` when that is smaller.
+`request_body_bytes` when that is smaller, parsed as strict JSON within
+`json_depth` with no duplicate keys; any other or more than one `Content-Type`
+answers `415`.
 
 ## Headers and caching
 
@@ -101,14 +108,17 @@ app = create_asgi_app(
 )
 ```
 
-Three kinds of answer do not carry these page headers. The shared request
+Static files are streamed from disk and honour byte-range requests. Four
+kinds of answer do not carry these page headers. The shared request
 guard in front of the application answers a fixed plain `404 Not Found` for a
 path with a control character and a fixed plain `400 Bad Request` for a query
 string that is not valid UTF-8 before the site application runs. The table
 pagination endpoint answers JSON, and its fixed-text errors, with only
 `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. A widget
 asset carries `X-Content-Type-Options: nosniff` and a one-hour public
-`Cache-Control`.
+`Cache-Control`. Starlette answers a malformed `Range` header on a static file
+with its own fixed plain `400` and an unsatisfiable one with `416`; neither
+repeats request text.
 
 A page additionally carries `Cache-Control: no-store` exactly when a shared
 cache that keys on the URL could otherwise serve one visitor's page to another:

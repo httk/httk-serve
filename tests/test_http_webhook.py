@@ -621,6 +621,24 @@ def test_check_callback_url_admits_public_urls_and_private_ones_only_when_allowe
             check_callback_url(url, allow_private_addresses=True)
 
 
+def test_the_poster_applies_the_local_name_policy_before_resolving() -> None:
+    """A direct delivery refuses local names and numeric shorthands, so one host cannot hold two slot keys."""
+
+    async def never_resolve(*_args: object) -> object:
+        raise AssertionError("a refused URL must not be resolved")
+
+    async def exercise(url: str) -> None:
+        poster = PinnedHttpsJsonPoster(resolver=never_resolve, connector=_connector)
+        try:
+            await poster(url, {})
+        finally:
+            poster.close()
+
+    for url in ("https://localhost/cb", "https://134.1/cb", "https://0x86000001/cb"):
+        with pytest.raises(WebhookTransportError, match="local host"):
+            asyncio.run(exercise(url))
+
+
 def test_the_poster_parse_refuses_an_empty_port_and_empty_delimiters() -> None:
     """The delivery-time parse shares the admission rules for ambiguous URL syntax."""
     for url in ("https://consumer.example:/cb", "https://consumer.example/cb?", "https://consumer.example/cb#"):
@@ -989,6 +1007,11 @@ def test_well_formed_responses_are_read(response: bytes) -> None:
         (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-0\r\n\r\n", "chunk size"),
         (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2_0\r\nok\r\n0\r\n\r\n", "chunk size"),
         (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n;ext\r\nok\r\n0\r\n\r\n", "chunk size"),
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n9\r\ntruncated", "Transfer-Encoding"),
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length: 2\r\n\r\nok", "Transfer-Encoding"),
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "framing"),
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n0\r\n\r\n", "framing"),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 9\r\n\r\nok", "framing"),
     ],
 )
 def test_malformed_response_numbers_are_rejected(response: bytes, detail: str) -> None:

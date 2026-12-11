@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from httk.serve.http import ServeApp
-from httk.serve.http._routing import _is_utf8
+from httk.serve.http._routing import _RejectControlCharacters
 from httk.serve.http.identifiers import is_json_encodable_text, is_visible_ascii_identifier
 from httk.serve.http.limits import HttpLimits
 from httk.serve.http.openapi import (
@@ -400,42 +400,18 @@ async def _internal_error(request: Request, _error: Exception) -> Response:
     return _route_error(request.scope, 500, "internal-error", "internal error", {})
 
 
-class _RejectControlCharacters:
-    """Reject malformed HTTP paths and query strings in DSP JSON format before routing.
+def _guard_rejection(scope: Scope, status: int) -> Response:
+    """Answer a malformed path (``404``) or query (``400``) with the DSP error document of its area.
 
-    A decoded ``path`` or ``root_path`` holding a C0 control character or DEL
-    answers the DSP ``404``; a raw ``query_string`` that is not valid UTF-8
-    answers the DSP ``400``. Running outside ``_Endpoints`` and
-    ``_ConsumerGate`` ensures mounted endpoints and protocol areas share the
-    same guard.
-
-    :param app: Downstream ASGI application.
+    The shared guard runs outside ``_Endpoints`` and ``_ConsumerGate``, so
+    mounted endpoints and protocol areas answer alike.
     """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            path = scope.get("path", "")
-            root_path = scope.get("root_path", "")
-            if (
-                not isinstance(path, str)
-                or not isinstance(root_path, str)
-                or _has_control_character(path)
-                or _has_control_character(root_path)
-            ):
-                safe_scope = (
-                    scope
-                    if isinstance(path, str) and isinstance(root_path, str)
-                    else {**scope, "path": "", "root_path": ""}
-                )
-                await _route_error(safe_scope, 404, "not-found", "not found", {})(scope, receive, send)
-                return
-            if not _is_utf8(scope.get("query_string", b"")):
-                await _route_error(scope, 400, "invalid-request", "invalid request", {})(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
+    if status == 400:
+        return _route_error(scope, 400, "invalid-request", "invalid request", {})
+    path, root_path = scope.get("path"), scope.get("root_path", "")
+    if not isinstance(path, str) or not isinstance(root_path, str):
+        scope = {**scope, "path": "", "root_path": ""}
+    return _route_error(scope, 404, "not-found", "not found", {})
 
 
 def _endpoint_segment(key: object) -> str:
@@ -645,7 +621,7 @@ def create_dsp_app(
     app.add_middleware(_ConsumerGate, provider=provider)
     if served:
         app.add_middleware(_Endpoints, endpoints=served)
-    app.add_middleware(_RejectControlCharacters)
+    app.add_middleware(_RejectControlCharacters, respond=_guard_rejection)
     app.state.dsp_provider = provider
     return app
 

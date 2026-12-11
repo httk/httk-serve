@@ -412,7 +412,9 @@ with a `meta.partial_data_links` entry pointing at
 `partial_data/<type>/<id>/<property>`, which streams the data in the JSON Lines
 format. A client may instead request an inline slice with the
 `dimension_slices=name[start:stop:step]` query parameter (single-entry
-endpoints only); note that `stop` is *inclusive* per the specification. Values
+endpoints only); note that `stop` is *inclusive* per the specification. A
+request names at most 256 slices, each dimension name at most 128 characters;
+beyond either it answers a fixed-text `400`. Values
 that are constant across a dimension (e.g. `nelements` across a trajectory's
 frames) are served as single-item `constant` compact lists, which is legal
 because those axes are declared `compactable`.

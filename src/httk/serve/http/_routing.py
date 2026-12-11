@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, Response
 from starlette.routing import BaseRoute, Match, Mount, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -30,35 +30,33 @@ class _RejectControlCharacters:
     A composing application passes its ``router`` and a ``delegate`` predicate:
     a path whose first full match is a :class:`~starlette.routing.Mount` of an
     application the predicate accepts, one that applies this guard itself, is
-    passed on, so that application answers in its own error style.
+    passed on, so that application answers in its own error style. An
+    application with its own error documents passes ``respond``.
 
     :param app: Downstream ASGI application.
     :param router: The router whose mounts may answer for themselves.
     :param delegate: Whether a mounted application applies the guard itself.
+    :param respond: Builds the fixed ``404`` or ``400`` response for a
+        rejected scope; the default is plain text.
     """
 
     def __init__(
-        self, app: ASGIApp, router: Router | None = None, delegate: Callable[[ASGIApp], bool] | None = None
+        self,
+        app: ASGIApp,
+        router: Router | None = None,
+        delegate: Callable[[ASGIApp], bool] | None = None,
+        respond: Callable[[Scope, int], Response] | None = None,
     ) -> None:
         self.app = app
         self.router = router
         self.delegate = delegate
+        self.respond = respond or _plain_rejection
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            path = scope.get("path", "")
-            root_path = scope.get("root_path", "")
-            if (
-                not isinstance(path, str)
-                or not isinstance(root_path, str)
-                or _CONTROL_CHARACTER.search(path)
-                or _CONTROL_CHARACTER.search(root_path)
-            ) and not self._delegated(scope):
-                await PlainTextResponse("Not Found", status_code=404)(scope, receive, send)
-                return
-            if not _is_utf8(scope.get("query_string", b"")) and not self._delegated(scope):
-                await PlainTextResponse("Bad Request", status_code=400)(scope, receive, send)
-                return
+        status = _rejected_status(scope) if scope["type"] == "http" else None
+        if status is not None and not self._delegated(scope):
+            await self.respond(scope, status)(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
     def _delegated(self, scope: Scope) -> bool:
@@ -70,6 +68,27 @@ class _RejectControlCharacters:
             if match is Match.FULL:
                 return isinstance(route, Mount) and self.delegate(route.app)
         return False
+
+
+def _rejected_status(scope: Scope) -> int | None:
+    """Return ``404`` for a malformed decoded path, ``400`` for a non-UTF-8 query, otherwise ``None``."""
+    path = scope.get("path", "")
+    root_path = scope.get("root_path", "")
+    if (
+        not isinstance(path, str)
+        or not isinstance(root_path, str)
+        or _CONTROL_CHARACTER.search(path)
+        or _CONTROL_CHARACTER.search(root_path)
+    ):
+        return 404
+    if not _is_utf8(scope.get("query_string", b"")):
+        return 400
+    return None
+
+
+def _plain_rejection(_scope: Scope, status: int) -> Response:
+    """Answer a rejected scope with fixed plain text."""
+    return PlainTextResponse("Not Found" if status == 404 else "Bad Request", status_code=status)
 
 
 def _is_utf8(query_string: object) -> bool:

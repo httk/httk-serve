@@ -39,7 +39,9 @@ except WebhookTransportError:
 ```
 
 A host name that resolves to a rejected address passes admission and is
-refused by the poster at delivery time.
+refused by the poster at delivery time. The poster applies the same local-name
+check to every delivery, so a URL given to it directly is held to the same
+rules.
 
 ## Address policy
 
@@ -67,9 +69,10 @@ networks; answers must still be numeric addresses of their family.
 ## Capacity and timeouts
 
 A delivery waits first for a per-host slot, when `max_concurrency_per_host`
-is set (hosts are keyed by their lowercase IDNA name or address literal, the
-key `callback_host(url)` returns, so that a scheduler in front of the poster
-can count hosts the same way), and then for one of `max_concurrency` global
+is set (hosts are keyed by `callback_host(url)`: the lowercase IDNA name
+without trailing dots, or the canonical compressed address literal, so that
+`Example.org.` and `example.org`, or two spellings of one IPv6 address, share
+slots and a scheduler in front of the poster can count hosts the same way), and then for one of `max_concurrency` global
 slots. Per-host entries exist only
 while a delivery holds or awaits them. The wait does not count against
 `total_timeout`, which starts once the slots are held: a slow host does not
@@ -98,4 +101,8 @@ delivery past its deadline. After a complete exchange the connection is closed
 normally, and aborted if that close takes longer than `read_timeout`.
 
 The status code, `Content-Length` and chunk sizes of the peer's response are
-parsed strictly: digits only, hexadecimal digits for chunk sizes.
+parsed strictly: digits only, hexadecimal digits for chunk sizes. Only a lone
+`chunked` transfer coding is read; any other `Transfer-Encoding` value, and a
+repeated `Transfer-Encoding` or `Content-Length` field, is refused. The response headers and any chunked trailers share one 64 KiB
+budget, and the chunk-size lines (extensions included) and chunk delimiters of
+a chunked body have another.
