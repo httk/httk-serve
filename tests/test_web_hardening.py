@@ -296,7 +296,7 @@ def test_conflicting_content_type_fields_are_refused(tmp_path: Path) -> None:
     src = _function_site(tmp_path, "def execute(global_data, name='none'):\n    return name\n", "?name")
     app = create_asgi_app(src, table_token_secret="s" * 32)
     for first, second in ((b"application/json", b"text/plain"), (b"text/plain", b"application/json")):
-        headers = [(b"content-type", first), (b"content-type", second)]
+        headers = [(b"Content-Type", first), (b"content-type", second)]
         page_status, _body, _calls = _asgi_call(app, [b'{"name":"Alice"}'], headers, path="/greet", raw_path=b"/greet")
         table_status, _body, _calls = _asgi_call(
             app, [b'{"token":"a"}'], headers, path="/_httk/serve/table/page", raw_path=b"/_httk/serve/table/page"
@@ -438,6 +438,21 @@ def test_multipart_caps_answer_400_and_uploads_map_to_file_names(tmp_path: Path)
     assert (files.status_code, files.text) == (400, "Bad Request")
     assert (fields.status_code, fields.text) == (400, "Bad Request")
     assert (no_boundary.status_code, no_boundary.text) == (400, "Bad Request")
+
+
+def test_multipart_with_a_mixed_case_content_type_name_keeps_its_fields(tmp_path: Path) -> None:
+    src = _function_site(tmp_path, "def execute(name, global_data):\n    return name.upper()\n")
+    body = b'--b\r\nContent-Disposition: form-data; name="name"\r\n\r\nrick\r\n--b--\r\n'
+    for header_name in (b"content-type", b"Content-Type"):
+        status, page, _received = _asgi_call(
+            create_asgi_app(src),
+            [body],
+            [(header_name, b"multipart/form-data; boundary=b"), (b"host", b"testserver")],
+            path="/greet",
+            raw_path=b"/greet",
+        )
+        assert status == 200
+        assert b"Hello RICK!" in page
 
 
 def test_urlencoded_field_cap_answers_400(tmp_path: Path) -> None:

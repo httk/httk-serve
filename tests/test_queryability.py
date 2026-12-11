@@ -87,6 +87,15 @@ def test_in_memory_non_queryable_property_rejected() -> None:
     assert int(response.json()["errors"][0]["status"]) == 400
 
 
+def test_correlated_has_checks_its_first_operand() -> None:
+    # A correlated HAS keeps its identifiers in an untagged tuple; the first one is checked too.
+    with _inmemory_client() as client:
+        hidden_first = client.get("/gadgets", params={"filter": "_httk_secret:_httk_visible HAS 1:1"})
+        visible = client.get("/gadgets", params={"filter": "_httk_visible:_httk_visible HAS 1:1"})
+    assert hidden_first.status_code == 400
+    assert visible.status_code != 400  # reaches the backend (which may not support HAS)
+
+
 def test_in_memory_hidden_prefixed_property_rejected() -> None:
     # A prefixed property absent from the served schema (an adapter-hidden
     # projection) is rejected at the boundary.

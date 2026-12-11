@@ -7,7 +7,6 @@ filter; a property-name refusal names the property, single-quoted, in a
 sentence stating that the name comes from the request.
 """
 
-import re
 import unicodedata
 from collections.abc import Iterator
 from typing import Any
@@ -16,6 +15,7 @@ from httk.core.optimade import FilterAst, ParserSyntaxError
 
 from ..model.errors import OptimadeError
 from ..schema.served import _RELATIONSHIPS_ROOT, ServedSchema
+from .validate import _PROPERTY_NAME_RE
 
 FILTER_EXCERPT_TITLE = "This is the OPTIMADE filter string you provided as part of the request:"
 """The fixed ``meta.filter_excerpt_title`` of a filter syntax error."""
@@ -32,7 +32,6 @@ _ELLIPSIS = "\u2026"  # HORIZONTAL ELLIPSIS
 _ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
 # A filter property name is named in a refusal only up to this length.
 _NAME_LENGTH_MAX = 128
-_PROPERTY_NAME_RE = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*\Z")
 
 # Fixed reasons for the parser's closed ``ParserSyntaxError.info`` vocabulary.
 _SYNTAX_REASONS = {
@@ -197,5 +196,6 @@ def unrecognized_filter_property(node: FilterAst, endpoint: str, schema: ServedS
                 continue
             candidates.add(key)
             continue
-        stack.extend(reversed(item[1:]))
+        # Visit every element: a correlated HAS holds its identifiers in an untagged tuple.
+        stack.extend(reversed(item))
     return candidates.pop() if len(candidates) == 1 else None

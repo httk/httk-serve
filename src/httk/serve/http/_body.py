@@ -7,7 +7,7 @@ value taken from the request, so a caller may place it in a response.
 import json
 import math
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
 
 from starlette.requests import ClientDisconnect
@@ -101,6 +101,27 @@ def _check_json_document(document: object, max_depth: int, *, check_text: bool) 
         depth += 1
     if check_text and not is_json_encodable_text("".join(texts)):
         raise InvalidJson(_BODY_SURROGATE)
+
+
+def body_media_type(scope: Mapping[str, Any]) -> str | None:
+    """Return the lowercase media type of a request body, ``""`` without one, or ``None`` for several.
+
+    The raw ASGI header names are compared case-insensitively, since ASGI does
+    not require servers to lowercase them, and a request carrying more than one
+    ``Content-Type`` field gets ``None`` rather than being parsed by whichever
+    field comes first.
+
+    :param scope: The request's ASGI scope.
+    :return: The media type without parameters, ``""``, or ``None``.
+    """
+    values = [
+        value
+        for name, value in scope.get("headers", ())
+        if isinstance(name, bytes) and isinstance(value, bytes) and name.lower() == b"content-type"
+    ]
+    if len(values) > 1:
+        return None
+    return values[0].decode("latin-1").split(";", 1)[0].strip().lower() if values else ""
 
 
 def parse_strict_json(

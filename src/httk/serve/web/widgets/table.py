@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 from httk.serve.web.providers import ProviderContext, TableColumn, TablePage, TableRequest, _validate_site_route
 
 from .core import WidgetAsset, WidgetContext, WidgetRenderResult
+from .optimade_assets import _internal_root as _relative_internal_root
 
 if TYPE_CHECKING:
     from httk.serve.web.engine.site_engine import SiteEngine
@@ -575,44 +576,33 @@ class TableRuntime:
         )
 
     def _validate_row_template(self, name: str) -> None:
-        candidate = Path(name.strip())
-        if candidate.is_absolute() or ".." in candidate.parts:
+        candidate = name.strip()
+        # Checked on the string: a Windows path would turn '/' into a native backslash.
+        if "\\" in candidate or Path(candidate).is_absolute() or ".." in Path(candidate).parts:
             raise TableProtocolError("table row_template must stay within the templates directory")
-        root = self.engine.config.template_dir.resolve(strict=False)
-        try:
-            (root / candidate).resolve(strict=False).relative_to(root)
-        except ValueError as exc:
-            raise TableProtocolError("table row_template must stay within the templates directory") from exc
         if self._row_template_path(candidate) is None:
             raise TableProtocolError(f"table row_template was not found: {name}")
 
-    def _within_templates(self, path: Path) -> bool:
-        root = self.engine.config.template_dir.resolve(strict=False)
-        try:
-            path.resolve(strict=False).relative_to(root)
-        except ValueError:
-            return False
-        return True
+    def _row_template_path(self, candidate: str) -> Path | None:
+        """Return the contained template file for a validated row-template name, or ``None``."""
+        from ..engine.discovery import _is_within  # A module import would cycle: the engine imports widgets.
 
-    def _row_template_path(self, candidate: Path) -> Path | None:
-        if "\\" in str(candidate):
-            return None
         root = self.engine.config.template_dir
-        direct = root / candidate
-        if direct.exists() and direct.is_file() and self._within_templates(direct):
-            return direct
-        if candidate.suffix:
-            if candidate.name.endswith(".html"):
-                for suffix in (".j2", ".jinja"):
-                    alternative = root / f"{candidate}{suffix}"
-                    if alternative.exists() and alternative.is_file() and self._within_templates(alternative):
-                        return alternative
+        if not _is_within(root / candidate, root):
+            # As in the template engine: a name that itself resolves outside is not
+            # rescued by a suffixed sibling, so validation and rendering agree.
             return None
-        suffixes = getattr(self.engine.template_engine, "template_suffixes", ())
-        for suffix in suffixes:
-            alternative = root / f"{candidate}{suffix}"
-            if alternative.exists() and alternative.is_file() and self._within_templates(alternative):
-                return alternative
+        names = [candidate]
+        if candidate.endswith(".html"):
+            names += [f"{candidate}.j2", f"{candidate}.jinja"]
+        elif not Path(candidate).suffix:
+            names += [
+                f"{candidate}{suffix}" for suffix in getattr(self.engine.template_engine, "template_suffixes", ())
+            ]
+        for template_name in names:
+            path = root / template_name
+            if path.is_file() and _is_within(path, root):
+                return path
         return None
 
     def _render_tbody(
@@ -706,13 +696,10 @@ class TableRuntime:
 
     @staticmethod
     def _internal_root(context: WidgetContext) -> str:
-        relative_base = context.page.get("relbaseurl", ".")
-        if not isinstance(relative_base, str):
-            raise TableProtocolError("page context has no safe relative base URL")
-        cleaned = relative_base.rstrip("/") if relative_base != "/" else "/"
-        if not cleaned or not (cleaned == "." or all(part == ".." for part in cleaned.split("/"))):
-            raise TableProtocolError("page context has no safe relative base URL")
-        return f"{cleaned}/_httk/serve"
+        try:
+            return _relative_internal_root(context)
+        except ValueError as error:
+            raise TableProtocolError(str(error)) from None
 
     @staticmethod
     def _summary(page: TablePage) -> str:

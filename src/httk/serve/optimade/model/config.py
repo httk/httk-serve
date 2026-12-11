@@ -46,7 +46,9 @@ class OptimadeConfig:
         address the connection was accepted on; ``("*",)`` admits any host.
         With a configured base URL the ``Host`` header is not used and this
         setting is not consulted. Validated when the application is built.
-    :raises ValueError: If ``page_limit_max`` is not an integer >= 1.
+    :raises ValueError: If ``page_limit_max`` or ``partial_data_chunk_size``
+        is not an integer >= 1, or ``request_delay`` is neither ``None`` nor a
+        non-negative finite number.
     """
 
     provider: dict[str, Any] = field(default_factory=_default_provider)

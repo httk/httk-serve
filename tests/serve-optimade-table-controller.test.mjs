@@ -533,10 +533,18 @@ test("summary pills and filterPillHref ignore Object.prototype keys in summary.f
     { property: "toString", op: "=", values: [{ type: "string", value: "ok" }] },
   ];
   const sort = [{ property: "constructor", descending: false }];
+  const inheritedFields = Object.assign(
+    Object.create({
+      constructor: { label: "INHERITED", clears: ["toString"] },
+      toString: { label: "INHERITED" },
+    }),
+    { nsites: { label: "Sites" } },
+  );
   renderSummary(
     el,
     doc,
-    { noun: "entries", fields: { nsites: { label: "Sites" } } },
+    // Inherited entries carry observable settings, so reading them would change the pills.
+    { noun: "entries", fields: inheritedFields },
     { filter: clauses, sort },
     true,
     { dataReturned: 1, dataAvailable: 1 },
@@ -546,4 +554,9 @@ test("summary pills and filterPillHref ignore Object.prototype keys in summary.f
   assert.equal(flatten(el.children[3]).startsWith('toString "ok"'), true);
   assert.equal(flatten(el.children[4]).startsWith("Sorted by constructor ↑"), true);
   assert.equal(filterPillHref(clauses, 0, {}, "filter", "?keep=1"), "?keep=1&filter=toString+%3D+%22ok%22");
+  // An inherited `clears` setting is not applied either.
+  assert.equal(
+    filterPillHref(clauses, 0, inheritedFields, "filter", "?keep=1&toString=keep"),
+    "?keep=1&toString=keep&filter=toString+%3D+%22ok%22",
+  );
 });

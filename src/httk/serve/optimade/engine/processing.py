@@ -197,7 +197,8 @@ def _reject_hidden_filter_properties(node: FilterAst, endpoint: str, schema: Ser
                 else:
                     _reject_hidden_property(current[1], endpoint, schema)
             continue
-        stack.extend(reversed(current[1:]))
+        # Visit every element: a correlated HAS holds its identifiers in an untagged tuple.
+        stack.extend(reversed(current))
 
 
 def process(

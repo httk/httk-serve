@@ -578,10 +578,10 @@ test("transport refuses dot-segment, slash and control-character entry types and
       (error) => error instanceof OptimadeProtocolError && error.code === "configuration",
     );
   }
+  // A fresh client: refusing a bad id must not depend on (or trigger) discovery.
   const client = transport(ready.fetch, { base_url: `${ORIGIN}/v1` });
-  await client.discover();
   const countBefore = ready.requests.length;
-  for (const badId of [".", "..", "id\x00bad", "id\nbad"]) {
+  for (const badId of [".", "..", "id\x00bad", "id\nbad", "id\ud800bad"]) {
     await assert.rejects(
       client.fetchOne(badId),
       (error) => error instanceof OptimadeProtocolError && error.code === "configuration",

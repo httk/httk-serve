@@ -42,7 +42,7 @@ type _Connector = Callable[
 
 _HEADER_LIMIT = 65_536
 
-_STATUS_CODE = re.compile(rb"[2-5][0-9]{2}")
+_STATUS_CODE = re.compile(rb"[1-5][0-9]{2}")
 _CONTENT_LENGTH = re.compile(r"[0-9]{1,20}")
 _CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,16}")
 
@@ -587,6 +587,7 @@ class PinnedHttpsJsonPoster:
     :param connector: Optional test seam that dials a supplied pinned address.
     :raises ValueError: If a timeout is not positive and finite, or a limit is
         out of range.
+    :raises TypeError: If ``allow_private_addresses`` is not a boolean.
     """
 
     def __init__(
@@ -832,25 +833,40 @@ class PinnedHttpsJsonPoster:
         return name.lower(), value.strip(" \t")
 
     async def _read_response(self, reader: asyncio.StreamReader) -> int:
-        """Read one bounded HTTP/1.1 response without allowing a body to grow unbounded."""
-        status_line = await self._readline(reader)
-        parts = status_line[:-2].split(b" ", 2)
-        if len(parts) != 3 or not parts[0].startswith(b"HTTP/") or _STATUS_CODE.fullmatch(parts[1]) is None:
-            raise WebhookTransportError("callback returned an invalid HTTP status line")
-        status = int(parts[1])
-        headers: dict[str, str] = {}
-        header_bytes = len(status_line)
+        """Read one bounded HTTP/1.1 response without allowing a body to grow unbounded.
+
+        Informational ``1xx`` responses before the final one (``100 Continue``,
+        ``103 Early Hints``) are read and skipped; their status lines and
+        headers count against the same header budget. ``101``, and framing
+        fields on an informational response, are refused.
+        """
+        header_bytes = 0
         while True:
-            line = await self._readline(reader)
-            header_bytes += len(line)
-            if header_bytes > _HEADER_LIMIT:
-                raise WebhookTransportError("callback response headers exceeded the configured limit")
-            if line == b"\r\n":
+            status_line = await self._readline(reader)
+            header_bytes += len(status_line)
+            parts = status_line[:-2].split(b" ", 2)
+            if len(parts) != 3 or not parts[0].startswith(b"HTTP/") or _STATUS_CODE.fullmatch(parts[1]) is None:
+                raise WebhookTransportError("callback returned an invalid HTTP status line")
+            status = int(parts[1])
+            if status == 101:
+                raise WebhookTransportError("callback returned an invalid HTTP status line")
+            headers: dict[str, str] = {}
+            while True:
+                line = await self._readline(reader)
+                header_bytes += len(line)
+                if header_bytes > _HEADER_LIMIT:
+                    raise WebhookTransportError("callback response headers exceeded the configured limit")
+                if line == b"\r\n":
+                    break
+                name, cleaned = self._parse_header_line(line)
+                if name in headers and name in {"content-length", "transfer-encoding"}:
+                    raise WebhookTransportError("callback returned repeated framing headers")
+                headers[name] = cleaned
+            if status >= 200:
                 break
-            name, cleaned = self._parse_header_line(line)
-            if name in headers and name in {"content-length", "transfer-encoding"}:
-                raise WebhookTransportError("callback returned repeated framing headers")
-            headers[name] = cleaned
+            if "content-length" in headers or "transfer-encoding" in headers:
+                # An informational response has no body, so framing fields on one are malformed.
+                raise WebhookTransportError("callback returned conflicting framing headers")
         if "transfer-encoding" in headers:
             # Only a lone chunked coding has bounded framing the poster can read.
             if headers["transfer-encoding"].lower() != "chunked":

@@ -101,8 +101,17 @@ delivery past its deadline. After a complete exchange the connection is closed
 normally, and aborted if that close takes longer than `read_timeout`.
 
 The status code, `Content-Length` and chunk sizes of the peer's response are
-parsed strictly: digits only, hexadecimal digits for chunk sizes. Only a lone
-`chunked` transfer coding is read; any other `Transfer-Encoding` value, and a
-repeated `Transfer-Encoding` or `Content-Length` field, is refused. The response headers and any chunked trailers share one 64 KiB
+parsed strictly: a three-digit status from `100` to `599`, digits only for
+`Content-Length`, hexadecimal digits for chunk sizes, and header lines with no
+whitespace before the colon, no obsolete line folding and no control
+characters. Informational responses (`100 Continue`, `103 Early Hints`) before
+the final one are skipped; `101` and a stream that ends after them are
+refused, as is a `Content-Length` or `Transfer-Encoding` field on an
+informational response. Only a lone `chunked` transfer coding is read; any
+other `Transfer-Encoding` value, a repeated `Transfer-Encoding` or
+`Content-Length` field, both together, a `Transfer-Encoding` on a `204` or
+`304`, and a nonzero `Content-Length` on a `204` are refused. The body of a
+`204` or `304` is never waited for. The status lines and headers of all responses, and
+any chunked trailers, share one 64 KiB
 budget, and the chunk-size lines (extensions included) and chunk delimiters of
 a chunked body have another.

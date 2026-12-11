@@ -346,6 +346,12 @@ class _VaryOriginMiddleware:
         await self.app(scope, receive, send_with_vary)
 
 
+_SERIALIZATION_DETAIL = "The response could not be serialized."
+_SERIALIZATION_FAILURE = json.dumps(
+    {"errors": [{"status": "500", "title": "Internal server error", "detail": _SERIALIZATION_DETAIL}]}
+)
+
+
 def _json_format(response: Any) -> str:
     return json.dumps(response, indent=4, separators=(',', ': '), sort_keys=True, allow_nan=False)
 
@@ -441,7 +447,25 @@ async def _handle_request(request: Request) -> Response:
     finally:
         _REQUEST_ORIGIN.reset(origin_token)
 
-    return _render(output)
+    try:
+        return _render(output)
+    except (TypeError, ValueError, RecursionError) as ex:
+        # A value JSON cannot carry (NaN, Infinity, a non-JSON type, nesting too deep
+        # for the encoder) fails the response, but still as a fixed JSON:API error.
+        if state.debug:
+            raise
+        _LOGGER.error("OPTIMADE response could not be serialized: %s", type(ex).__name__)
+        failure = OptimadeError(_SERIALIZATION_DETAIL, 500, "Internal server error")
+        try:
+            return _render(_error_output(failure, raw_request, state.config))
+        except (TypeError, ValueError, RecursionError):
+            # The configured metadata itself cannot be serialized: answer without it.
+            return Response(
+                content=_SERIALIZATION_FAILURE,
+                status_code=500,
+                media_type="application/vnd.api+json",
+                headers={"X-Content-Type-Options": "nosniff"},
+            )
 
 
 def create_app(

@@ -51,6 +51,14 @@ written. A value is never spliced into a field name, so a deferred field such
 as `{{nums[{idx}]}}` no longer resolves; use `{nums:getitem:{idx}}`. Legacy
 templates take keyword arguments only.
 
+A standard format spec may be built from values, as in `{n:{width}}` or
+`{x:{w}.{p}f}`, but the result must be a standard spec with width and precision
+of at most three digits; anything else, such as a type-specific spec like a
+date's `%Y` supplied by a value, renders the field empty (an author-written
+`{day:%Y}` still works). An attribute or method whose name starts with `_`
+is never reached: `{obj._hidden}`, `{obj:getattr:_hidden}` and
+`{data:getitem:k._method:call}` all render empty.
+
 Legacy:
 
 ```text

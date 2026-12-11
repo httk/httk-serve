@@ -56,6 +56,11 @@ def generate_partial_data_reply(
     if row is None:
         raise OptimadeError("Entry not found.", 404, "Not Found")
 
+    canonical_id = row.values.get("id")
+    if not isinstance(canonical_id, str) or not canonical_id:
+        # Never fall back to the request's id: it would be echoed as the entry id.
+        raise OptimadeError("Partial data could not be read for this property.", 500, "Internal server error")
+
     value = row.values.get(prop)
     if not isinstance(value, PartialValue):
         raise OptimadeError("Property is not available as partial data.", 404, "Not Found")
@@ -70,7 +75,9 @@ def generate_partial_data_reply(
         raise OptimadeError("Internal error: invalid partial_data_chunk_size.", 500, "Internal server error")
     remaining_slices = tuple(slice(None) for _ in value.dimensions[1:])
     items = value.fetch((slice(offset, offset + chunk),) + remaining_slices)
-    canonical_id = str(row.values["id"]) if row.values.get("id") is not None else entry_id
+    if not items and offset < outer_length:
+        # PARTIAL-DATA-END here would tell the client the remaining values are null.
+        raise OptimadeError("Partial data could not be read for this property.", 500, "Internal server error")
 
     header: dict[str, Any] = {
         "optimade-partial-data": {"format": "1.2"},

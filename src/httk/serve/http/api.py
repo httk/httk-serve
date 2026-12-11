@@ -44,20 +44,33 @@ def _operator_header(setting: str, name: str, value: str) -> None:
         raise ValueError(f"{setting} must contain only visible ASCII, spaces and tabs")
 
 
+def _is_literal_path(path: object) -> bool:
+    """Return whether ``path`` is a canonical root-relative path that routes only to itself.
+
+    Paths are written decoded. ``%`` is refused because an encoded-looking path
+    would never match, and ``{``/``}`` because Starlette would read them as
+    route parameters and serve a family of URLs.
+    """
+    return (
+        isinstance(path, str)
+        and path.startswith("/")
+        and "//" not in path
+        and not any(character in path for character in "?#%\\{}")
+        and not any(ord(character) < 32 or ord(character) == 127 for character in path)
+        and not any(part in {".", ".."} for part in path.split("/"))
+    )
+
+
 def _canonical_get_path(path: object) -> str:
-    if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or "//" in path
-        or "?" in path
-        or "#" in path
-        or "%" in path
-        or "\\" in path
-        or any(ord(character) < 32 or ord(character) == 127 for character in path)
-        or any(part in {".", ".."} for part in path.split("/"))
-    ):
+    if not isinstance(path, str) or not _is_literal_path(path):
         raise ValueError("JSON URL path must be a canonical root-relative path")
     return path
+
+
+def _plain_response(status_code: int, text: str) -> Response:
+    return Response(
+        text, status_code=status_code, media_type="text/plain", headers={"X-Content-Type-Options": "nosniff"}
+    )
 
 
 def _combined(request: Request, name: str) -> str | None:
@@ -225,19 +238,7 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
     routes: list[Route] = []
     seen: set[str] = set()
     for url_path, file_path in files.items():
-        if (
-            not isinstance(url_path, str)
-            or not url_path.startswith("/")
-            or url_path == "/"
-            or url_path.endswith("/")
-            or "?" in url_path
-            or "#" in url_path
-            or "%" in url_path
-            or "\\" in url_path
-            or "//" in url_path
-            or any(ord(character) < 32 or ord(character) == 127 for character in url_path)
-            or any(part in {".", ".."} for part in url_path.split("/"))
-        ):
+        if not isinstance(url_path, str) or not _is_literal_path(url_path) or url_path.endswith("/"):
             raise ValueError("file-map URL paths must be canonical root-relative file paths")
         if url_path in seen:
             raise ValueError(f"duplicate file-map URL path: {url_path!r}")
@@ -249,39 +250,20 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
             try:
                 stat_result = await run_in_threadpool(path.stat)
             except (FileNotFoundError, NotADirectoryError):
-                return Response(
-                    "Not Found",
-                    status_code=404,
-                    media_type="text/plain",
-                    headers={"X-Content-Type-Options": "nosniff"},
-                )
+                return _plain_response(404, "Not Found")
             except OSError:
                 if debug:
                     raise
-                return Response(
-                    "Internal Server Error",
-                    status_code=500,
-                    media_type="text/plain",
-                    headers={"X-Content-Type-Options": "nosniff"},
-                )
+                return _plain_response(500, "Internal Server Error")
             if not stat.S_ISREG(stat_result.st_mode):
-                return Response(
-                    "Not Found",
-                    status_code=404,
-                    media_type="text/plain",
-                    headers={"X-Content-Type-Options": "nosniff"},
-                )
+                return _plain_response(404, "Not Found")
             try:
+                # FileResponse sends its headers before opening the file, so open it first.
                 await run_in_threadpool(lambda: path.open("rb").close())
             except OSError:
                 if debug:
                     raise
-                return Response(
-                    "Internal Server Error",
-                    status_code=500,
-                    media_type="text/plain",
-                    headers={"X-Content-Type-Options": "nosniff"},
-                )
+                return _plain_response(500, "Internal Server Error")
             return FileResponse(path, stat_result=stat_result, headers={"X-Content-Type-Options": "nosniff"})
 
         mapped_file.__name__ = f"mapped_file_{len(routes)}"

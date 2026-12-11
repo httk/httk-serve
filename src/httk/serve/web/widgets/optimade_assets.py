@@ -13,9 +13,7 @@ def _internal_root(context: WidgetContext) -> str:
     :raises ValueError: If the page has no safe relative base URL.
     """
     relative_base = context.page.get("relbaseurl", ".")
-    if not isinstance(relative_base, str):
-        raise ValueError("page context has no safe relative base URL")
-    cleaned = relative_base.rstrip("/") if relative_base != "/" else "/"
+    cleaned = relative_base.rstrip("/") if isinstance(relative_base, str) else ""
     if not cleaned or not (cleaned == "." or all(part == ".." for part in cleaned.split("/"))):
         raise ValueError("page context has no safe relative base URL")
     return f"{cleaned}/_httk/serve"

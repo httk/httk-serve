@@ -249,15 +249,23 @@ export class OptimadeTransport {
   }
 
   async #fetchSingle(id, suffix, include, signal) {
-    await this.discover();
+    // Local input errors are reported before any request, discovery included.
     if (typeof id !== "string" || !id || id === "." || id === ".." || /[\u0000-\u001f\u007f]/.test(id)) {
       throw protocol("configuration", "id must be a non-empty non-dot segment without control characters");
     }
     if (!Array.isArray(include) || include.some((item) => typeof item !== "string" || !item)) {
       throw protocol("configuration", "include must be an array of non-empty strings");
     }
+    let encodedPath;
+    try {
+      encodedPath = [id, ...suffix].map((segment) => `/${encodeURIComponent(segment)}`).join("");
+    } catch {
+      // A lone UTF-16 surrogate cannot be encoded as a URL path segment.
+      throw protocol("configuration", "id must be a non-empty non-dot segment without control characters");
+    }
+    await this.discover();
     const requestUrl = appendPath(this.apiBase, encodeURIComponent(this.entryType));
-    requestUrl.pathname += [id, ...suffix].map((segment) => `/${encodeURIComponent(segment)}`).join("");
+    requestUrl.pathname += encodedPath;
     const query = new URLSearchParams();
     const responseFields = this.selectedFields.filter((field) => field !== "id" && field !== "type");
     if (responseFields.length) query.set("response_fields", responseFields.join(","));

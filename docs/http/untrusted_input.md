@@ -38,7 +38,11 @@ The adapter reads a request body only for an operation that declares one. A
 `Content-Length` must be decimal digits only (`400` otherwise) and within
 `request_body_bytes` (`413` otherwise) before anything is read; the body is
 then counted chunk by chunk, so a chunked body without `Content-Length` is
-bounded too, and a client that disconnects mid-body gets a `400`. The body
+bounded too, and a client that disconnects mid-body gets a `400`. A body
+whose length differs from its declared `Content-Length`, shorter or longer,
+is a `400`. The request must carry exactly one `Content-Type` field naming
+`application/json` (header names are matched case-insensitively); a missing,
+different or repeated field is a `400`. The body
 must be strict UTF-8 JSON: no `NaN` or `Infinity` literals, no number that
 overflows to infinity (such as `1e400`), no lone surrogate in any string or
 object key, and no nesting deeper than `json_depth`, which also covers

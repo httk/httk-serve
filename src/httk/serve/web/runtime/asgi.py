@@ -19,14 +19,21 @@ from urllib.parse import parse_qsl
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import UploadFile
+from starlette.datastructures import Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route, request_response
 from starlette.types import Receive, Scope, Send
 
-from httk.serve.http._body import BODY_NOT_JSON, BodyRejected, InvalidJson, parse_strict_json, read_bounded_body
+from httk.serve.http._body import (
+    BODY_NOT_JSON,
+    BodyRejected,
+    InvalidJson,
+    body_media_type,
+    parse_strict_json,
+    read_bounded_body,
+)
 from httk.serve.http._routing import _guarded_starlette
 from httk.serve.http.fields import _combined_fields, validated_headers
 from httk.serve.http.limits import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
@@ -315,7 +322,7 @@ async def _handle_reserved_httk_route(request: Request) -> Response:
 async def _handle_table_page(request: Request) -> Response:
     if request.method != "POST":
         return _table_error("Method not allowed.", status_code=405, headers={"Allow": "POST"})
-    if _media_type(request) != "application/json":
+    if body_media_type(request.scope) != "application/json":
         return _table_error("Table pagination requires application/json.", status_code=415)
     limit = min(MAX_TABLE_POST_BODY_BYTES, request.app.state.limits["request_body_bytes"])
     try:
@@ -405,18 +412,6 @@ async def _single_chunk(content: bytes) -> AsyncGenerator[bytes, None]:
     yield content
 
 
-def _media_type(request: Request) -> str | None:
-    """Return the lowercase media type of the request body, or ``None`` for conflicting ``Content-Type`` fields.
-
-    A body with several ``Content-Type`` fields is refused rather than parsed
-    by whichever field comes first.
-    """
-    values = request.headers.getlist("content-type")
-    if len(values) > 1:
-        return None
-    return values[0].split(";", 1)[0].strip().lower() if values else ""
-
-
 async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict[str, str]:
     """Read and parse a page POST body within ``limits`` into string values.
 
@@ -438,7 +433,7 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
         return {}
 
     raw = await _read_body(request, limit=limits["request_body_bytes"])
-    media_type = _media_type(request)
+    media_type = body_media_type(request.scope)
     if media_type is None:
         raise _RejectedRequest(400)
 
@@ -466,8 +461,10 @@ async def _extract_postvars(request: Request, limits: Mapping[str, int]) -> dict
         return {}
 
     if media_type == "multipart/form-data":
+        # The one Content-Type field, under the lowercase name the parser looks up.
+        content_type = next(value for name, value in request.scope["headers"] if name.lower() == b"content-type")
         parser = MultiPartParser(
-            request.headers,
+            Headers(raw=[(b"content-type", content_type)]),
             _single_chunk(raw),
             max_files=MAX_FORM_FILES,
             max_fields=MAX_FORM_FIELDS,

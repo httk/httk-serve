@@ -30,6 +30,12 @@ def _has_private_attribute(field_name: str) -> bool:
     return False
 
 
+# The standard format-spec mini-language with width and precision of at most three digits.
+_BOUNDED_STANDARD_SPEC = re.compile(
+    r"(?:.?[<>=^])?[-+ ]?z?#?0?[0-9]{0,3}[,_]?(?:\.[0-9]{1,3})?[bcdeEfFgGnosxX%]?\Z", re.DOTALL
+)
+
+
 class _Literals:
     """The values substituted into format specs during one render, held out of the template text.
 
@@ -40,7 +46,9 @@ class _Literals:
     own text, including what an ``if`` or ``repeat`` renders from it, stays
     parseable. Placeholders are put back once, HTML-escaped in the finished
     rendered text, and unescaped as the literal key, argument or format spec of
-    a ``getitem``, ``getattr``, ``call`` or standard format spec.
+    a ``getitem``, ``getattr``, ``call`` or standard format spec. A standard
+    spec built from values must be a bounded standard format spec (width and
+    precision of at most three digits), or the field renders empty.
     """
 
     def __init__(self) -> None:
@@ -231,7 +239,19 @@ class HttkTemplateFormatter(string.Formatter):
         if value is None:
             return ""
 
-        raw_output = super().format_field(value, literals.resolve_raw(spec))
+        standard_spec = literals.resolve_raw(spec)
+        if standard_spec != spec:
+            # A spec built from values is only a bounded standard format spec, so a
+            # value cannot choose a huge width or reach a custom ``__format__``; one
+            # the value's type rejects renders empty rather than failing the page.
+            if _BOUNDED_STANDARD_SPEC.fullmatch(standard_spec) is None:
+                return ""
+            try:
+                raw_output = super().format_field(value, standard_spec)
+            except ValueError:
+                return ""
+        else:
+            raw_output = super().format_field(value, standard_spec)
         if quote is None:
             quote = not isinstance(value, (UnquotedText, Markup))
         escaped_output = escape(raw_output, quote=True).replace("'", "&apos;") if quote else raw_output

@@ -13,12 +13,17 @@ app = create_file_map_app({
 })
 ```
 
-Only the exact declared URL paths are routed. Canonical root-relative paths are
-required, so traversal declarations are rejected. Starlette `FileResponse`
+Only the exact declared URL paths are routed. Each must be a canonical,
+decoded root-relative file path: no empty, `.` or `..` segment, no trailing
+slash, and none of `?`, `#`, `%`, `\`, `{`, `}` or control characters, so
+traversal declarations, encoded-looking paths and Starlette route parameters
+(which would route a family of URLs) are rejected with a `ValueError`. Starlette `FileResponse`
 provides GET/HEAD, ranges, ETag, modification time, content length, conditional
 responses, and normal MIME inference. A new response is built for each request:
 replaced files and current metadata are visible immediately, while missing
-files return 404. Other paths, including trailing-slash variants (which are not
+files and paths that are not regular files return 404. The file is opened
+before the response starts, so one that exists but cannot be read answers a
+fixed plain-text `500` instead of a broken response. Other paths, including trailing-slash variants (which are not
 redirected) and paths holding a control character, answer a fixed plain-text
 `404`; see {doc}`untrusted_input`.
 

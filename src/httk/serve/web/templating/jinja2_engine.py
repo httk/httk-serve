@@ -1,8 +1,11 @@
 """Render pages and fragments with Jinja templates."""
 
+import os
+from collections.abc import Callable
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import BaseLoader, Environment, TemplateNotFound
+from jinja2.loaders import split_template_path
 from markupsafe import Markup
 
 from .base import TemplateRenderInput
@@ -14,6 +17,40 @@ TEMPLATE_SUFFIXES: tuple[str, ...] = (
     ".html",
     ".httkweb.html",
 )
+
+
+class _ContainedFileSystemLoader(BaseLoader):
+    """A file-system loader that refuses any source resolving outside its directory.
+
+    Each load, including ``include``, ``import`` and ``extends`` targets, is
+    resolved through symbolic links, checked against the resolved directory,
+    and then read from that resolved path, so the file checked is the file
+    read. The reload check watches the same resolved path.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    def get_source(self, environment: Environment, template: str) -> tuple[str, str, Callable[[], bool]]:
+        root = self._root.resolve(strict=False)
+        path = Path(root, *split_template_path(template)).resolve(strict=False)
+        if not path.is_relative_to(root):
+            raise TemplateNotFound(template)
+        try:
+            with path.open("rb") as handle:
+                mtime = os.fstat(handle.fileno()).st_mtime
+                raw = handle.read()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            raise TemplateNotFound(template) from None
+        contents = raw.decode("utf-8")
+
+        def uptodate() -> bool:
+            try:
+                return path.stat().st_mtime == mtime
+            except OSError:
+                return False
+
+        return contents, str(path), uptodate
 
 
 class JinjaTemplateEngine:
@@ -32,7 +69,7 @@ class JinjaTemplateEngine:
         self.template_dir = template_dir
         self.template_suffixes = template_suffixes
         self._environment = Environment(
-            loader=FileSystemLoader(str(template_dir)),
+            loader=_ContainedFileSystemLoader(template_dir),
             autoescape=True,
             trim_blocks=True,
             lstrip_blocks=True,

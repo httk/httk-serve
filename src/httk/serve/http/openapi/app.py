@@ -17,6 +17,7 @@ from .._body import (
     _SURROGATE_ESCAPE,  # noqa: F401  (kept importable here for the limit tests)
     BodyRejected,
     InvalidJson,
+    body_media_type,
     parse_strict_json,
     read_bounded_body,
 )
@@ -438,8 +439,7 @@ async def _read_request_body(
     normalized = _normal_request(operation, request)
     if operation.request_schema is None:
         return normalized
-    content_types = request.headers.getlist("content-type")
-    if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "application/json":
+    if body_media_type(request.scope) != "application/json":
         raise OpenAPIRequestError(operation, "Content-Type must be application/json", normalized)
     content = await _read_bounded_body(operation, request, normalized, limits["request_body_bytes"])
     try:

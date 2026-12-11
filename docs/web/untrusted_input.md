@@ -69,7 +69,8 @@ app = create_asgi_app("src", limits={"request_body_bytes": 256 * 1024})
 Every page `POST` body, whatever its content type, is read through the shared
 bounded reader: a `Content-Length` must be decimal digits only (`400`
 otherwise) and within the limit (`413` otherwise) before anything is read, and
-the body is counted chunk by chunk, so a chunked body is bounded too. The body
+the body is counted chunk by chunk, so a chunked body is bounded too. A body
+whose length differs from its declared `Content-Length` answers `400`. The body
 is then parsed from those bytes by its exact media type (parameters such as
 `charset` aside); a request with more than one `Content-Type` field answers
 `400`:

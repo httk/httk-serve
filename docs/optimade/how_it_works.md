@@ -419,6 +419,15 @@ that are constant across a dimension (e.g. `nelements` across a trajectory's
 frames) are served as single-item `constant` compact lists, which is legal
 because those axes are declared `compactable`.
 
+A `partial_data` read that returns no items before the property's declared
+length is a fixed-text `500`, never a `PARTIAL-DATA-END` marker, which would
+tell the client the remaining values are `null`; so is an entry the backend
+returns without its own `id`, since the request's id or alias is never echoed
+as the entry id. JSON output is strict: a
+provider value that JSON cannot carry, such as `NaN` or an infinity, fails the
+whole response with a fixed-text JSON:API `500` (logged server-side) rather
+than emitting non-standard JSON.
+
 ## Differences from the httk v1 implementation
 
 - The stdlib `httk.httkweb.webserver` binding was replaced by a Starlette
