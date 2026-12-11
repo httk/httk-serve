@@ -41,6 +41,16 @@ Modern:
 Legacy templates often rely on formatter-level quote/unquoted controls.
 In Jinja2, use autoescaping defaults and explicit `|safe` only when needed.
 
+The legacy formatter HTML-escapes every field, `getitem`/`getattr` lookups
+included, unless the value is marked trusted or the spec says `unquoted`. Only
+the author's text is parsed: a single-brace field nested in a spec, as in
+`{flag:if::Reason: {reason}}`, is substituted as literal data, so braces, `::`
+or `::else::` in its value are never read as template syntax, at any nesting
+depth, and an eager `getitem`, `getattr` or `call` argument is used exactly as
+written. A value is never spliced into a field name, so a deferred field such
+as `{{nums[{idx}]}}` no longer resolves; use `{nums:getitem:{idx}}`. Legacy
+templates take keyword arguments only.
+
 Legacy:
 
 ```text

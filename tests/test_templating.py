@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.testclient import TestClient
 
 from httk.serve.web.api import create_asgi_app
@@ -211,3 +212,38 @@ def test_legacy_formatter_is_thread_safe_under_concurrent_renders(tmp_path: Path
         rendered = list(pool.map(render_engine, range(8)))
 
     assert rendered == [f"w{i}:tok-{i}" for i in range(8)]
+
+
+def test_legacy_formatter_keeps_braces_in_nested_values_literal() -> None:
+    formatter = HttkTemplateFormatter()
+    context = {"flag": True, "query": {"q": "{secret}"}, "secret": "LEAK", "items": ["a", "b"], "data": {"a": "A"}}
+
+    # A single-brace nested field is substituted once; its value is never parsed as a field again.
+    assert formatter.format("{flag:if::{query:getitem:q}}", **context) == "{secret}"
+    assert formatter.format("{flag:if::Q={query:getitem:q}::else::none}", **context) == "Q={secret}"
+    assert formatter.format("{items:repeat::{query:getitem:q};}", **context) == "{secret};{secret};"
+    assert formatter.format("{data:getitem:{query:getitem:q}}", **context) == ""
+    # Nested controls and separators in a value cannot re-parse it or forge a branch.
+    assert formatter.format("{flag:if::{{flag:if::{query:getitem:q}}}}", **context) == "{secret}"
+    assert formatter.format("{flag:if::{v}::else::NO}", v="1::else::FORGED", **context) == "1::else::FORGED"
+    assert formatter.format("{flag:if-not::{v}::else::YES}", v="1::else::FORGED", **context) == "YES"
+    # An eager key or call argument arrives literally, braces included.
+    assert formatter.format("{data:getitem:{key}}", key="v{1}", data={"v{1}": "V"}) == "V"
+    assert formatter.format("{fn:call:{key}}", key="v{1}", fn=lambda arg: f"<{arg}>") == "&lt;v{1}&gt;"
+    # The author's deferred double-brace fields still resolve per iteration.
+    assert formatter.format("{items:repeat::{{item}}={{query:getitem:q}};}", **context) == "a={secret};b={secret};"
+    assert formatter.format("{data:getitem:{key}}", key="a", **context) == "A"
+    with pytest.raises(TypeError):
+        formatter.format("{0}", "positional")
+
+
+def test_legacy_formatter_keeps_author_directives_from_nested_controls_parseable() -> None:
+    formatter = HttkTemplateFormatter()
+    # An if renders author text that the enclosing spec still reads as a directive or a deferred field.
+    assert formatter.format("{title:{on:if::quote}}", title="A&B", on=True) == "A&amp;B"
+    assert formatter.format("{rows:repeat::{show:if::{{{{item}}}}}}", rows=["A", "B"], show=True) == "AB"
+    # ... while every value rendered inside such a spec, at any depth, stays literal.
+    assert formatter.format("{rows:repeat::{show:if::{{{{item}}}}}}", rows=["{s}"], show=True, s="LEAK") == "{s}"
+    assert formatter.format("{x:if::{items:repeat::{{item}}}}", x=True, items=["{s}"], s="LEAK") == "{s}"
+    assert formatter.format_field("A&B", "") == "A&amp;B"
+    assert formatter.format("{title:quote{suffix}}", title="A&B", suffix="") == "A&amp;B"

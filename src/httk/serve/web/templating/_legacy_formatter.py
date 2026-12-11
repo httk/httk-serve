@@ -1,6 +1,7 @@
 import ast
+import re
+import secrets
 import string
-import threading
 from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
@@ -12,31 +13,79 @@ class UnquotedText(str):
     """Marker type for values that should bypass auto-escaping."""
 
 
-class HttkTemplateFormatter(string.Formatter):
+_MAX_SPEC_NESTING = 2
+"""Nesting depth of fields inside format specs, as :meth:`string.Formatter.vformat` allows."""
+
+
+class _Literals:
+    """The values substituted into format specs during one render, held out of the template text.
+
+    A formatted value in text that will be parsed again (a format spec, or an
+    ``if``/``repeat`` body rendered inside one) is replaced by an opaque
+    placeholder carrying a per-render random nonce, so no later parse can read
+    a value as fields, ``::`` separators or ``::else::`` branches; the author's
+    own text, including what an ``if`` or ``repeat`` renders from it, stays
+    parseable. Placeholders are put back once, in the finished text, and as the
+    literal key or argument of a ``getitem``, ``getattr`` or ``call`` spec.
+    """
+
     def __init__(self) -> None:
-        super().__init__()
-        self._state = threading.local()
+        nonce = secrets.token_hex(8)
+        self._open = f"\ue000{nonce}"
+        self._pattern = re.compile(re.escape(self._open) + "([0-9]+)\ue001")
+        self._values: list[str] = []
 
-    @property
-    def _current_args(self) -> Sequence[Any]:
-        return getattr(self._state, "args", ())
+    def hold(self, text: str) -> str:
+        """Return a placeholder for ``text``, whose own placeholders are resolved first; empty text stays empty."""
+        if not text:
+            return ""
+        self._values.append(self.resolve(text))
+        return f"{self._open}{len(self._values) - 1}\ue001"
 
-    @property
-    def _current_kwargs(self) -> Mapping[str, Any]:
-        return getattr(self._state, "kwargs", {})
+    def resolve(self, text: str) -> str:
+        """Put the held values back in place of their placeholders."""
+        return self._pattern.sub(lambda match: self._values[int(match.group(1))], text)
+
+
+class HttkTemplateFormatter(string.Formatter):
+    """Legacy *httk* web template formatter with HTML escaping and control format specs.
+
+    Templates take keyword arguments only. Only the author's text is parsed:
+    a value substituted into a nested format spec stays literal data through
+    every later ``if``/``repeat`` pass (see :class:`_Literals`). The template
+    context is passed explicitly through every call, so one instance renders
+    concurrently and reentrantly.
+    """
 
     def format_field(self, value: Any, format_spec: str) -> str:
-        return self._format_field(value, format_spec, quote=None)
+        """Format one value under a legacy format spec, HTML-escaping it unless it is trusted.
 
-    def _format_field(self, value: Any, spec: str, quote: bool | None) -> str:
+        :param value: Value to format.
+        :param format_spec: Legacy format spec.
+        :return: The formatted text.
+        """
+        literals = _Literals()
+        return literals.resolve(self._format_field(value, format_spec, None, {}, literals, nested=False))
+
+    def _format_field(
+        self,
+        value: Any,
+        spec: str,
+        quote: bool | None,
+        kwargs: Mapping[str, Any],
+        literals: _Literals,
+        *,
+        nested: bool,
+    ) -> str:
+        """Format ``value`` under ``spec``; with ``nested``, the text will be parsed again, so values are held."""
         if spec == "unquoted" or spec.startswith("unquoted:"):
-            return self._format_field(value, spec[len("unquoted:") :], quote=False)
+            return self._format_field(value, spec[len("unquoted:") :], False, kwargs, literals, nested=nested)
         if spec == "quote" or spec.startswith("quote:"):
-            return self._format_field(value, spec[len("quote:") :], quote=True)
+            return self._format_field(value, spec[len("quote:") :], True, kwargs, literals, nested=nested)
 
         if spec.startswith("repeat:"):
             template = spec.partition("::")[-1]
-            new_kwargs: dict[str, Any] = dict(self._current_kwargs)
+            new_kwargs: dict[str, Any] = dict(kwargs)
             if "item" in new_kwargs:
                 prior_items = new_kwargs.get("items")
                 if isinstance(prior_items, list):
@@ -65,9 +114,11 @@ class HttkTemplateFormatter(string.Formatter):
             if isinstance(value, dict):
                 return "".join(
                     [
-                        self.format(
+                        self._render(
                             template,
-                            **(update_and_return({"item": value[key], "index": key, "index1": key})),
+                            update_and_return({"item": value[key], "index": key, "index1": key}),
+                            literals,
+                            nested,
                         )
                         for key in value
                     ]
@@ -76,9 +127,8 @@ class HttkTemplateFormatter(string.Formatter):
                 return ""
             return "".join(
                 [
-                    self.format(
-                        template,
-                        **(update_and_return({"item": value[i], "index": i, "index1": i + 1})),
+                    self._render(
+                        template, update_and_return({"item": value[i], "index": i, "index1": i + 1}), literals, nested
                     )
                     for i in range(len(value))
                 ]
@@ -90,9 +140,9 @@ class HttkTemplateFormatter(string.Formatter):
             parsed_callargs: list[Any] = []
             for arg in callargs_list:
                 if arg.startswith("{") and arg.endswith("}"):
-                    parsed_callargs.append(self.get_field(arg[1:-1], self._current_args, self._current_kwargs)[0])
+                    parsed_callargs.append(self.get_field(arg[1:-1], (), kwargs)[0])
                 else:
-                    parsed_callargs.append(arg)
+                    parsed_callargs.append(literals.resolve(arg))
 
             if hasattr(value, "__repr__") and ("of float object" in repr(value) or "of int object" in repr(value)):
                 for callarg_idx in range(1, len(parsed_callargs)):
@@ -107,7 +157,7 @@ class HttkTemplateFormatter(string.Formatter):
             if not callable(value):
                 raise TypeError(f"Templateengine_httk: tried to call non-callable value: {value!r}")
             result = value(*parsed_callargs[1:])
-            return self._format_field(result, newspec, quote=quote)
+            return self._format_field(result, newspec, quote, kwargs, literals, nested=nested)
 
         if spec.startswith(("getitem:", "getattr:")):
             x, _dummy, newspec = spec.partition(":")[2].partition("::")
@@ -117,9 +167,9 @@ class HttkTemplateFormatter(string.Formatter):
                 x = x.partition(".")[0]
             idx: Any
             if x.startswith("{") and x.endswith("}"):
-                idx = self.get_field(x[1:-1], self._current_args, self._current_kwargs)[0]
+                idx = self.get_field(x[1:-1], (), kwargs)[0]
             else:
-                idx = x
+                idx = literals.resolve(x)
             try:
                 val = value[idx] if spec.startswith("getitem:") else getattr(value, str(idx))
             except (TypeError, KeyError, AttributeError, IndexError):
@@ -132,7 +182,7 @@ class HttkTemplateFormatter(string.Formatter):
             if call_func is not None:
                 val = getattr(val, call_func)
                 newspec = "call" + spec.partition(":call")[-1]
-            return self._format_field(val, newspec, quote=quote)
+            return self._format_field(val, newspec, quote, kwargs, literals, nested=nested)
 
         if spec.startswith(("if:", "if-not:", "if-set:", "if-unset:")):
             outcome = (
@@ -151,17 +201,17 @@ class HttkTemplateFormatter(string.Formatter):
                 if not outcome:
                     return ""
                 template = spec.partition("::")[-1]
-            return self.format(template, **dict(self._current_kwargs))
+            return self._render(template, kwargs, literals, nested)
 
         if value is None:
             return ""
 
-        output = super().format_field(value, spec)
+        output = super().format_field(value, literals.resolve(spec))
         if quote is None:
             quote = not isinstance(value, (UnquotedText, Markup))
         if quote:
             output = escape(output, quote=True).replace("'", "&apos;")
-        return output
+        return literals.hold(output) if nested else output
 
     def get_field(
         self,
@@ -177,12 +227,39 @@ class HttkTemplateFormatter(string.Formatter):
     def vformat(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, format_string: str, args: Sequence[Any], kwargs: Mapping[str, Any]
     ) -> str:
-        previous_args = self._current_args
-        previous_kwargs = self._current_kwargs
-        self._state.args = args
-        self._state.kwargs = kwargs
-        try:
-            return super().vformat(format_string, args, kwargs)
-        finally:
-            self._state.args = previous_args
-            self._state.kwargs = previous_kwargs
+        """Render a legacy template.
+
+        :param format_string: Template text.
+        :param args: Positional arguments; legacy templates take none.
+        :param kwargs: Template context.
+        :return: The rendered text.
+        :raises TypeError: If positional arguments are given.
+        :raises ValueError: If fields nest deeper than format specs allow.
+        """
+        if args:
+            raise TypeError("legacy templates take keyword arguments only")
+        literals = _Literals()
+        return literals.resolve(self._render(format_string, kwargs, literals, False))
+
+    def _render(self, template: str, kwargs: Mapping[str, Any], literals: _Literals, nested: bool) -> str:
+        """Render a template or ``if``/``repeat`` body, leaving placeholders for the caller to resolve."""
+        return self._expand(template, kwargs, _MAX_SPEC_NESTING, literals, nested=nested)
+
+    def _expand(
+        self, format_string: str, kwargs: Mapping[str, Any], depth: int, literals: _Literals, *, nested: bool
+    ) -> str:
+        """Substitute the fields of ``format_string``; ``nested`` text is parsed again, so its values are held.
+
+        A spec is always parsed again by its field's directive, so its own fields expand as ``nested``.
+        """
+        if depth < 0:
+            raise ValueError("Max string recursion exceeded")
+        parts: list[str] = []
+        for literal, field_name, spec, conversion in self.parse(format_string):
+            parts.append(literal)
+            if field_name is None:
+                continue
+            value = self.convert_field(self.get_field(field_name, (), kwargs)[0], conversion)
+            expanded_spec = self._expand(spec or "", kwargs, depth - 1, literals, nested=True)
+            parts.append(self._format_field(value, expanded_spec, None, kwargs, literals, nested=nested))
+        return "".join(parts)
