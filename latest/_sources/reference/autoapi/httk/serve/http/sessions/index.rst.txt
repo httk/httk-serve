@@ -1,0 +1,211 @@
+httk.serve.http.sessions
+========================
+
+.. py:module:: httk.serve.http.sessions
+
+.. autoapi-nested-parse::
+
+   Anonymous sessions: stateless bearer tokens for parties with no prior relationship.
+
+   A client obtains a token with ``POST`` at the session endpoint and presents it
+   as ``Authorization: Bearer <token>``. The token, authenticated by HMAC-SHA256,
+   proves continuity of one anonymous session and nothing else: whoever holds it
+   is that session. This module knows nothing about any protocol it authenticates
+   for; a DSP provider, for example, consumes it only through the structural
+   authenticator interface it expects.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.sessions.ANONYMOUS_SESSION_PROTOCOL
+   httk.serve.http.sessions.ANONYMOUS_SESSION_VERSION
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.http.sessions.SessionIdentity
+   httk.serve.http.sessions.SessionChallenge
+   httk.serve.http.sessions.AnonymousSessions
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.http.sessions.create_anonymous_session_app
+
+
+Module Contents
+---------------
+
+.. py:data:: ANONYMOUS_SESSION_PROTOCOL
+   :value: 'https://schemas.httk.org/protocols/anonymous-session'
+
+
+   Protocol identifier, advertised for example in a DSP version-discovery ``auth`` object.
+
+.. py:data:: ANONYMOUS_SESSION_VERSION
+   :value: '1'
+
+
+   Version of the anonymous-session protocol advertised next to its identifier.
+
+.. py:class:: SessionIdentity
+
+   The anonymous session an accepted token belongs to.
+
+   :param party: ``urn:uuid:`` identifier of the session.
+   :param expires_at: Aware UTC time from which the session's token is no
+       longer accepted.
+
+
+   .. py:attribute:: party
+      :type:  str
+
+
+   .. py:attribute:: expires_at
+      :type:  datetime.datetime
+
+
+.. py:class:: SessionChallenge
+
+   The RFC 6750 answer to a request whose authorization is not a valid session token.
+
+   :param status_code: ``401``, or ``400`` when the request is malformed.
+   :param www_authenticate: ``WWW-Authenticate`` field value, a ``Bearer`` challenge.
+   :param code: The RFC 6750 error code, or ``authentication-required`` when
+       the request carries no ``Bearer`` credential at all.
+   :param reason: Human-readable explanation.
+
+
+   .. py:attribute:: status_code
+      :type:  int
+
+
+   .. py:attribute:: www_authenticate
+      :type:  str
+
+
+   .. py:attribute:: code
+      :type:  str
+
+
+   .. py:attribute:: reason
+      :type:  str
+
+
+.. py:class:: AnonymousSessions(*, key = None, lifetime = timedelta(hours=24), clock = None)
+
+   Issue and authenticate anonymous-session bearer tokens without stored state.
+
+   A token carries a random session identifier and an expiry time, authenticated
+   with HMAC-SHA256 under a server key. Nothing is stored: there is no session
+   table, revocation or renewal, and a token stays valid until it expires. Holding
+   a token is being that session; the session identifies a party only by its
+   continuity, not by any external identity.
+
+   :param key: HMAC key of at least 32 bytes. By default a random key is drawn
+       for this object, so tokens do not survive a restart.
+   :param lifetime: Token lifetime in whole seconds, from 1 second to 366 days.
+   :param clock: Optional source of the current time, returning an aware
+       datetime. It is called once here to check that it does.
+   :raises TypeError: If ``key`` is not bytes, ``lifetime`` is not a timedelta, or
+       ``clock`` is not callable.
+   :raises ValueError: If ``key`` is shorter than 32 bytes, ``lifetime`` is out
+       of range or not a whole number of seconds, or ``clock`` does not return an
+       aware datetime.
+
+
+   .. py:property:: auth
+      :type: dict[str, str]
+
+
+      Return the ``auth`` object naming this protocol, as a DSP version-discovery entry carries it.
+
+
+   .. py:property:: clock
+      :type: collections.abc.Callable[[], datetime.datetime]
+
+
+      Return the source of the current time that tokens are issued and checked against.
+
+
+   .. py:property:: lifetime_seconds
+      :type: int
+
+
+      Return the token lifetime in seconds, the ``expires_in`` of an issued token.
+
+
+   .. py:method:: issue()
+
+      Issue a token for a new anonymous session.
+
+      The token stays valid for at least :attr:`lifetime_seconds` from now.
+
+      :return: Opaque bearer token.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+   .. py:method:: authenticate(authorization)
+
+      Return the session of an ``Authorization`` value.
+
+      The value must be exactly the ``Bearer`` scheme (case-insensitive), one or
+      more spaces, and one unexpired token issued under this key in its canonical
+      unpadded base64url form. Anything else, including a missing value, yields
+      ``None``; attacker-supplied input never raises, only a misbehaving clock.
+
+      :param authorization: ``Authorization`` header value, or ``None`` when absent.
+      :return: The token's session, or ``None``.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+   .. py:method:: challenge(authorizations)
+
+      Return the RFC 6750 answer to ``Authorization`` values that authenticate no session.
+
+      Every challenge is ``Bearer`` with this protocol as its ``realm``. With no
+      value, or one of another scheme, it carries no error code (RFC 6750,
+      Section 3.1). More than one value, or a ``Bearer`` value without a token,
+      is an ``invalid_request`` (``400``); any other bearer value that is not a
+      token issued under this key, or one that has expired, is an
+      ``invalid_token`` (``401``), the expiry named only for a token whose MAC
+      verifies. The answer never depends on what the request addresses.
+
+      :param authorizations: Every ``Authorization`` value of the request.
+      :return: Status, ``WWW-Authenticate`` value, code and reason to answer with.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+.. py:function:: create_anonymous_session_app(sessions)
+
+   Create the application that issues anonymous-session tokens.
+
+   ``POST`` returns ``200`` with ``{"access_token", "token_type": "Bearer",
+   "expires_in"}`` as ``application/json``; the request body is ignored. The
+   field names are those of an OAuth 2.0 token response, but this is not an
+   OAuth 2.0 token endpoint. Any other method answers ``405`` with ``Allow:
+   POST``, an unexpected failure ``500`` with no detail. Every response carries
+   ``Cache-Control: no-store``, and every error a JSON ``{"error"}`` object.
+
+   The application answers at whatever path it receives, so the caller places it
+   at exactly one path, for example as the endpoint of an exact-path Starlette
+   ``Route``.
+
+   :param sessions: Token issuer whose tokens are handed out.
+   :return: Application serving the token endpoint.
+   :raises TypeError: If ``sessions`` is not :class:`AnonymousSessions`.
+
+

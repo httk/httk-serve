@@ -1,0 +1,101 @@
+httk.serve.http.openapi.schemas
+===============================
+
+.. py:module:: httk.serve.http.openapi.schemas
+
+.. autoapi-nested-parse::
+
+   Offline JSON Schema registries for OpenAPI applications.
+
+
+
+Exceptions
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.openapi.schemas.OpenAPISchemaError
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.http.openapi.schemas.OpenAPISchemaRegistry
+
+
+Module Contents
+---------------
+
+.. py:exception:: OpenAPISchemaError(message, *, reason = None, diagnostic = None)
+
+   Bases: :py:obj:`ValueError`
+
+
+   Report an unavailable or invalid JSON Schema document, or a document failing one.
+
+   :param message: Server-side description of the failure.
+   :param reason: For a document that does not satisfy its schema, fixed
+       server text classifying the failed keyword, which never carries any
+       part of the document; otherwise ``None``.
+   :param diagnostic: The full validator diagnostic, which quotes the
+       document, when the validation asked for it; otherwise ``None``.
+
+
+   .. py:attribute:: reason
+      :value: None
+
+
+
+   .. py:attribute:: diagnostic
+      :value: None
+
+
+
+.. py:class:: OpenAPISchemaRegistry(documents)
+
+   Validate caller-supplied JSON Schema documents without network retrieval.
+
+   The registry deep-copies supplied documents, so later caller mutations do
+   not alter validation or offline reference resolution.
+
+   :param documents: JSON Schema documents, each with a non-empty ``$id``.
+
+
+   .. py:method:: lookup(identifier)
+
+      Return a schema document by its canonical identifier.
+
+      :param identifier: Schema ``$id``.
+      :return: Independent copy of the registered schema mapping.
+      :raises OpenAPISchemaError: If no supplied schema has that identifier.
+
+
+
+   .. py:method:: validate(identifier, value, *, diagnostic = False)
+
+      Validate a JSON-compatible value against an offline schema.
+
+      By default a failure describes the document only by the class of the
+      failed keyword, so the error is safe to derive a response from even
+      when the document is untrusted. ``diagnostic=True`` adds the full
+      validator diagnostic, with the failing value and its location, to the
+      message and the error's ``diagnostic``; use it only for documents the
+      server produced, such as responses.
+
+      :param identifier: Schema ``$id``.
+      :param value: JSON-compatible value to validate.
+      :param diagnostic: Whether a failure carries the full validator diagnostic.
+      :raises OpenAPISchemaError: If the schema is unavailable or validation
+          fails; a failing document sets the error's ``reason``.
+
+
+
+   .. py:property:: identifiers
+      :type: tuple[str, ...]
+
+
+      Return supplied schema identifiers in caller order.
+
+

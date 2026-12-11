@@ -1,0 +1,81 @@
+httk.serve.composition
+======================
+
+.. py:module:: httk.serve.composition
+
+.. autoapi-nested-parse::
+
+   Compose caller-owned Starlette applications at explicit URL paths.
+
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.composition.ASGIAppMount
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.composition.compose_asgi_apps
+
+
+Module Contents
+---------------
+
+.. py:class:: ASGIAppMount
+
+   Associate a Starlette application with an explicit absolute path.
+
+   :param path: Canonical absolute URL path, with ``/`` reserved for a root
+       fallback.
+   :param app: Starlette application to mount.
+
+   The composed application owns the mounted applications for the duration of
+   its lifespan and enters each distinct child's Starlette lifespan once.
+   Constructing a mount or a composition does not close or otherwise mutate
+   caller-owned applications when validation fails.
+
+
+   .. py:attribute:: path
+      :type:  str
+
+
+   .. py:attribute:: app
+      :type:  starlette.applications.Starlette
+
+
+.. py:function:: compose_asgi_apps(mounts, *, root = None)
+
+   Compose Starlette applications at caller-selected URL paths.
+
+   More-specific paths are routed before their ancestors regardless of caller
+   order. At application startup, each distinct mounted child is entered in
+   that deterministic route order and is exited in reverse order; a failed
+   startup unwinds children that already started. The returned parent owns
+   lifespan coordination but not application configuration or data.
+
+   A request matching no mount gets Starlette's plain-text ``404``. A request
+   for a mount path without its trailing slash, with any method, is answered
+   ``307`` with ``Location`` set to the mount path with a trailing slash under
+   the deployment's ``root_path``. The target is a relative reference built only
+   from the server's own configuration: it never derives from the request's
+   ``Host`` (as Starlette's own slash redirects do), and the request's query
+   is not carried over. A decoded path holding
+   a C0 control character or DEL answers the plain ``404`` before routing,
+   unless it routes to a child built by an *httk-serve* constructor that
+   applies the same guard, which then answers in its own error style; no
+   other child ever sees such a path.
+
+   :param mounts: Service mounts with paths other than ``/``.
+   :param root: Optional ``ASGIAppMount`` at ``/`` used as the fallback route.
+   :return: Parent Starlette application containing the requested mounts.
+   :raises TypeError: If a descriptor or application has the wrong type.
+   :raises ValueError: If paths are malformed, noncanonical, or duplicated.
+
+

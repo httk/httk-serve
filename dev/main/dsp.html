@@ -1,0 +1,1175 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="./">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="HTTP application helpers" href="http/index.html"><link rel="prev" title="httk-serve" href="index.html">
+
+    <!-- Generated with Sphinx 9.1.1 and Furo 2025.12.19 -->
+        <title>DSP minimal and DCAT-AP minimal public catalogues - httk-serve dev:main documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
+    <link rel="stylesheet" type="text/css" href="_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="_static/selector.css?v=626bada3" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+<div class="announcement">
+  <aside class="announcement-content">
+     Development documentation (dev:main) — built from the GitHub main branch; content may differ from any release. 
+  </aside>
+</div>
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="index.html"><div class="brand">httk-serve dev:main documentation</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="index.html">
+  
+  <span class="sidebar-brand-text">httk-serve dev:main documentation</span>
+  
+</a><form class="sidebar-search-container" method="get" action="search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul class="current">
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">DSP minimal and DCAT-AP minimal public catalogues</a></li>
+<li class="toctree-l1"><a class="reference internal" href="http/index.html">HTTP application helpers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="web/index.html">Web guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="optimade/index.html">OPTIMADE guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="combined/index.html">Combined server</a></li>
+<li class="toctree-l1"><a class="reference internal" href="reference/index.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="reference/autoapi/index.html">API Reference</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="_sources/dsp.md.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div>
+<div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section class="tex2jax_ignore mathjax_ignore" id="dsp-minimal-and-dcat-ap-minimal-public-catalogues">
+<h1>DSP minimal and DCAT-AP minimal public catalogues<a class="headerlink" href="#dsp-minimal-and-dcat-ap-minimal-public-catalogues" title="Link to this heading">¶</a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">httk.serve.dsp</span></code> implements a DSP 2025-1 minimal public-catalogue feature set.
+Publications can be declared inline or stored under the non-OPTIMADE
+<code class="docutils literal notranslate"><span class="pre">DspPublicationEntry</span></code> family. Negotiation and transfer state remains in
+memory, while every catalogue request reads a fresh snapshot from the
+caller-owned store. A provider is either catalogue-only or, given a consumer
+authenticator, also negotiates and transfers on behalf of authenticated
+parties; see <a class="reference internal" href="#provider-modes-and-consumer-identity">Provider modes and consumer identity</a>.
+Every request is untrusted input: see
+<a class="reference internal" href="#untrusted-input-limits-identifiers-and-no-echo">Untrusted input: limits, identifiers and no echo</a>.</p>
+<p>Official DSP discovery uses:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>GET  /dsp/.well-known/dspace-version
+POST /dsp/2025-1/catalog/request
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/dsp/2025-1/catalog</span></code> is intentionally not implemented: it is not a DSP
+2025-1 endpoint. A caller that also publishes a JSON-LD representation can
+mount the vocabulary-neutral <code class="docutils literal notranslate"><span class="pre">httk.serve.http.jsonld_get_app</span></code>; discovery
+and protocol-specific validation belong to that caller.</p>
+<section id="store-native-catalogue">
+<h2>Store-native catalogue<a class="headerlink" href="#store-native-catalogue" title="Link to this heading">¶</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">httk.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dataset</span><span class="p">,</span> <span class="n">DatasetDistribution</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.store</span><span class="w"> </span><span class="kn">import</span> <span class="n">SqliteStore</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.dsp</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">DCAT_AP_3_0_1_PROFILE</span><span class="p">,</span>
+    <span class="n">DCAT_AP_MINIMAL_PROFILE</span><span class="p">,</span>
+    <span class="n">DspDatasetPublication</span><span class="p">,</span>
+    <span class="n">DspProvider</span><span class="p">,</span>
+    <span class="n">DspProviderConfig</span><span class="p">,</span>
+    <span class="n">DspPublicationEntry</span><span class="p">,</span>
+    <span class="n">DspPublicationRecord</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.core</span><span class="w"> </span><span class="kn">import</span> <span class="n">Service</span>
+
+<span class="n">publication</span> <span class="o">=</span> <span class="n">DspDatasetPublication</span><span class="p">(</span>
+    <span class="n">dataset</span><span class="o">=</span><span class="n">Dataset</span><span class="p">(</span>
+        <span class="nb">id</span><span class="o">=</span><span class="s2">"https://provider.example/datasets/one"</span><span class="p">,</span>
+        <span class="n">title</span><span class="o">=</span><span class="s2">"Dataset one"</span><span class="p">,</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">"An example dataset."</span><span class="p">,</span>
+        <span class="n">publisher_id</span><span class="o">=</span><span class="s2">"https://provider.example/participants/provider"</span><span class="p">,</span>
+        <span class="n">publisher_name</span><span class="o">=</span><span class="s2">"Provider"</span><span class="p">,</span>
+        <span class="n">distributions</span><span class="o">=</span><span class="p">(</span>
+            <span class="n">DatasetDistribution</span><span class="p">(</span>
+                <span class="n">access_url</span><span class="o">=</span><span class="s2">"https://provider.example/files/dataset.csv"</span><span class="p">,</span>
+                <span class="n">byte_size</span><span class="o">=</span><span class="mi">123</span><span class="p">,</span>
+                <span class="n">sha256</span><span class="o">=</span><span class="s2">"…publisher-computed lowercase SHA-256…"</span><span class="p">,</span>
+            <span class="p">),</span>
+        <span class="p">),</span>
+    <span class="p">),</span>
+<span class="p">)</span>
+<span class="n">store</span> <span class="o">=</span> <span class="n">SqliteStore</span><span class="p">(</span>
+    <span class="n">entry_records</span><span class="o">=</span><span class="p">{</span><span class="n">DspPublicationEntry</span><span class="p">:</span> <span class="n">DspPublicationRecord</span><span class="p">},</span>
+<span class="p">)</span>
+<span class="n">store</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">DspPublicationRecord</span><span class="p">(</span><span class="n">dataset</span><span class="o">=</span><span class="n">publication</span><span class="p">))</span>
+<span class="n">store</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">DspPublicationRecord</span><span class="p">(</span><span class="n">service</span><span class="o">=</span><span class="n">Service</span><span class="p">(</span>
+    <span class="nb">id</span><span class="o">=</span><span class="s2">"https://catalogue.example/services/dcat-ap"</span><span class="p">,</span>
+    <span class="n">title</span><span class="o">=</span><span class="s2">"Public DCAT-AP catalogue"</span><span class="p">,</span>
+    <span class="n">endpoint_url</span><span class="o">=</span><span class="s2">"https://catalogue.example/dcat-ap"</span><span class="p">,</span>
+    <span class="n">conforms_to</span><span class="o">=</span><span class="p">(</span><span class="n">DCAT_AP_MINIMAL_PROFILE</span><span class="p">,</span> <span class="n">DCAT_AP_3_0_1_PROFILE</span><span class="p">),</span>
+<span class="p">)))</span>
+
+<span class="n">config</span> <span class="o">=</span> <span class="n">DspProviderConfig</span><span class="p">(</span>
+    <span class="n">public_base_url</span><span class="o">=</span><span class="s2">"https://provider.example"</span><span class="p">,</span>
+    <span class="n">dsp_mount</span><span class="o">=</span><span class="s2">"/dsp"</span><span class="p">,</span>
+    <span class="n">service_id</span><span class="o">=</span><span class="s2">"https://provider.example/services/dsp"</span><span class="p">,</span>
+    <span class="n">service_title</span><span class="o">=</span><span class="s2">"Public DSP service"</span><span class="p">,</span>
+    <span class="n">participant_id</span><span class="o">=</span><span class="s2">"https://provider.example/participants/provider"</span><span class="p">,</span>
+    <span class="n">catalog_id</span><span class="o">=</span><span class="s2">"https://provider.example/catalogues/main"</span><span class="p">,</span>
+    <span class="n">catalog_title</span><span class="o">=</span><span class="s2">"Main catalogue"</span><span class="p">,</span>
+    <span class="n">catalog_description</span><span class="o">=</span><span class="s2">"Published datasets."</span><span class="p">,</span>
+    <span class="n">dcat_ap_content_negotiation</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">provider</span> <span class="o">=</span> <span class="n">DspProvider</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">store</span><span class="o">=</span><span class="n">store</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The store must declare <code class="docutils literal notranslate"><span class="pre">DspPublicationEntry</span></code> mapped solely to
+<code class="docutils literal notranslate"><span class="pre">DspPublicationRecord</span></code>; neither application closes the store or database. Later
+dataset or service envelope saves become visible without rebuilding the
+provider. Duplicate dataset, offer, or distribution IDs and inconsistent
+publishers are rejected when a snapshot is built. For fixed declarations, use
+<code class="docutils literal notranslate"><span class="pre">DspProvider(config,</span> <span class="pre">publications=(DspPublicationRecord(dataset=publication),))</span></code>;
+exactly one source is required.</p>
+</section>
+<section id="provider-modes-and-consumer-identity">
+<h2>Provider modes and consumer identity<a class="headerlink" href="#provider-modes-and-consumer-identity" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">DspProvider</span></code> runs in one of two modes, selected by its <code class="docutils literal notranslate"><span class="pre">authenticator</span></code>
+argument:</p>
+<ul class="simple">
+<li><p><strong>Catalogue-only</strong> (no authenticator). The application serves version
+discovery, catalogue requests and dataset requests. Every negotiation and
+transfer path answers the DSP <code class="docutils literal notranslate"><span class="pre">404</span></code> error document without any lookup, the
+access service conforms only to <code class="docutils literal notranslate"><span class="pre">config.dsp_profile</span></code> (it does not claim
+<code class="docutils literal notranslate"><span class="pre">DSP_2025_1_SPECIFICATION</span></code>, since negotiation and transfer are not served),
+the version entry carries no <code class="docutils literal notranslate"><span class="pre">auth</span></code> object, and the Python negotiation and
+transfer methods raise <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p></li>
+<li><p><strong>Provider</strong> (authenticator given). Every negotiation, agreement and transfer
+is bound to the party the authenticator identifies from the request’s
+<code class="docutils literal notranslate"><span class="pre">Authorization</span></code> header. The access service also claims
+<code class="docutils literal notranslate"><span class="pre">DSP_2025_1_SPECIFICATION</span></code>, and the version entry carries the
+authenticator’s <code class="docutils literal notranslate"><span class="pre">auth</span></code> object.</p></li>
+</ul>
+<p>An authenticator is any object with an <code class="docutils literal notranslate"><span class="pre">auth</span></code> mapping and <code class="docutils literal notranslate"><span class="pre">authenticate</span></code> and
+<code class="docutils literal notranslate"><span class="pre">challenge</span></code> methods (the structural <code class="docutils literal notranslate"><span class="pre">ConsumerAuthenticator</span></code> protocol).
+<code class="docutils literal notranslate"><span class="pre">httk.serve.http.AnonymousSessions</span></code> is one; see
+<a class="reference internal" href="http/sessions.html"><span class="std std-doc">Anonymous sessions</span></a>. Its protocol places the token endpoint
+at <code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">&lt;DSP</span> <span class="pre">root&gt;/session</span></code>, which <code class="docutils literal notranslate"><span class="pre">create_dsp_app</span></code> serves through its
+<code class="docutils literal notranslate"><span class="pre">endpoints</span></code> argument:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.dsp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DspProvider</span><span class="p">,</span> <span class="n">create_dsp_app</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http</span><span class="w"> </span><span class="kn">import</span> <span class="n">AnonymousSessions</span><span class="p">,</span> <span class="n">create_anonymous_session_app</span>
+
+<span class="n">sessions</span> <span class="o">=</span> <span class="n">AnonymousSessions</span><span class="p">()</span>
+<span class="n">provider</span> <span class="o">=</span> <span class="n">DspProvider</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">store</span><span class="o">=</span><span class="n">store</span><span class="p">,</span> <span class="n">authenticator</span><span class="o">=</span><span class="n">sessions</span><span class="p">)</span>
+<span class="n">app</span> <span class="o">=</span> <span class="n">create_dsp_app</span><span class="p">(</span><span class="n">provider</span><span class="p">,</span> <span class="n">endpoints</span><span class="o">=</span><span class="p">{</span><span class="s2">"session"</span><span class="p">:</span> <span class="n">create_anonymous_session_app</span><span class="p">(</span><span class="n">sessions</span><span class="p">)})</span>
+</pre></div>
+</div>
+<p>Each <code class="docutils literal notranslate"><span class="pre">endpoints</span></code> key is one route-relative path segment below the DSP root
+(not <code class="docutils literal notranslate"><span class="pre">.well-known</span></code>, not the DSP version, without <code class="docutils literal notranslate"><span class="pre">/</span></code> or control characters),
+and its application is served at exactly that path, ahead of authentication and
+DSP routing. Any other path, including <code class="docutils literal notranslate"><span class="pre">session/</span></code>, stays DSP’s.</p>
+<p>In provider mode, the HTTP application authenticates every negotiation and
+transfer request before anything about the addressed process is looked up:</p>
+<ul class="simple">
+<li><p>The request must carry exactly one <code class="docutils literal notranslate"><span class="pre">Authorization</span></code> field that the
+authenticator accepts. Otherwise it answers as the authenticator’s
+<code class="docutils literal notranslate"><span class="pre">challenge</span></code> says: <code class="docutils literal notranslate"><span class="pre">401</span></code>, or <code class="docutils literal notranslate"><span class="pre">400</span></code> for a malformed request such as two
+<code class="docutils literal notranslate"><span class="pre">Authorization</span></code> fields, with an RFC 6750 <code class="docutils literal notranslate"><span class="pre">WWW-Authenticate</span></code> challenge. The
+answer depends only on the authorization and the route.</p></li>
+<li><p>An authenticated party that addresses a process it does not own gets the
+same <code class="docutils literal notranslate"><span class="pre">404</span></code> document as for an unknown process, before the method or body is
+examined. Only the two creation paths, <code class="docutils literal notranslate"><span class="pre">negotiations/request</span></code> and
+<code class="docutils literal notranslate"><span class="pre">transfers/request</span></code>, skip this check. A transfer request under another
+party’s agreement also answers <code class="docutils literal notranslate"><span class="pre">404</span></code>, indistinguishable from an unknown
+agreement.</p></li>
+<li><p>Every DSP answer on a negotiation or transfer path, success or error,
+carries <code class="docutils literal notranslate"><span class="pre">Cache-Control:</span> <span class="pre">no-store</span></code>, including the internal error that answers
+a misbehaving authenticator (a malformed party or challenge), unless the
+application was created with <code class="docutils literal notranslate"><span class="pre">debug=True</span></code>. A party identifier that is not
+1 to <code class="docutils literal notranslate"><span class="pre">identifier_length</span></code> visible ASCII characters is such a malformed party:
+it answers the DSP <code class="docutils literal notranslate"><span class="pre">500</span></code> and is logged once at <code class="docutils literal notranslate"><span class="pre">ERROR</span></code>, truncated and quoted.</p></li>
+</ul>
+<p>A request that reaches no operation also gets a DSP JSON error document of its
+path’s area: an unrouted path <code class="docutils literal notranslate"><span class="pre">404</span></code> (trailing-slash variants of routes are not
+redirected), an unsupported method <code class="docutils literal notranslate"><span class="pre">405</span></code> with a sorted <code class="docutils literal notranslate"><span class="pre">Allow</span></code> header (<code class="docutils literal notranslate"><span class="pre">POST</span></code>
+on the two creation paths), and an unexpected failure anywhere in the
+application, the authentication included, a <code class="docutils literal notranslate"><span class="pre">500</span></code> with code <code class="docutils literal notranslate"><span class="pre">internal-error</span></code>
+and no detail, unless the application was created with <code class="docutils literal notranslate"><span class="pre">debug=True</span></code>; the
+exception is re-raised to the server, which logs it. Under the negotiation and
+transfer areas these are the uniform not-found document or documents with an
+empty <code class="docutils literal notranslate"><span class="pre">providerPid</span></code> and <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code>, except that a <code class="docutils literal notranslate"><span class="pre">405</span></code> for a process the
+party owns carries that process’s stored identifiers, with <code class="docutils literal notranslate"><span class="pre">Cache-Control:</span> <span class="pre">no-store</span></code>. A decoded path containing a C0 control
+character or DEL answers the <code class="docutils literal notranslate"><span class="pre">404</span></code> before routing, authentication and the
+<code class="docutils literal notranslate"><span class="pre">endpoints</span></code> applications, since Starlette’s route patterns would otherwise
+admit a final newline. A path with a newline before its end never reaches a
+mounted DSP application; the composing parent answers its own <code class="docutils literal notranslate"><span class="pre">404</span></code>. The
+composing parent also answers its other own, non-DSP responses outside the DSP
+application: a bare mount root such as <code class="docutils literal notranslate"><span class="pre">/dsp</span></code> answers <code class="docutils literal notranslate"><span class="pre">307</span></code> with <code class="docutils literal notranslate"><span class="pre">Location:</span> <span class="pre">/dsp/</span></code> (under the deployment’s <code class="docutils literal notranslate"><span class="pre">root_path</span></code>; built from configuration only, never
+from <code class="docutils literal notranslate"><span class="pre">Host</span></code>, and without the request’s query), and paths that reach no mount
+answer a plain-text <code class="docutils literal notranslate"><span class="pre">404</span></code>.</p>
+<p>DSP 2025-1 requires <code class="docutils literal notranslate"><span class="pre">404</span></code> when “the client is not authorized”. <code class="docutils literal notranslate"><span class="pre">httk.serve.dsp</span></code>
+reads that as covering authorization, which processes an identified party may
+reach, and answers authentication failures with RFC 6750 <code class="docutils literal notranslate"><span class="pre">401</span></code> and <code class="docutils literal notranslate"><span class="pre">400</span></code>
+instead, so that a client can tell a missing or expired token from a foreign
+process. The <code class="docutils literal notranslate"><span class="pre">401</span></code> and <code class="docutils literal notranslate"><span class="pre">400</span></code> bodies are still schema-valid DSP error documents
+of the addressed area, with an empty <code class="docutils literal notranslate"><span class="pre">providerPid</span></code> and <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code>, and the packaged OpenAPI
+contract declares them on all twelve negotiation and transfer operations. The
+Eclipse DSP TCK does not exercise this path.</p>
+<p>An agreement’s <code class="docutils literal notranslate"><span class="pre">assignee</span></code> is the authenticated party, and a negotiation or
+transfer belongs to the party that created it; <code class="docutils literal notranslate"><span class="pre">NegotiationRecord.consumer</span></code>
+and <code class="docutils literal notranslate"><span class="pre">TransferRecord.consumer</span></code> record it, together with the party’s
+authentication expiry. Transfer requests are idempotent per party: repeating
+a request with the same party and <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> returns the original transfer,
+a reuse with a different agreement, callback or format answers
+<code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">duplicate-process</span></code>, and other parties’ <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> values are never
+considered. The Python process methods take the party as <code class="docutils literal notranslate"><span class="pre">consumer=</span></code> (and
+<code class="docutils literal notranslate"><span class="pre">consumer_expires_at=</span></code> on the two creation methods), so an application that
+drives the provider directly binds processes the same way.</p>
+<p>Provider transitions (agreement, finalization, transfer start) run
+automatically after each accepted request while the public, mutable
+<code class="docutils literal notranslate"><span class="pre">automatic_progression</span></code> attribute is true (the constructor default). Set it to
+false to drive them through <code class="docutils literal notranslate"><span class="pre">send_agreement</span></code>, <code class="docutils literal notranslate"><span class="pre">finalize_negotiation</span></code>,
+<code class="docutils literal notranslate"><span class="pre">start_transfer</span></code> and the other provider methods. <code class="docutils literal notranslate"><span class="pre">start_transfer</span></code> reads the
+catalogue again: the agreement’s dataset must still be served in the
+transfer’s format, and the start message carries the data address of the
+distribution served at that moment; otherwise it raises <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-agreement</span></code> and sends nothing. When the offered dataset has
+left the catalogue, <code class="docutils literal notranslate"><span class="pre">send_agreement</span></code> terminates the negotiation with code
+<code class="docutils literal notranslate"><span class="pre">invalid-offer</span></code>, and agreement verification answers <code class="docutils literal notranslate"><span class="pre">invalid-agreement</span></code>; a
+publication source without any dataset counts as having withdrawn them all.
+Rejected state transitions raise <code class="docutils literal notranslate"><span class="pre">TransitionRejected</span></code> inside the state
+repository and answer <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-transition</span></code> over HTTP.</p>
+<p>An identical repeated transfer request (same party, <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code>, agreement,
+callback and format) answers <code class="docutils literal notranslate"><span class="pre">201</span></code> with the transfer’s current state. With
+automatic progression it also repeats the provider’s start, which the
+consumer may have lost (DSP 2025-1 asks a provider to answer a repeated
+request as the first one): a transfer still <code class="docutils literal notranslate"><span class="pre">REQUESTED</span></code> is started, and a
+<code class="docutils literal notranslate"><span class="pre">STARTED</span></code> one gets its <code class="docutils literal notranslate"><span class="pre">TransferStartMessage</span></code> again, built from the live
+catalogue as <code class="docutils literal notranslate"><span class="pre">start_transfer</span></code> builds it. For a protected dataset the repeated
+start carries a new data credential that replaces the previous one once the
+consumer acknowledges it; until then both are accepted. The repeated start is
+not a transition: when the consumer refuses it (for instance because it has
+already received the start and only lost the <code class="docutils literal notranslate"><span class="pre">201</span></code>) or cannot be reached, the
+failure is logged at <code class="docutils literal notranslate"><span class="pre">INFO</span></code>, the transfer stays <code class="docutils literal notranslate"><span class="pre">STARTED</span></code> and in sync, the
+previous credential stays valid and the new one is dropped. A
+repeated request for a transfer that is <code class="docutils literal notranslate"><span class="pre">SUSPENDED</span></code>, <code class="docutils literal notranslate"><span class="pre">COMPLETED</span></code>, <code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code>
+or out of sync is only answered: it still gets <code class="docutils literal notranslate"><span class="pre">201</span></code> with the transfer’s
+document, and nothing is sent.</p>
+</section>
+<section id="untrusted-input-limits-identifiers-and-no-echo">
+<h2>Untrusted input: limits, identifiers and no echo<a class="headerlink" href="#untrusted-input-limits-identifiers-and-no-echo" title="Link to this heading">¶</a></h2>
+<p>Every DSP request, every session request and every data-plane request is
+untrusted. The provider bounds what a client can make it buffer, walk, store
+or dial, and no response carries anything a client sent, with the one
+exception DSP requires.</p>
+<section id="limits">
+<h3>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">DspProvider(...,</span> <span class="pre">limits=...)</span></code> takes one optional mapping, a <code class="docutils literal notranslate"><span class="pre">DspLimits</span></code>.
+Every key is optional; omitted keys keep the values of <code class="docutils literal notranslate"><span class="pre">DEFAULT_DSP_LIMITS</span></code>,
+which are generous for DSP traffic (messages of a few kilobytes, nested fewer
+than ten levels):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Key</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">request_body_bytes</span></code></p></td>
+<td><p>1 MiB (1 048 576)</p></td>
+<td><p>largest DSP request body; a larger one answers <code class="docutils literal notranslate"><span class="pre">413</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">json_depth</span></code></p></td>
+<td><p>64</p></td>
+<td><p>deepest nesting of JSON arrays and objects in a DSP request body (a top-level object is depth 1); a deeper one answers <code class="docutils literal notranslate"><span class="pre">400</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">identifier_length</span></code></p></td>
+<td><p>1024</p></td>
+<td><p>most characters of a <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> and an <code class="docutils literal notranslate"><span class="pre">agreementId</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">url_length</span></code></p></td>
+<td><p>2048</p></td>
+<td><p>most characters of a <code class="docutils literal notranslate"><span class="pre">callbackAddress</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">callback_concurrency</span></code></p></td>
+<td><p>32</p></td>
+<td><p>automatic callbacks being delivered at once, by the provider’s scheduler; also the concurrent deliveries of the provider’s default callback sender</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">callback_concurrency_per_host</span></code></p></td>
+<td><p>4</p></td>
+<td><p>automatic callbacks being delivered at once to one callback host, by the provider’s scheduler; also the concurrent deliveries of the default callback sender to one host</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">processes_per_party</span></code></p></td>
+<td><p>1000</p></td>
+<td><p>retained negotiations and transfers of one party, in any state, terminal and finalized ones included; a creation beyond it answers <code class="docutils literal notranslate"><span class="pre">429</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">processes</span></code></p></td>
+<td><p>100 000</p></td>
+<td><p>retained negotiations and transfers in total; a creation beyond it answers <code class="docutils literal notranslate"><span class="pre">429</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pending_callbacks_per_party</span></code></p></td>
+<td><p>16</p></td>
+<td><p>automatic callbacks of one party admitted and not yet delivered (waiting or being delivered); a request that would schedule one more answers <code class="docutils literal notranslate"><span class="pre">429</span></code>. Expiry terminations of one party are bounded by the same number, counted separately</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pending_callbacks</span></code></p></td>
+<td><p>1024</p></td>
+<td><p>automatic callbacks admitted and not yet delivered in total; a request that would schedule one more answers <code class="docutils literal notranslate"><span class="pre">429</span></code>. Expiry terminations are bounded by the same number, counted separately</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">terminal_retention_seconds</span></code></p></td>
+<td><p>604 800 (7 days)</p></td>
+<td><p>how long a terminated or completed process is retained after it became terminal</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">agreement_retention_seconds</span></code></p></td>
+<td><p>2 592 000 (30 days)</p></td>
+<td><p>how long a finalized negotiation and its agreement are retained after finalization, for a party that never expires</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">expired_party_grace_seconds</span></code></p></td>
+<td><p>3600 (1 hour)</p></td>
+<td><p>how long the records of an expired party are retained after its expiry</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.dsp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DspProvider</span><span class="p">,</span> <span class="n">create_dsp_app</span>
+
+<span class="n">provider</span> <span class="o">=</span> <span class="n">DspProvider</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">store</span><span class="o">=</span><span class="n">store</span><span class="p">,</span> <span class="n">authenticator</span><span class="o">=</span><span class="n">sessions</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="p">{</span><span class="s2">"identifier_length"</span><span class="p">:</span> <span class="mi">256</span><span class="p">})</span>
+<span class="n">app</span> <span class="o">=</span> <span class="n">create_dsp_app</span><span class="p">(</span><span class="n">provider</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The provider resolves the mapping once, with the rules of
+<a class="reference internal" href="http/untrusted_input.html#limits"><span class="std std-ref"><code class="docutils literal notranslate"><span class="pre">resolve_limits</span></code></span></a>: an unknown key or a
+non-positive value is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>, a value that is not an <code class="docutils literal notranslate"><span class="pre">int</span></code> (<code class="docutils literal notranslate"><span class="pre">True</span></code>
+included) a <code class="docutils literal notranslate"><span class="pre">TypeError</span></code>. <code class="docutils literal notranslate"><span class="pre">provider.limits</span></code> is the resolved, read-only mapping,
+holding every key. <code class="docutils literal notranslate"><span class="pre">create_dsp_app</span></code> passes its <code class="docutils literal notranslate"><span class="pre">request_body_bytes</span></code> and
+<code class="docutils literal notranslate"><span class="pre">json_depth</span></code> to the shared OpenAPI adapter, whose
+<a class="reference internal" href="http/untrusted_input.html#limits"><span class="std std-ref">body handling</span></a> answers the DSP <code class="docutils literal notranslate"><span class="pre">413</span></code> or
+<code class="docutils literal notranslate"><span class="pre">400</span></code> error document of the request’s area. The data plane serves only <code class="docutils literal notranslate"><span class="pre">GET</span></code>
+and <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> and reads no request body. The process, callback and retention
+limits are described below, under
+<a class="reference internal" href="#process-and-callback-limits">Process and callback limits</a> and
+<a class="reference internal" href="#retention-and-eviction">Retention and eviction</a>.</p>
+<p>Without a <code class="docutils literal notranslate"><span class="pre">callback_sender</span></code>, the provider builds its own
+<code class="docutils literal notranslate"><span class="pre">PinnedHttpsJsonPoster</span></code> with <code class="docutils literal notranslate"><span class="pre">max_concurrency=callback_concurrency</span></code> and
+<code class="docutils literal notranslate"><span class="pre">max_concurrency_per_host=callback_concurrency_per_host</span></code>. The provider counts
+its running <code class="docutils literal notranslate"><span class="pre">create_dsp_app</span></code> applications (their lifespans), and only when the
+last one shuts down does it close that poster, putting a fresh one in its
+place so that a restarted application still delivers; a delivery in flight
+through one application is not cut off when another application of the same
+provider shuts down. A caller-supplied <code class="docutils literal notranslate"><span class="pre">callback_sender</span></code> is used as given: no
+limit is injected into it, and it is never closed by the provider; the
+provider’s scheduler still bounds the automatic callbacks it is given.</p>
+</section>
+<section id="consumer-identifiers">
+<h3>Consumer identifiers<a class="headerlink" href="#consumer-identifiers" title="Link to this heading">¶</a></h3>
+<p>A <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> and an <code class="docutils literal notranslate"><span class="pre">agreementId</span></code> must be non-empty, at most
+<code class="docutils literal notranslate"><span class="pre">identifier_length</span></code> characters (checked before anything else), and consist
+only of visible ASCII (<code class="docutils literal notranslate"><span class="pre">0x21</span></code> to <code class="docutils literal notranslate"><span class="pre">0x7E</span></code>): no whitespace, no control,
+bidirectional-override or other non-ASCII characters (the rule of
+<a class="reference internal" href="reference/autoapi/httk/serve/http/identifiers/index.html#httk.serve.http.identifiers.is_visible_ascii_identifier" title="httk.serve.http.identifiers.is_visible_ascii_identifier"><code class="xref py py-func docutils literal notranslate"><span class="pre">is_visible_ascii_identifier()</span></code></a>). Otherwise the request
+answers <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-message</span></code> with a fixed reason that names the field, never
+its value, and nothing is created. DSP 2025-1 process identifiers are strings,
+typically URNs such as the <code class="docutils literal notranslate"><span class="pre">urn:uuid:</span></code> values the Eclipse TCK sends, so
+ordinary identifiers are unaffected. <em>Accepted limitation:</em> an IRI with
+non-ASCII characters cannot be used as a process identifier; a consumer can
+percent-encode it. The party identifier an authenticator returns obeys the
+same character rule with a fixed bound of 4096 characters, independent of
+<code class="docutils literal notranslate"><span class="pre">identifier_length</span></code>, so tightening the limit on message identifiers never
+breaks authenticated parties; a party outside it is an authenticator bug,
+answered <code class="docutils literal notranslate"><span class="pre">500</span></code> and logged. Log records quote every identifier, party and URL they mention
+(<code class="docutils literal notranslate"><span class="pre">%r</span></code>), so none can forge a log line.</p>
+</section>
+<section id="callback-addresses">
+<h3>Callback addresses<a class="headerlink" href="#callback-addresses" title="Link to this heading">¶</a></h3>
+<p>A <code class="docutils literal notranslate"><span class="pre">callbackAddress</span></code> is admitted, before anything is created, only when it is at
+most <code class="docutils literal notranslate"><span class="pre">url_length</span></code> characters; an absolute <code class="docutils literal notranslate"><span class="pre">https</span></code> URL with a host, a port in
+<code class="docutils literal notranslate"><span class="pre">1..65535</span></code> if given (an empty port, as in <code class="docutils literal notranslate"><span class="pre">https://host:/</span></code>, is refused), no
+userinfo, and no query or fragment, not even an empty one; and passes
+<a class="reference internal" href="reference/autoapi/httk/serve/http/webhook/index.html#httk.serve.http.webhook.check_callback_url" title="httk.serve.http.webhook.check_callback_url"><code class="xref py py-func docutils literal notranslate"><span class="pre">check_callback_url()</span></code></a>, the parse of the
+callback poster without any name resolution (IDNA host, ASCII path, no spaces
+or control characters). A host that is an IP
+address literal must pass the poster’s
+<a class="reference internal" href="http/webhooks.html#address-policy"><span class="std std-ref">address policy</span></a>, so private, loopback,
+link-local, NAT64 and other rejected literals are refused. The names
+<code class="docutils literal notranslate"><span class="pre">localhost</span></code> and <code class="docutils literal notranslate"><span class="pre">*.localhost</span></code>, and hosts made only of digits, dots and <code class="docutils literal notranslate"><span class="pre">0x</span></code>
+hexadecimal parts, which C resolvers read as IPv4 addresses (<code class="docutils literal notranslate"><span class="pre">2130706433</span></code>,
+<code class="docutils literal notranslate"><span class="pre">0x7f000001</span></code>, <code class="docutils literal notranslate"><span class="pre">127.1</span></code>), are refused too. A refused address answers <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-callback</span></code> with one fixed reason for every refusal.</p>
+<p>A host name is not resolved at admission: one that resolves to a rejected
+address is refused when a callback is sent, by the default sender’s resolution
+policy, and the delivery fails like any other. A caller-supplied
+<code class="docutils literal notranslate"><span class="pre">callback_sender</span></code> applies its own policy. <code class="docutils literal notranslate"><span class="pre">DspProvider(...,</span> <span class="pre">allow_private_callback_addresses=True)</span></code> admits private and loopback literals,
+<code class="docutils literal notranslate"><span class="pre">localhost</span></code> and numeric hosts, and lets the default sender dial private
+addresses; it exists for tests and closed networks, such as the Eclipse TCK
+fixture, whose callback listener is <code class="docutils literal notranslate"><span class="pre">https://localhost:8443</span></code>.</p>
+</section>
+<section id="no-echo">
+<h3>No echo<a class="headerlink" href="#no-echo" title="Link to this heading">¶</a></h3>
+<p>No DSP, session or data-plane response contains a value taken from the
+request (path, query, headers or body), not even escaped: a crafted link must
+not make the provider’s response carry text that a reader would attribute to
+the provider’s operator.</p>
+<ul class="simple">
+<li><p>Every error <code class="docutils literal notranslate"><span class="pre">reason</span></code> is fixed server text. It may name a field, never a
+value, a dataset identifier, a format, a filter, a URL or exception text.
+The dataset <code class="docutils literal notranslate"><span class="pre">404</span></code> does not name the dataset.</p></li>
+<li><p>In a negotiation or transfer error document, <code class="docutils literal notranslate"><span class="pre">providerPid</span></code> and
+<code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> are the identifiers stored on the authenticated party’s own
+process that the path addresses, once the gate has resolved it as the
+party’s own; otherwise both are <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>. This covers the gate’s <code class="docutils literal notranslate"><span class="pre">401</span></code> and
+<code class="docutils literal notranslate"><span class="pre">400</span></code>, the uniform <code class="docutils literal notranslate"><span class="pre">404</span></code>, schema and size errors, <code class="docutils literal notranslate"><span class="pre">405</span></code>, <code class="docutils literal notranslate"><span class="pre">500</span></code> and every
+error raised by an operation. Route segments, message members and other
+parties’ processes are never echoed.</p></li>
+<li><p>Success documents carry only server data: the catalogue, process states,
+server-generated <code class="docutils literal notranslate"><span class="pre">providerPid</span></code> values and agreements equal to the provider’s
+own offer, with the party as <code class="docutils literal notranslate"><span class="pre">assignee</span></code>. A <code class="docutils literal notranslate"><span class="pre">callbackAddress</span></code>, the offer of a
+request, a <code class="docutils literal notranslate"><span class="pre">format</span></code> or a <code class="docutils literal notranslate"><span class="pre">filter</span></code> is never returned.</p></li>
+<li><p><em>The single exception</em>, which DSP requires: the <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> a party chose
+appears in the documents of that party’s own processes, success and error.
+Another party never sees it, since every process path first resolves the
+process as the authenticated party’s own, and neither does a request that
+failed before its party’s own process was resolved. The identifier syntax
+above keeps it to bounded visible ASCII.</p></li>
+<li><p>The session endpoint and the data plane answer with fixed documents and
+headers only.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">debug=True</span></code> makes Starlette render request data in its error page; it is for
+local development only.</p>
+</section>
+<section id="process-and-callback-limits">
+<h3>Process and callback limits<a class="headerlink" href="#process-and-callback-limits" title="Link to this heading">¶</a></h3>
+<p>Every process a party creates is retained, and every automatic callback it
+causes is sent by the provider, so both are bounded per party and in total.
+A refused request answers <code class="docutils literal notranslate"><span class="pre">429</span></code> with the DSP error document of its area, a
+fixed reason, <code class="docutils literal notranslate"><span class="pre">providerPid</span></code> and <code class="docutils literal notranslate"><span class="pre">consumerPid</span></code> only of the party’s own process
+(otherwise <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>), and <code class="docutils literal notranslate"><span class="pre">Retry-After:</span> <span class="pre">30</span></code>; it stores and schedules nothing.</p>
+<ul class="simple">
+<li><p><strong>Processes.</strong> <code class="docutils literal notranslate"><span class="pre">negotiations/request</span></code> and a <code class="docutils literal notranslate"><span class="pre">transfers/request</span></code> for a new
+transfer are refused with code <code class="docutils literal notranslate"><span class="pre">too-many-processes</span></code> when the party already
+holds <code class="docutils literal notranslate"><span class="pre">processes_per_party</span></code> retained processes (negotiations and transfers,
+in any state) or the provider holds <code class="docutils literal notranslate"><span class="pre">processes</span></code>. Terminal processes and
+finalized negotiations count until they are evicted (see
+<a class="reference internal" href="#retention-and-eviction">Retention and eviction</a>), so a party that
+finalizes many agreements reaches its limit until they expire or are
+evicted. An identical repeated transfer request is not a new process and is
+never refused for this.</p></li>
+<li><p><strong>Pending callbacks.</strong> With automatic progression, a request that would
+schedule an automatic callback is refused with code <code class="docutils literal notranslate"><span class="pre">too-many-callbacks</span></code>
+when the party already has <code class="docutils literal notranslate"><span class="pre">pending_callbacks_per_party</span></code> callbacks pending
+(admitted and not yet delivered) or the provider has <code class="docutils literal notranslate"><span class="pre">pending_callbacks</span></code>.
+Three requests schedule one: <code class="docutils literal notranslate"><span class="pre">negotiations/request</span></code> (the agreement),
+<code class="docutils literal notranslate"><span class="pre">negotiations/{providerPid}/agreement/verification</span></code> (the finalization) and
+<code class="docutils literal notranslate"><span class="pre">transfers/request</span></code> (the start), including an identical repeated transfer
+request that is answered with the provider’s start again; such a refused
+repetition changes nothing and sends nothing, exactly as if no start had
+been due. A repetition while the transfer’s start is still waiting or being
+sent schedules nothing more and needs no admission. The admission is taken atomically with the state change it
+follows, so a refused request leaves the process as it was. Every other
+consumer message (a counter-request, an <code class="docutils literal notranslate"><span class="pre">ACCEPTED</span></code> event, a resume,
+suspension, completion or termination) schedules nothing and never answers
+<code class="docutils literal notranslate"><span class="pre">429</span></code>.</p></li>
+</ul>
+<p>Automatic callbacks are delivered by a scheduler that the provider owns:
+pending callbacks wait in one queue per party, and whenever one of the
+<code class="docutils literal notranslate"><span class="pre">callback_concurrency</span></code> delivery slots is free, the next party in turn that has
+a callback able to start sends its oldest such callback. A callback can start
+when fewer than <code class="docutils literal notranslate"><span class="pre">callback_concurrency_per_host</span></code> callbacks are being delivered
+to its callback host (the lowercase host name or address literal, the key
+<code class="docutils literal notranslate"><span class="pre">httk.serve.http.webhook.callback_host</span></code> returns, as the default sender counts
+it) and, for a background delivery (see below), when a background slot is
+free; and when no older callback of the same process still waits. The
+callbacks of one process thus keep their order, while a callback that cannot
+start does not hold up its party’s callbacks of other processes. A party with
+none that can start is passed over, keeping its order, and moves behind the
+others, so that free slots go to callbacks that can proceed. Finding a party’s
+callback scans its queue, which holds at most its pending callbacks
+(<code class="docutils literal notranslate"><span class="pre">pending_callbacks_per_party</span></code>) and its background deliveries. Since the scheduler keeps to the
+default sender’s per-host and total bounds, a scheduled callback never waits
+inside the default sender, and a party that fills its queue with callbacks to
+a host that answers slowly (or never) occupies at most
+<code class="docutils literal notranslate"><span class="pre">callback_concurrency_per_host</span></code> slots, not the provider’s.</p>
+<p>The provider also sends terminations on its own: those of expired consumers’
+processes (see <a class="reference internal" href="#expired-consumers">Expired consumers</a>) and the termination
+that follows a failed callback (code <code class="docutils literal notranslate"><span class="pre">callback-failed</span></code>). These <em>background</em>
+deliveries wait in their party’s queue too, but are counted apart from the
+consumers’ callbacks, so that they never make a consumer’s request answer
+<code class="docutils literal notranslate"><span class="pre">429</span></code>, and at most half of the delivery slots (at least one) deliver them at
+once. The other slots are left to consumers’ callbacks, including those of a
+party whose own termination waits for a background slot; with
+<code class="docutils literal notranslate"><span class="pre">callback_concurrency</span></code> 1, background deliveries and consumers’ callbacks take
+turns. <code class="docutils literal notranslate"><span class="pre">terminate_expired()</span></code>
+takes an expired process only while fewer than <code class="docutils literal notranslate"><span class="pre">pending_callbacks</span></code> background
+deliveries are pending, and fewer than <code class="docutils literal notranslate"><span class="pre">pending_callbacks_per_party</span></code> of its
+party; a later run takes the rest. The termination after a failed callback
+is never refused: it is queued as a delivery of its own, behind the party’s
+other callbacks, instead of holding the failed callback’s slot for a second
+delivery, so the background count can exceed its bounds only by such
+terminations, of which there are at most as many as consumers’ callbacks.</p>
+<p>When a callback sender raises <code class="docutils literal notranslate"><span class="pre">CallbackCapacityError</span></code> (the default sender
+never does: it is built with <code class="docutils literal notranslate"><span class="pre">queue_timeout=None</span></code>, so it waits for its slots),
+the callback was not attempted, which is not the consumer’s fault: it goes to
+the back of its party’s queue, at most three times, and is then given up and
+logged as a warning, leaving the process in its state, in sync and not
+terminated. A repeated transfer start is queued again in the same way.</p>
+<p><em>Accepted limitation:</em> parties still share the global capacity, and every
+anonymous session is a new party. A delivery of the default sender holds its
+slot for at most <code class="docutils literal notranslate"><span class="pre">2</span> <span class="pre">×</span> <span class="pre">total_timeout</span></code> (two attempts of at most <code class="docutils literal notranslate"><span class="pre">total_timeout</span></code>,
+20 seconds by default, each), and each slot that frees goes to the next party
+in turn that can proceed. A party’s oldest callback to a host that no other
+party’s callbacks are using therefore starts at once when a slot is free, and
+otherwise within <code class="docutils literal notranslate"><span class="pre">⌈P</span> <span class="pre">/</span> <span class="pre">callback_concurrency⌉</span> <span class="pre">×</span> <span class="pre">2</span> <span class="pre">×</span> <span class="pre">total_timeout</span></code>, where <code class="docutils literal notranslate"><span class="pre">P</span></code>
+is the number of parties with waiting callbacks; its <code class="docutils literal notranslate"><span class="pre">k</span></code>-th waiting callback
+within <code class="docutils literal notranslate"><span class="pre">k</span></code> times that. With the defaults, a handful of flooding sessions do not
+delay it at all unless they use many host names; <code class="docutils literal notranslate"><span class="pre">P</span></code> itself is bounded only by
+the pending limits, so in the worst case (1024 sessions with one waiting
+callback each, every one to a different host that never answers) it waits
+about <code class="docutils literal notranslate"><span class="pre">32</span> <span class="pre">×</span> <span class="pre">40</span></code> seconds, about 21 minutes. Callbacks to a host other parties
+also use wait for that host’s slots as well. The default sender keeps a host’s
+slot while a timed-out name resolution of it still runs in the resolver thread
+(see <a class="reference internal" href="http/webhooks.html#capacity-and-timeouts"><span class="std std-ref">Capacity and timeouts</span></a>), so a
+callback to that host can also wait for the system resolver to return. A provider method called directly
+(such as <code class="docutils literal notranslate"><span class="pre">send_offer()</span></code>) is not scheduled and uses the default sender’s slots
+alongside the scheduler. A deployment that issues sessions freely should
+rate-limit session issuance per client at its reverse proxy, which alone knows
+the client’s address.</p>
+</section>
+<section id="retention-and-eviction">
+<h3>Retention and eviction<a class="headerlink" href="#retention-and-eviction" title="Link to this heading">¶</a></h3>
+<p>Process state is in memory only: a restart loses every process and agreement,
+and agreements are not durable. Each run of the expiry sweep (see
+<a class="reference internal" href="#expired-consumers">Expired consumers</a>) also calls
+<code class="docutils literal notranslate"><span class="pre">DspProvider.evict_records()</span></code>, which evicts, by the provider’s <code class="docutils literal notranslate"><span class="pre">utc_clock</span></code>:</p>
+<ol class="arabic simple">
+<li><p>every process of a consumer that expired at least
+<code class="docutils literal notranslate"><span class="pre">expired_party_grace_seconds</span></code> ago, in any state, with its agreements and
+data credentials; its waiting automatic callbacks are dropped and its
+running ones cancelled first, since the party can no longer authenticate;</p></li>
+<li><p>a terminated negotiation, and a completed or terminated transfer, terminal
+for at least <code class="docutils literal notranslate"><span class="pre">terminal_retention_seconds</span></code>;</p></li>
+<li><p>a finalized negotiation and its agreement as soon as its consumer has
+expired, or, for a consumer that never expires, finalized for at least
+<code class="docutils literal notranslate"><span class="pre">agreement_retention_seconds</span></code>. A finalized negotiation of a consumer that
+has not expired yet is kept.</p></li>
+</ol>
+<p>Rules 2 and 3 never evict a process with a callback reserved, waiting or being
+delivered, nor a finalized negotiation whose agreement a transfer that is not
+terminal still uses. Before the grace period of rule 1 ends, an expired
+party’s open processes are kept, so that their terminations can be sent.
+Eviction removes a
+process together with every index entry pointing at it: its agreement, its
+consumer process identifier entry and its current and pending data credentials.
+Afterwards the evicted process answers the uniform <code class="docutils literal notranslate"><span class="pre">404</span></code>, a transfer request
+naming an evicted agreement answers the <code class="docutils literal notranslate"><span class="pre">404</span></code> of an unknown agreement, and a
+data credential of an evicted transfer answers the data plane’s uniform <code class="docutils literal notranslate"><span class="pre">401</span></code>.
+The consumer process identifier of an evicted transfer goes with it, so a
+repeated transfer request after the eviction is a new request: it creates a new
+transfer, with a new <code class="docutils literal notranslate"><span class="pre">providerPid</span></code>, and gets a new start.</p>
+<p>Records store <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>, the time they became terminal by the provider’s
+<code class="docutils literal notranslate"><span class="pre">utc_clock</span></code>, read before the process settles. A clock that fails then does not keep the process from
+settling: the failure is logged as an error and <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code> is left unset,
+and the next <code class="docutils literal notranslate"><span class="pre">evict_records()</span></code> sets it to its own time, from which the process
+is retained as usual. <code class="docutils literal notranslate"><span class="pre">evict_records()</span></code> finds and evicts the records of rule 1
+in one step, after dropping their waiting callbacks, so none gets a new
+callback in between. A process whose callback is still held for the response
+that admitted it (the response has not been sent yet) is kept, and evicted by
+a later run.</p>
+</section>
+</section>
+<section id="protected-datasets-and-the-data-plane">
+<h2>Protected datasets and the data plane<a class="headerlink" href="#protected-datasets-and-the-data-plane" title="Link to this heading">¶</a></h2>
+<p>A dataset can be obtainable only through a transfer at this provider: publish
+it with <code class="docutils literal notranslate"><span class="pre">access_service_id</span></code> set to the provider’s own <code class="docutils literal notranslate"><span class="pre">service_id</span></code>, and with
+an <code class="docutils literal notranslate"><span class="pre">access_url</span></code> at which the provider’s data plane serves its file. Its
+distribution then has no <code class="docutils literal notranslate"><span class="pre">dcat:downloadURL</span></code>, only that <code class="docutils literal notranslate"><span class="pre">dcat:accessURL</span></code>, and
+the provider’s access service lists it in <code class="docutils literal notranslate"><span class="pre">dcat:servesDataset</span></code> like every
+dataset served here. Only a provider with an authenticator accepts such a
+publication, its media type must be an IANA media-type IRI
+(<code class="docutils literal notranslate"><span class="pre">https://www.iana.org/assignments/media-types/&lt;type&gt;/&lt;subtype&gt;</span></code>); otherwise
+the catalogue snapshot fails with <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. Any other <code class="docutils literal notranslate"><span class="pre">access_service_id</span></code>
+names another connector, see
+<a class="reference internal" href="#datasets-held-at-another-connector">Datasets held at another connector</a>.
+A published catalogue service without explicit
+<code class="docutils literal notranslate"><span class="pre">serves_dataset_ids</span></code> serves only the directly downloadable datasets. The
+catalogue service that qualifies for <code class="docutils literal notranslate"><span class="pre">dcat_ap_content_negotiation</span></code> must still
+serve every catalogue dataset, so with protected datasets it lists them all
+explicitly in <code class="docutils literal notranslate"><span class="pre">serves_dataset_ids</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">access_service_id</span></code> and <code class="docutils literal notranslate"><span class="pre">license</span></code> are new fields of the stored publication
+record. A publication store saved before them refuses to reopen, also with
+<code class="docutils literal notranslate"><span class="pre">upgrade=True</span></code>, and must be rebuilt from its publications: the store accepts
+an added field as an upgrade only when it is excluded from content identity
+(<code class="docutils literal notranslate"><span class="pre">IdentitySkip</span></code> or <code class="docutils literal notranslate"><span class="pre">IdentitySkipWhenNone</span></code>), and both deliberately take part in
+it, since a protected and a plain publication of one dataset, or two
+publications under different licences, are different content that skipping
+them would merge.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve</span><span class="w"> </span><span class="kn">import</span> <span class="n">ASGIAppMount</span><span class="p">,</span> <span class="n">compose_asgi_apps</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.dsp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DspDatasetPublication</span><span class="p">,</span> <span class="n">create_data_plane_app</span>
+
+<span class="n">secret</span> <span class="o">=</span> <span class="n">DspDatasetPublication</span><span class="p">(</span>
+    <span class="n">dataset</span><span class="o">=</span><span class="n">Dataset</span><span class="p">(</span>
+        <span class="nb">id</span><span class="o">=</span><span class="s2">"https://provider.example/datasets/secret"</span><span class="p">,</span>
+        <span class="n">title</span><span class="o">=</span><span class="s2">"Negotiated-access dataset"</span><span class="p">,</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">"Obtained only through a transfer at this provider."</span><span class="p">,</span>
+        <span class="n">publisher_id</span><span class="o">=</span><span class="s2">"https://provider.example/participants/provider"</span><span class="p">,</span>
+        <span class="n">publisher_name</span><span class="o">=</span><span class="s2">"Provider"</span><span class="p">,</span>
+        <span class="n">distributions</span><span class="o">=</span><span class="p">(</span><span class="n">DatasetDistribution</span><span class="p">(</span><span class="n">access_url</span><span class="o">=</span><span class="s2">"/data/secret.csv"</span><span class="p">),),</span>
+    <span class="p">),</span>
+    <span class="n">access_service_id</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">service_id</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">app</span> <span class="o">=</span> <span class="n">compose_asgi_apps</span><span class="p">([</span>
+    <span class="n">ASGIAppMount</span><span class="p">(</span><span class="s2">"/data"</span><span class="p">,</span> <span class="n">create_data_plane_app</span><span class="p">(</span><span class="n">provider</span><span class="p">,</span> <span class="p">{</span>
+        <span class="s2">"/secret.csv"</span><span class="p">:</span> <span class="p">(</span><span class="s2">"https://provider.example/datasets/secret"</span><span class="p">,</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"secret.csv"</span><span class="p">)),</span>
+    <span class="p">})),</span>
+    <span class="n">ASGIAppMount</span><span class="p">(</span><span class="s2">"/dsp"</span><span class="p">,</span> <span class="n">create_dsp_app</span><span class="p">(</span><span class="n">provider</span><span class="p">,</span> <span class="n">endpoints</span><span class="o">=</span><span class="p">{</span><span class="s2">"session"</span><span class="p">:</span> <span class="n">session_app</span><span class="p">})),</span>
+<span class="p">])</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">create_data_plane_app(provider,</span> <span class="pre">files)</span></code> maps each mount-relative request
+path (such as <code class="docutils literal notranslate"><span class="pre">/secret.csv</span></code>) to the identifier of the dataset it belongs to
+and the file served. Mount it so that each protected <code class="docutils literal notranslate"><span class="pre">access_url</span></code>, resolved
+against <code class="docutils literal notranslate"><span class="pre">public_base_url</span></code>, is its mount point followed by its path. Requests
+are matched exactly; there is no directory listing and no path resolution.</p>
+<p>Each provider start of a transfer of a protected dataset, including a provider
+resume and a repeated start for a replayed request, mints a new credential
+(<code class="docutils literal notranslate"><span class="pre">secrets.token_urlsafe(32)</span></code>) and sends it in the data address as DSP 2025-1
+endpoint properties:</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span><span class="nt">"@type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"DataAddress"</span><span class="p">,</span><span class="w"> </span><span class="nt">"endpointType"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://w3id.org/idsa/v4.1/HTTP"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"endpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://provider.example/data/secret.csv"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"endpointProperties"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">   </span><span class="p">{</span><span class="nt">"@type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"EndpointProperty"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"authorization"</span><span class="p">,</span><span class="w"> </span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;credential&gt;"</span><span class="p">},</span>
+<span class="w">   </span><span class="p">{</span><span class="nt">"@type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"EndpointProperty"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"authType"</span><span class="p">,</span><span class="w"> </span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="s2">"bearer"</span><span class="p">}]}</span>
+</pre></div>
+</div>
+<p>Only the credential’s SHA-256 digest is kept, on the transfer. A new
+credential replaces the previous one once the consumer acknowledges its
+start, and is dropped if the start is not delivered. The consumer
+pulls the file with <code class="docutils literal notranslate"><span class="pre">Authorization:</span> <span class="pre">Bearer</span> <span class="pre">&lt;credential&gt;</span></code>.
+<code class="docutils literal notranslate"><span class="pre">DspProvider.authorize_data_access</span></code> accepts the credential only while all of
+these hold:</p>
+<ul class="simple">
+<li><p>the transfer is <code class="docutils literal notranslate"><span class="pre">STARTED</span></code>, or the start carrying this credential is still
+being delivered (during a repeated start, the previous credential as well);</p></li>
+<li><p>no provider suspension, completion or termination is being delivered;</p></li>
+<li><p>the transfer is not out of sync after an undelivered callback;</p></li>
+<li><p>the provider’s clock is before the consumer’s <code class="docutils literal notranslate"><span class="pre">consumer_expires_at</span></code>;</p></li>
+<li><p>the agreement is finalized and its target is the requested dataset;</p></li>
+<li><p>that dataset is still served here, in the transfer’s format, and still
+protected.</p></li>
+</ul>
+<p>Nothing is revoked explicitly: suspension, completion and termination (the
+provider’s from the moment they are initiated), expiry, an undelivered or
+cancelled callback, an acknowledged newer start and a change of the
+publication end the access as they happen, and a consumer resume after a
+suspension restores it. A first start or provider resume whose delivery fails
+or is cancelled leaves the transfer out of sync, and its credential is
+dropped, so it never grants anything.</p>
+<p>The data plane is not a DSP endpoint. It answers <code class="docutils literal notranslate"><span class="pre">GET</span></code> and <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> with the
+whole regular file (<code class="docutils literal notranslate"><span class="pre">Range</span></code> is ignored), exactly the media type named by the
+distribution’s IANA media-type IRI as its <code class="docutils literal notranslate"><span class="pre">Content-Type</span></code>, and
+answers every failure as an RFC 6750 protected resource with a <code class="docutils literal notranslate"><span class="pre">Bearer</span></code>
+challenge of realm <code class="docutils literal notranslate"><span class="pre">DATA_PLANE_REALM</span></code>
+(<code class="docutils literal notranslate"><span class="pre">https://schemas.httk.org/protocols/dsp-data-plane</span></code>):</p>
+<ul class="simple">
+<li><p>other methods: <code class="docutils literal notranslate"><span class="pre">405</span></code> with <code class="docutils literal notranslate"><span class="pre">Allow:</span> <span class="pre">GET,</span> <span class="pre">HEAD</span></code>, before any authentication;</p></li>
+<li><p>no <code class="docutils literal notranslate"><span class="pre">Authorization</span></code>, or another scheme: <code class="docutils literal notranslate"><span class="pre">401</span></code> with the bare challenge;</p></li>
+<li><p>more than one <code class="docutils literal notranslate"><span class="pre">Authorization</span></code>, or <code class="docutils literal notranslate"><span class="pre">Bearer</span></code> without a credential: <code class="docutils literal notranslate"><span class="pre">400</span></code>
+<code class="docutils literal notranslate"><span class="pre">invalid_request</span></code>;</p></li>
+<li><p>a credential not accepted for the path, for whatever reason, including an
+unknown path: the same <code class="docutils literal notranslate"><span class="pre">401</span></code> <code class="docutils literal notranslate"><span class="pre">invalid_token</span></code>, so that the answer reveals
+neither why nor which files exist;</p></li>
+<li><p>a mapped file that is missing or not a regular file, or any other failure
+before the response starts: a JSON <code class="docutils literal notranslate"><span class="pre">500</span></code>. A file that disappears or fails
+after the headers were sent ends the response early.</p></li>
+</ul>
+<p>Every response carries <code class="docutils literal notranslate"><span class="pre">Cache-Control:</span> <span class="pre">no-store</span></code>, and a WebSocket connection
+is closed at once with code <code class="docutils literal notranslate"><span class="pre">1008</span></code>.</p>
+</section>
+<section id="datasets-held-at-another-connector">
+<h2>Datasets held at another connector<a class="headerlink" href="#datasets-held-at-another-connector" title="Link to this heading">¶</a></h2>
+<p>A catalogue can also list a dataset that another DSP connector holds and
+negotiates: publish it with <code class="docutils literal notranslate"><span class="pre">access_service_id</span></code> naming a catalogue <code class="docutils literal notranslate"><span class="pre">Service</span></code>
+published in the same source. That service must conform to the DSP 2025-1
+specification, that is its <code class="docutils literal notranslate"><span class="pre">conforms_to</span></code> holds one of
+<code class="docutils literal notranslate"><span class="pre">DSP_2025_1_SPECIFICATIONS</span></code> (the <code class="docutils literal notranslate"><span class="pre">2025-1</span></code>, <code class="docutils literal notranslate"><span class="pre">2025-1-err1</span></code> and <code class="docutils literal notranslate"><span class="pre">2025-1-err2</span></code>
+specification IRIs), it must list the dataset explicitly in
+<code class="docutils literal notranslate"><span class="pre">serves_dataset_ids</span></code>, and the publication’s <code class="docutils literal notranslate"><span class="pre">access_url</span></code> must be the service’s
+<code class="docutils literal notranslate"><span class="pre">endpoint_url</span></code>, which must not be this provider’s connector root
+(<code class="docutils literal notranslate"><span class="pre">public_base_url</span></code> plus <code class="docutils literal notranslate"><span class="pre">dsp_mount</span></code>) or lie below it. Otherwise the catalogue
+snapshot fails with <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.dsp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DSP_2025_1_SPECIFICATION</span>
+
+<span class="n">store</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">DspPublicationRecord</span><span class="p">(</span><span class="n">service</span><span class="o">=</span><span class="n">Service</span><span class="p">(</span>
+    <span class="nb">id</span><span class="o">=</span><span class="s2">"https://partner.example/services/dsp"</span><span class="p">,</span>
+    <span class="n">title</span><span class="o">=</span><span class="s2">"Partner connector"</span><span class="p">,</span>
+    <span class="n">endpoint_url</span><span class="o">=</span><span class="s2">"https://partner.example/dsp/2025-1"</span><span class="p">,</span>
+    <span class="n">conforms_to</span><span class="o">=</span><span class="p">(</span><span class="n">DSP_2025_1_SPECIFICATION</span><span class="p">,),</span>
+    <span class="n">serves_dataset_ids</span><span class="o">=</span><span class="p">(</span><span class="s2">"https://provider.example/datasets/held"</span><span class="p">,),</span>
+<span class="p">)))</span>
+<span class="n">store</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">DspPublicationRecord</span><span class="p">(</span><span class="n">dataset</span><span class="o">=</span><span class="n">DspDatasetPublication</span><span class="p">(</span>
+    <span class="n">dataset</span><span class="o">=</span><span class="n">Dataset</span><span class="p">(</span>
+        <span class="nb">id</span><span class="o">=</span><span class="s2">"https://provider.example/datasets/held"</span><span class="p">,</span>
+        <span class="n">title</span><span class="o">=</span><span class="s2">"Held elsewhere"</span><span class="p">,</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">"Negotiated at the partner connector."</span><span class="p">,</span>
+        <span class="n">publisher_id</span><span class="o">=</span><span class="s2">"https://provider.example/participants/provider"</span><span class="p">,</span>
+        <span class="n">publisher_name</span><span class="o">=</span><span class="s2">"Provider"</span><span class="p">,</span>
+        <span class="n">distributions</span><span class="o">=</span><span class="p">(</span><span class="n">DatasetDistribution</span><span class="p">(</span>
+            <span class="n">access_url</span><span class="o">=</span><span class="s2">"https://partner.example/dsp/2025-1"</span><span class="p">,</span>
+            <span class="n">format_iri</span><span class="o">=</span><span class="s2">"http://publications.europa.eu/resource/authority/file-type/CSV"</span><span class="p">,</span>
+            <span class="n">media_type_iri</span><span class="o">=</span><span class="s2">"https://www.iana.org/assignments/media-types/text/csv"</span><span class="p">,</span>
+        <span class="p">),),</span>
+    <span class="p">),</span>
+    <span class="n">access_service_id</span><span class="o">=</span><span class="s2">"https://partner.example/services/dsp"</span><span class="p">,</span>
+<span class="p">)))</span>
+</pre></div>
+</div>
+<p>The distribution has no <code class="docutils literal notranslate"><span class="pre">dcat:downloadURL</span></code>; its <code class="docutils literal notranslate"><span class="pre">dcat:accessURL</span></code> is the
+connector’s endpoint, and its <code class="docutils literal notranslate"><span class="pre">accessService</span></code> is that service, embedded exactly
+as it appears in the catalogue’s <code class="docutils literal notranslate"><span class="pre">service</span></code> array. The provider’s own access
+service lists in <code class="docutils literal notranslate"><span class="pre">dcat:servesDataset</span></code> only the datasets served here, directly
+or through it, never a held one. This provider refuses an
+offer for a held dataset with <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-offer</span></code> (“offer is negotiated at the
+dataset’s own access service, not at this connector”), so no agreement for it
+arises here. A dataset that moves to another connector after an agreement was
+made here is no longer served: its transfer request answers
+<code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-agreement</span></code>, a start or resume is refused the same way, and the
+data plane never grants it. A catalogue-only provider can list held datasets
+too.</p>
+<p>A catalogue may also be an index that lists only datasets held elsewhere, for
+example after the last own dataset is withdrawn from a live store. Its own
+access service then lists no served datasets: <code class="docutils literal notranslate"><span class="pre">dcat:servesDataset</span></code> is omitted,
+as it is for any catalogue service that serves none. Such a source serves
+nothing here, so negotiation, transfer and data-plane requests answer their
+DSP errors (an offer is <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-offer</span></code>) and the data plane its uniform
+<code class="docutils literal notranslate"><span class="pre">401</span></code>. With <code class="docutils literal notranslate"><span class="pre">dcat_ap_content_negotiation</span></code>, the qualifying companion service
+must list the held datasets explicitly, since by default a companion serves
+only directly downloadable datasets, of which an index has none.</p>
+</section>
+<section id="expired-consumers">
+<h2>Expired consumers<a class="headerlink" href="#expired-consumers" title="Link to this heading">¶</a></h2>
+<p>A party whose authentication has expired can no longer reach its processes, so
+the provider ends them. <code class="docutils literal notranslate"><span class="pre">DspProvider.terminate_expired()</span></code> terminates, as the
+provider, every negotiation and transfer that is not terminal, has no callback
+in flight, and whose <code class="docutils literal notranslate"><span class="pre">consumer_expires_at</span></code> is at or before the provider’s
+<code class="docutils literal notranslate"><span class="pre">utc_clock</span></code>. Each gets a termination callback with code
+<code class="docutils literal notranslate"><span class="pre">authorization-expired</span></code>, sent by the provider’s callback scheduler in the
+expired party’s queue as a background delivery (see
+<a class="reference internal" href="#process-and-callback-limits">Process and callback limits</a>), so that the
+callbacks of live parties keep their turn and their admission. One run takes
+at most <code class="docutils literal notranslate"><span class="pre">pending_callbacks_per_party</span></code> processes of a party and
+<code class="docutils literal notranslate"><span class="pre">pending_callbacks</span></code> in total, counting the terminations still pending from
+earlier runs, transfers first; later runs take the rest, and the records of
+the party are evicted in any case once its grace period ends. When that callback fails or is
+cancelled at shutdown, also while it still waits, the process is still
+<code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code>, recorded as out of sync; when the sender repeatedly has no
+capacity, the termination is given up in sync and a later run starts it again.
+Finalized negotiations and their agreements stay until they are evicted (see
+<a class="reference internal" href="#retention-and-eviction">Retention and eviction</a>), but their party can no
+longer use them; transfers under them are terminated like any other. A process
+skipped for a callback in flight is handled by a later run. Processes created
+without an expiry never expire. A termination the consumer was not told of is
+logged as a warning.</p>
+<p>The sweep relies on the authenticator’s contract that
+<code class="docutils literal notranslate"><span class="pre">AuthenticatedParty.expires_at</span></code> is final for the party (see
+<a class="reference internal" href="reference/autoapi/httk/serve/dsp/authentication/index.html#httk.serve.dsp.authentication.AuthenticatedParty" title="httk.serve.dsp.authentication.AuthenticatedParty"><code class="xref py py-class docutils literal notranslate"><span class="pre">AuthenticatedParty</span></code></a>). A custom
+authenticator must not report the expiry of one renewable credential, or the
+party’s processes are terminated while it can still authenticate.</p>
+<p><code class="docutils literal notranslate"><span class="pre">DspProvider.sweep_expired()</span></code> runs <code class="docutils literal notranslate"><span class="pre">evict_records()</span></code> and then
+<code class="docutils literal notranslate"><span class="pre">terminate_expired()</span></code> every <code class="docutils literal notranslate"><span class="pre">expiry_sweep_interval</span></code> (a positive <code class="docutils literal notranslate"><span class="pre">timedelta</span></code>,
+one minute by default), logging a failing run of either and continuing. In provider mode the lifespan of
+<code class="docutils literal notranslate"><span class="pre">create_dsp_app</span></code> runs the sweep while the application runs and stops it at
+shutdown; any application’s shutdown also cancels the provider’s pending
+automatic callbacks. Two applications created for one provider run two sweeps, which is
+harmless.</p>
+<p><code class="docutils literal notranslate"><span class="pre">terminate_expired()</span></code> reserves every termination it takes at once, before any
+waits for a delivery slot. With many expired processes, a request for a process
+whose termination is still waiting therefore answers <code class="docutils literal notranslate"><span class="pre">400</span> <span class="pre">invalid-transition</span></code>
+until the termination has been sent. Its party can no longer authenticate by then, unless
+the authenticator and the provider disagree on the time. To keep them agreeing,
+give both the same clock:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">sessions</span> <span class="o">=</span> <span class="n">AnonymousSessions</span><span class="p">(</span><span class="n">clock</span><span class="o">=</span><span class="n">clock</span><span class="p">)</span>
+<span class="n">provider</span> <span class="o">=</span> <span class="n">DspProvider</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">store</span><span class="o">=</span><span class="n">store</span><span class="p">,</span> <span class="n">authenticator</span><span class="o">=</span><span class="n">sessions</span><span class="p">,</span> <span class="n">utc_clock</span><span class="o">=</span><span class="n">sessions</span><span class="o">.</span><span class="n">clock</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="replaceable-catalogue-policy">
+<h2>Replaceable catalogue policy<a class="headerlink" href="#replaceable-catalogue-policy" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">DspProvider</span></code> keeps storage access, DSP message validation, negotiation and
+transfer state, callbacks, and data-address handling fixed. The outbound
+callback transport is the generic <code class="docutils literal notranslate"><span class="pre">httk.serve.http.webhook</span></code> implementation
+(<code class="docutils literal notranslate"><span class="pre">PinnedHttpsJsonPoster</span></code> and <code class="docutils literal notranslate"><span class="pre">deliver_with_retries</span></code>), retained under the
+DSP-facing names <code class="docutils literal notranslate"><span class="pre">DefaultCallbackSender</span></code> and <code class="docutils literal notranslate"><span class="pre">callback_url</span></code>. Applications that
+are developing a stricter publication profile can replace only the catalogue
+requirements and projections through the public <code class="docutils literal notranslate"><span class="pre">DspCataloguePolicy</span></code> contract:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">provider</span> <span class="o">=</span> <span class="n">DspProvider</span><span class="p">(</span>
+    <span class="n">config</span><span class="p">,</span>
+    <span class="n">store</span><span class="o">=</span><span class="n">store</span><span class="p">,</span>
+    <span class="n">catalogue_policy</span><span class="o">=</span><span class="n">ProjectCataloguePolicy</span><span class="p">(),</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>The policy receives the current <code class="docutils literal notranslate"><span class="pre">DspPublicationRecord</span></code> values whenever a live
+snapshot is requested, together with <code class="docutils literal notranslate"><span class="pre">dsp_conformant</span></code>, which is true for an
+identity-bound provider whose access service may claim the DSP specification. It builds the public <code class="docutils literal notranslate"><span class="pre">CatalogueProfile</span></code>, validates
+profile-specific catalogue-request constraints, serializes catalogues,
+datasets, and offers, and selects the ordinary or alternate catalogue
+representation. <code class="docutils literal notranslate"><span class="pre">DspCatalogueRepresentation</span></code> carries the selected media type,
+projection flag, and additional HTTP headers. The media type must correspond
+to a response declared by the packaged DSP OpenAPI contract.</p>
+<p><code class="docutils literal notranslate"><span class="pre">MinimalDspCataloguePolicy</span></code> is the default and preserves the feature set
+described on this page. A standards prototype should implement the protocol
+independently rather than subclassing this default, so its normative decisions
+remain visible and cannot change when the built-in minimal profile evolves.
+The lower-level policy does not replace DSP routing, schemas, error documents,
+or process state machines.</p>
+</section>
+<section id="catalogue-pages">
+<h2>Catalogue pages<a class="headerlink" href="#catalogue-pages" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">DspProviderConfig.page_size</span></code> sets how many datasets one catalogue response
+holds; <code class="docutils literal notranslate"><span class="pre">None</span></code>, the default, answers every catalogue request with the complete
+catalogue on one page. Every catalogue response carries a weak <code class="docutils literal notranslate"><span class="pre">ETag</span></code>, the
+fingerprint of the complete DSP catalogue snapshot
+(<code class="docutils literal notranslate"><span class="pre">catalogue_fingerprint</span></code>: the first 32 hexadecimal digits of the SHA-256 of its
+canonical JSON), shared by both representations of one snapshot. A paged
+response carries an RFC 8288 <code class="docutils literal notranslate"><span class="pre">Link</span></code> field with absolute <code class="docutils literal notranslate"><span class="pre">next</span></code> and <code class="docutils literal notranslate"><span class="pre">previous</span></code>
+references, for example</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Link: &lt;https://provider.example/dsp/2025-1/catalog/request?page=1&amp;snapshot=3f…&gt;; rel="next"
+</pre></div>
+</div>
+<p>built from <code class="docutils literal notranslate"><span class="pre">public_base_url</span></code> and <code class="docutils literal notranslate"><span class="pre">dsp_mount</span></code>, so they stay correct behind a
+mount. A client follows a reference by POSTing the same catalogue request to
+it. Only the top-level <code class="docutils literal notranslate"><span class="pre">dataset</span></code> array differs between pages. The <code class="docutils literal notranslate"><span class="pre">snapshot</span></code>
+pins the reference to the snapshot it came from: once a publication changes,
+it answers the DSP <code class="docutils literal notranslate"><span class="pre">404</span> <span class="pre">not-found</span></code> error, as does a malformed page number
+(anything but a canonical non-negative decimal), a page past the last, or a
+<code class="docutils literal notranslate"><span class="pre">page</span></code> without <code class="docutils literal notranslate"><span class="pre">snapshot</span></code> or vice versa; the client then starts again from the
+first page. A page reference carries each parameter once, as the <code class="docutils literal notranslate"><span class="pre">Link</span></code>
+references do; repeated <code class="docutils literal notranslate"><span class="pre">page</span></code> or <code class="docutils literal notranslate"><span class="pre">snapshot</span></code> parameters are not supported (the
+last value is used). A request without either parameter gets the first page of the
+current snapshot. Every page rebuilds and fingerprints the complete snapshot,
+which is fine for catalogues of moderate size. Dataset requests
+(<code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/dsp/2025-1/catalog/datasets/{id}</span></code>) are not paged.</p>
+</section>
+<section id="representations">
+<h2>Representations<a class="headerlink" href="#representations" title="Link to this heading">¶</a></h2>
+<p>Every DSP Distribution uses its full EU File Type IRI as both its DSP transfer
+format and its DCAT <code class="docutils literal notranslate"><span class="pre">dct:format</span></code> resource. CSV and JSON therefore have distinct
+transfer values. <code class="docutils literal notranslate"><span class="pre">dcat:mediaType</span></code>, direct access and download URLs (no
+download URL for a protected or held dataset), explicitly typed byte size,
+SPDX SHA-256 metadata, and the licence are included in the common payload. A
+publication’s optional <code class="docutils literal notranslate"><span class="pre">license</span></code>, an absolute IRI, is published as
+<code class="docutils literal notranslate"><span class="pre">dct:license</span></code> (a <code class="docutils literal notranslate"><span class="pre">dct:LicenseDocument</span></code>) on its distribution; without one the
+distribution states no licence.</p>
+<p>Ordinary catalogue requests use <code class="docutils literal notranslate"><span class="pre">application/json</span></code> and the protected DSP
+context. When <code class="docutils literal notranslate"><span class="pre">dcat_ap_content_negotiation=True</span></code>, an explicit
+<code class="docutils literal notranslate"><span class="pre">Accept:</span> <span class="pre">application/ld+json</span></code> on the same POST returns the same common JSON
+value with an owned context and the profiled DCAT-AP media type. A generic
+JSON-LD GET application can expose that same live document independently. It
+handles GET/HEAD, JSON-LD content acceptance, ETags, caching, CORS, and an
+optional profile link, but does not define discovery or claim conformance to a
+retrieval protocol.</p>
+<p><code class="docutils literal notranslate"><span class="pre">DspDatasetPublication</span></code> is the DSP offer envelope around one neutral
+<code class="docutils literal notranslate"><span class="pre">Dataset</span></code>. The dataset must contain exactly one <code class="docutils literal notranslate"><span class="pre">DatasetDistribution</span></code> with an
+absolute HTTPS access URL. It never opens, measures, or hashes a local file.
+Size and digest are publisher-supplied distribution metadata. <code class="docutils literal notranslate"><span class="pre">.csv</span></code> and
+<code class="docutils literal notranslate"><span class="pre">.json</span></code> infer the authoritative EU File Type and IANA media-type IRIs; other
+representations require <code class="docutils literal notranslate"><span class="pre">format_iri</span></code> and <code class="docutils literal notranslate"><span class="pre">media_type_iri</span></code> explicitly on the
+distribution.</p>
+<p>The package vendors pinned DSP schemas, DCAT-AP 3.0.1 SHACL material, EU
+CSV/JSON vocabulary concepts, and the SPDX ontology with provenance and
+integrity hashes. The complete runnable examples are
+<code class="docutils literal notranslate"><span class="pre">examples/dsp_provider.py</span></code> and <code class="docutils literal notranslate"><span class="pre">examples/dsp_store_catalogue/</span></code>, both serving
+anonymous sessions at <code class="docutils literal notranslate"><span class="pre">/dsp/session</span></code>.</p>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="http/index.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">HTTP application helpers</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="index.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Home</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, The httk-serve AUTHORS
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">DSP minimal and DCAT-AP minimal public catalogues</a><ul>
+<li><a class="reference internal" href="#store-native-catalogue">Store-native catalogue</a></li>
+<li><a class="reference internal" href="#provider-modes-and-consumer-identity">Provider modes and consumer identity</a></li>
+<li><a class="reference internal" href="#untrusted-input-limits-identifiers-and-no-echo">Untrusted input: limits, identifiers and no echo</a><ul>
+<li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#consumer-identifiers">Consumer identifiers</a></li>
+<li><a class="reference internal" href="#callback-addresses">Callback addresses</a></li>
+<li><a class="reference internal" href="#no-echo">No echo</a></li>
+<li><a class="reference internal" href="#process-and-callback-limits">Process and callback limits</a></li>
+<li><a class="reference internal" href="#retention-and-eviction">Retention and eviction</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#protected-datasets-and-the-data-plane">Protected datasets and the data plane</a></li>
+<li><a class="reference internal" href="#datasets-held-at-another-connector">Datasets held at another connector</a></li>
+<li><a class="reference internal" href="#expired-consumers">Expired consumers</a></li>
+<li><a class="reference internal" href="#replaceable-catalogue-policy">Replaceable catalogue policy</a></li>
+<li><a class="reference internal" href="#catalogue-pages">Catalogue pages</a></li>
+<li><a class="reference internal" href="#representations">Representations</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="_static/documentation_options.js?v=fe42cd0d"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="_static/copybutton.js?v=fd10adb8"></script>
+    <script src="_static/selector.js?v=d8e9b3ce"></script>
+    <script>window.HTTK_DOCS_VERSIONING = {"channel":"dev","version":"dev:main","versionPathDepth":2};</script>
+    </body>
+</html>

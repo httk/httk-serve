@@ -1,0 +1,911 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><link rel="index" title="Index" href="../../../../genindex.html"><link rel="search" title="Search" href="../../../../search.html">
+
+    <!-- Generated with Sphinx 9.1.1 and Furo 2025.12.19 -->
+        <title>httk.serve.dsp.api - httk-serve 2.1.6 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/selector.css?v=626bada3" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../../../index.html"><div class="brand">httk-serve 2.1.6 documentation</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../../../index.html">
+  
+  <span class="sidebar-brand-text">httk-serve 2.1.6 documentation</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../../dsp.html">DSP minimal and DCAT-AP minimal public catalogues</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../http/index.html">HTTP application helpers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../web/index.html">Web guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../optimade/index.html">OPTIMADE guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../combined/index.html">Combined server</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../reference/index.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../reference/autoapi/index.html">API Reference</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <h1>Source code for httk.serve.dsp.api</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Adapt the bundled DSP OpenAPI contract through the public OpenAPI adapter."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Mapping</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">asynccontextmanager</span><span class="p">,</span> <span class="n">suppress</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextvars</span><span class="w"> </span><span class="kn">import</span> <span class="n">ContextVar</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">field</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">datetime</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">types</span><span class="w"> </span><span class="kn">import</span> <span class="n">MethodType</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">starlette.applications</span><span class="w"> </span><span class="kn">import</span> <span class="n">Starlette</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">starlette.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">HTTPException</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">starlette.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">Request</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">starlette.responses</span><span class="w"> </span><span class="kn">import</span> <span class="n">JSONResponse</span><span class="p">,</span> <span class="n">Response</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">starlette.types</span><span class="w"> </span><span class="kn">import</span> <span class="n">ASGIApp</span><span class="p">,</span> <span class="n">Message</span><span class="p">,</span> <span class="n">Receive</span><span class="p">,</span> <span class="n">Scope</span><span class="p">,</span> <span class="n">Send</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http</span><span class="w"> </span><span class="kn">import</span> <span class="n">ServeApp</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http._routing</span><span class="w"> </span><span class="kn">import</span> <span class="n">_RejectControlCharacters</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http.identifiers</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_json_encodable_text</span><span class="p">,</span> <span class="n">is_visible_ascii_identifier</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http.limits</span><span class="w"> </span><span class="kn">import</span> <span class="n">HttpLimits</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">httk.serve.http.openapi</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">OpenAPIRequest</span><span class="p">,</span>
+    <span class="n">OpenAPIRequestError</span><span class="p">,</span>
+    <span class="n">OpenAPIResponse</span><span class="p">,</span>
+    <span class="n">OperationBinding</span><span class="p">,</span>
+    <span class="n">OperationContext</span><span class="p">,</span>
+    <span class="n">create_openapi_app</span><span class="p">,</span>
+    <span class="n">operation</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">.catalogue</span><span class="w"> </span><span class="kn">import</span> <span class="n">DCAT_MEDIA_TYPE</span><span class="p">,</span> <span class="n">DCAT_PROFILE</span><span class="p">,</span> <span class="n">DspCatalogueRepresentation</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">DSP_VERSION</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.errors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">_has_control_character</span><span class="p">,</span>
+    <span class="n">authentication_failed</span><span class="p">,</span>
+    <span class="n">classify_route</span><span class="p">,</span>
+    <span class="n">process_error_document</span><span class="p">,</span>
+    <span class="n">process_not_found</span><span class="p">,</span>
+    <span class="n">route_path</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">DspProtocolError</span><span class="p">,</span> <span class="n">ErrorKind</span><span class="p">,</span> <span class="n">error_document</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.provider</span><span class="w"> </span><span class="kn">import</span> <span class="n">DspProvider</span><span class="p">,</span> <span class="n">_AutomaticBatch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">dsp_contract</span>
+
+<span class="n">_LOGGER</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+<span class="n">_PROCESS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"consumer"</span><span class="p">,)</span>
+<span class="n">_CREATION</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"_automatic_batch"</span><span class="p">,</span> <span class="s2">"consumer"</span><span class="p">,</span> <span class="s2">"consumer_expires_at"</span><span class="p">)</span>
+
+<span class="n">_RETRY_AFTER_SECONDS</span> <span class="o">=</span> <span class="mi">30</span>
+<span class="sd">"""``Retry-After`` value, in seconds, of a ``429`` answered when a limit of the provider refuses a request."""</span>
+
+<span class="n">_OPERATIONS</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">OperationBinding</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"version_discovery"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">version_document</span><span class="p">),</span>
+    <span class="s2">"dataset_request"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">dsp_dataset</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="s2">"dataset_id"</span><span class="p">}),</span>
+    <span class="s2">"negotiation_state"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">get_negotiation</span><span class="p">,</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span><span class="p">),</span>
+    <span class="s2">"negotiation_request"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">request_negotiation</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_CREATION</span><span class="p">),</span>
+    <span class="s2">"negotiation_counter_request"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">counter_request</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span><span class="p">),</span>
+    <span class="s2">"negotiation_event"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">negotiation_event</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span><span class="p">),</span>
+    <span class="s2">"agreement_verification"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+        <span class="n">DspProvider</span><span class="o">.</span><span class="n">verify_agreement</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="p">(</span><span class="s2">"_automatic_batch"</span><span class="p">,</span> <span class="s2">"consumer"</span><span class="p">)</span>
+    <span class="p">),</span>
+    <span class="s2">"negotiation_termination"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+        <span class="n">DspProvider</span><span class="o">.</span><span class="n">receive_negotiation_termination</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span>
+    <span class="p">),</span>
+    <span class="s2">"transfer_state"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">get_transfer</span><span class="p">,</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span><span class="p">),</span>
+    <span class="s2">"transfer_request"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">request_transfer</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_CREATION</span><span class="p">),</span>
+    <span class="s2">"transfer_start"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span><span class="n">DspProvider</span><span class="o">.</span><span class="n">resume_transfer</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span><span class="p">),</span>
+    <span class="s2">"transfer_suspension"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+        <span class="n">DspProvider</span><span class="o">.</span><span class="n">receive_transfer_suspension</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span>
+    <span class="p">),</span>
+    <span class="s2">"transfer_completion"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+        <span class="n">DspProvider</span><span class="o">.</span><span class="n">receive_transfer_completion</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span>
+    <span class="p">),</span>
+    <span class="s2">"transfer_termination"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+        <span class="n">DspProvider</span><span class="o">.</span><span class="n">receive_transfer_termination</span><span class="p">,</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"message"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="n">_PROCESS</span>
+    <span class="p">),</span>
+<span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_catalog_request</span><span class="p">(</span>
+    <span class="n">provider</span><span class="p">:</span> <span class="n">DspProvider</span><span class="p">,</span>
+    <span class="n">request</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">object</span><span class="p">],</span>
+    <span class="n">representation</span><span class="p">:</span> <span class="n">DspCatalogueRepresentation</span><span class="p">,</span>
+    <span class="n">page</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">snapshot</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">OpenAPIResponse</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer a catalogue request with one page and its ``ETag`` and ``Link`` headers."""</span>
+    <span class="n">document</span><span class="p">,</span> <span class="n">headers</span> <span class="o">=</span> <span class="n">provider</span><span class="o">.</span><span class="n">catalogue</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">representation</span><span class="p">,</span> <span class="n">page</span><span class="o">=</span><span class="n">page</span><span class="p">,</span> <span class="n">snapshot</span><span class="o">=</span><span class="n">snapshot</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">OpenAPIResponse</span><span class="p">(</span><span class="n">body</span><span class="o">=</span><span class="n">document</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="n">headers</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_error_kind</span><span class="p">(</span><span class="n">operation_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ErrorKind</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Classify an operation for its official DSP error document.</span>
+
+<span class="sd">    ``negotiation_*`` and ``agreement_*`` operations are ``"negotiation"``,</span>
+<span class="sd">    ``transfer_*`` operations are ``"transfer"``, and every other operation,</span>
+<span class="sd">    including ``version_discovery`` and the catalogue requests, is ``"catalog"``.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">operation_id</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"transfer_"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="s2">"transfer"</span>
+    <span class="k">if</span> <span class="n">operation_id</span><span class="o">.</span><span class="n">startswith</span><span class="p">((</span><span class="s2">"negotiation_"</span><span class="p">,</span> <span class="s2">"agreement_"</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="s2">"negotiation"</span>
+    <span class="k">return</span> <span class="s2">"catalog"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_schema_error</span><span class="p">(</span><span class="n">operation_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">status</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">400</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DspProtocolError</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert adapter validation errors into official protocol error objects.</span>
+
+<span class="sd">    The adapter's status is ``413`` for a body over its size limit and ``400``</span>
+<span class="sd">    otherwise; both are declared on every operation with a request body. Its</span>
+<span class="sd">    ``detail`` is fixed server text, and nothing of the request is carried over.</span>
+<span class="sd">    """</span>
+    <span class="n">kind</span> <span class="o">=</span> <span class="n">_error_kind</span><span class="p">(</span><span class="n">operation_id</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="mi">413</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">DspProtocolError</span><span class="p">(</span><span class="n">kind</span><span class="p">,</span> <span class="mi">413</span><span class="p">,</span> <span class="n">detail</span><span class="p">,</span> <span class="n">code</span><span class="o">=</span><span class="s2">"invalid-message"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">DspProtocolError</span><span class="p">(</span><span class="n">kind</span><span class="p">,</span> <span class="mi">400</span><span class="p">,</span> <span class="n">detail</span><span class="p">,</span> <span class="n">code</span><span class="o">=</span><span class="s2">"invalid-message"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_own_process</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Return the stored identifiers of the process the gate resolved for its own party, or empty ones."""</span>
+    <span class="n">consumer</span> <span class="o">=</span> <span class="n">_CONSUMER</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">consumer</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">consumer</span><span class="o">.</span><span class="n">process</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">""</span><span class="p">,</span> <span class="s2">""</span>
+    <span class="k">return</span> <span class="n">consumer</span><span class="o">.</span><span class="n">process</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_complete_error_document</span><span class="p">(</span><span class="n">error</span><span class="p">:</span> <span class="n">DspProtocolError</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Serialize an error, holding in a process area no process identifier but the party's own.</span>
+
+<span class="sd">    ``providerPid`` and ``consumerPid`` are the values stored on the process the</span>
+<span class="sd">    gate resolved as the authenticated party's own, or ``""``: an identifier the</span>
+<span class="sd">    error carries that is not that process's, such as the empty ones of the</span>
+<span class="sd">    uniform not-found error, becomes ``""``, so nothing taken from the request</span>
+<span class="sd">    is ever echoed.</span>
+<span class="sd">    """</span>
+    <span class="n">document</span> <span class="o">=</span> <span class="n">error</span><span class="o">.</span><span class="n">as_document</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">error</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"negotiation"</span><span class="p">,</span> <span class="s2">"transfer"</span><span class="p">}:</span>
+        <span class="k">for</span> <span class="n">field_name</span><span class="p">,</span> <span class="n">own</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">((</span><span class="s2">"providerPid"</span><span class="p">,</span> <span class="s2">"consumerPid"</span><span class="p">),</span> <span class="n">_own_process</span><span class="p">(),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="n">document</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">field_name</span><span class="p">)</span>
+            <span class="n">document</span><span class="p">[</span><span class="n">field_name</span><span class="p">]</span> <span class="o">=</span> <span class="n">own</span> <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">==</span> <span class="n">own</span> <span class="k">else</span> <span class="s2">""</span>
+    <span class="k">return</span> <span class="n">document</span>
+
+
+<span class="nd">@asynccontextmanager</span>
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_scope</span><span class="p">(</span><span class="n">provider</span><span class="p">:</span> <span class="n">DspProvider</span><span class="p">,</span> <span class="n">request</span><span class="p">:</span> <span class="n">OpenAPIRequest</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Supply per-request DSP inputs and defer automatic callbacks past a clean response.</span>
+
+<span class="sd">    Negotiation and transfer operations receive the party the gate</span>
+<span class="sd">    authenticated, and the creation operations also its expiry; without one</span>
+<span class="sd">    they answer with the uniform not-found error.</span>
+<span class="sd">    """</span>
+    <span class="n">extras</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">object</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="n">kind</span> <span class="o">=</span> <span class="n">_error_kind</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">operation</span><span class="o">.</span><span class="n">operation_id</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">kind</span> <span class="o">!=</span> <span class="s2">"catalog"</span><span class="p">:</span>
+        <span class="n">consumer</span> <span class="o">=</span> <span class="n">_CONSUMER</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">consumer</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">process_not_found</span><span class="p">(</span><span class="n">kind</span><span class="p">)</span>
+        <span class="n">extras</span><span class="p">[</span><span class="s2">"consumer"</span><span class="p">]</span> <span class="o">=</span> <span class="n">consumer</span><span class="o">.</span><span class="n">party</span>
+        <span class="n">extras</span><span class="p">[</span><span class="s2">"consumer_expires_at"</span><span class="p">]</span> <span class="o">=</span> <span class="n">consumer</span><span class="o">.</span><span class="n">expires_at</span>
+    <span class="n">batch</span> <span class="o">=</span> <span class="n">provider</span><span class="o">.</span><span class="n">automatic_batch</span><span class="p">()</span>
+    <span class="n">extras</span><span class="p">[</span><span class="s2">"_automatic_batch"</span><span class="p">]</span> <span class="o">=</span> <span class="n">batch</span>
+    <span class="n">consumer</span> <span class="o">=</span> <span class="n">_CONSUMER</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">consumer</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="c1"># The gate gives back the admissions of callbacks whose response is never sent.</span>
+        <span class="n">consumer</span><span class="o">.</span><span class="n">batches</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">batch</span><span class="p">)</span>
+    <span class="n">context</span> <span class="o">=</span> <span class="n">OperationContext</span><span class="p">(</span><span class="n">extras</span><span class="o">=</span><span class="n">extras</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">operation</span><span class="o">.</span><span class="n">operation_id</span> <span class="o">==</span> <span class="s2">"catalog_request"</span><span class="p">:</span>
+        <span class="n">representation</span> <span class="o">=</span> <span class="n">provider</span><span class="o">.</span><span class="n">select_catalogue_representation</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">header</span><span class="p">(</span><span class="s2">"accept"</span><span class="p">))</span>
+        <span class="n">context</span><span class="o">.</span><span class="n">extras</span><span class="p">[</span><span class="s2">"representation"</span><span class="p">]</span> <span class="o">=</span> <span class="n">representation</span>
+        <span class="n">context</span><span class="o">.</span><span class="n">media_type</span> <span class="o">=</span> <span class="n">representation</span><span class="o">.</span><span class="n">media_type</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">yield</span> <span class="n">context</span>
+    <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+        <span class="n">provider</span><span class="o">.</span><span class="n">_discard_automatic</span><span class="p">(</span><span class="n">batch</span><span class="p">)</span>
+        <span class="k">raise</span>
+    <span class="k">if</span> <span class="n">provider</span><span class="o">.</span><span class="n">has_automatic_actions</span><span class="p">(</span><span class="n">batch</span><span class="p">):</span>
+        <span class="n">context</span><span class="o">.</span><span class="n">after_response</span> <span class="o">=</span> <span class="n">partial</span><span class="p">(</span><span class="n">provider</span><span class="o">.</span><span class="n">release_automatic</span><span class="p">,</span> <span class="n">batch</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_request_error</span><span class="p">(</span><span class="n">error</span><span class="p">:</span> <span class="n">OpenAPIRequestError</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">OpenAPIResponse</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert neutral request failures to DSP's schema-validated error response."""</span>
+    <span class="n">protocol_error</span> <span class="o">=</span> <span class="n">_schema_error</span><span class="p">(</span><span class="n">error</span><span class="o">.</span><span class="n">operation</span><span class="o">.</span><span class="n">operation_id</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">detail</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">status</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_protocol_error</span><span class="p">(</span><span class="n">protocol_error</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">request</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_protocol_error</span><span class="p">(</span><span class="n">error</span><span class="p">:</span> <span class="n">DspProtocolError</span><span class="p">,</span> <span class="n">_request</span><span class="p">:</span> <span class="n">OpenAPIRequest</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">OpenAPIResponse</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert a DSP protocol exception to the neutral response contract; a ``429`` carries ``Retry-After``."""</span>
+    <span class="n">headers</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"Retry-After"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">_RETRY_AFTER_SECONDS</span><span class="p">)}</span> <span class="k">if</span> <span class="n">error</span><span class="o">.</span><span class="n">status_code</span> <span class="o">==</span> <span class="mi">429</span> <span class="k">else</span> <span class="p">{}</span>
+    <span class="k">return</span> <span class="n">OpenAPIResponse</span><span class="p">(</span>
+        <span class="n">error</span><span class="o">.</span><span class="n">status_code</span><span class="p">,</span> <span class="n">_complete_error_document</span><span class="p">(</span><span class="n">error</span><span class="p">),</span> <span class="n">media_type</span><span class="o">=</span><span class="s2">"application/json"</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="n">headers</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_adapt_protocol_error</span><span class="p">(</span><span class="n">error</span><span class="p">:</span> <span class="ne">Exception</span><span class="p">,</span> <span class="n">request</span><span class="p">:</span> <span class="n">OpenAPIRequest</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">OpenAPIResponse</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Narrow the generic exception hook to DSP protocol exceptions."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">DspProtocolError</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"DSP exception adapter received a non-DSP exception"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_protocol_error</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">request</span><span class="p">)</span>
+
+
+<span class="n">_MISSING</span> <span class="o">=</span> <span class="nb">object</span><span class="p">()</span>
+<span class="n">_FIELD_VALUE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"[\x20-\x7e]+"</span><span class="p">)</span>
+<span class="sd">"""A non-empty printable-ASCII header field value."""</span>
+
+
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">slots</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_Party</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""The values the gate validated, used for the rest of the request.</span>
+
+<span class="sd">    ``process`` holds the stored ``providerPid`` and ``consumerPid`` of the</span>
+<span class="sd">    process the request addresses, once the gate has resolved it as the</span>
+<span class="sd">    party's own; it is ``None`` on the creation paths. ``batches`` collects the</span>
+<span class="sd">    request's automatic-callback holders, whose admissions the gate gives</span>
+<span class="sd">    back if the response never releases them.</span>
+<span class="sd">    """</span>
+
+    <span class="n">party</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">expires_at</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span>
+    <span class="n">process</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">batches</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">_AutomaticBatch</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">list</span><span class="p">)</span>
+
+
+<span class="n">_CONSUMER</span><span class="p">:</span> <span class="n">ContextVar</span><span class="p">[</span><span class="n">_Party</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]</span> <span class="o">=</span> <span class="n">ContextVar</span><span class="p">(</span><span class="s2">"httk_serve_dsp_consumer"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+<span class="sd">"""Party authenticated by the gate for the request being served."""</span>
+
+
+<span class="n">_PARTY_MAX_LENGTH</span> <span class="o">=</span> <span class="mi">4096</span>
+<span class="sd">"""Most characters of the party identifier an authenticator may return.</span>
+
+<span class="sd">The bound is fixed, independent of the ``identifier_length`` limit on</span>
+<span class="sd">consumer-chosen identifiers: the party is server-side state, and a deployment</span>
+<span class="sd">that tightens message identifiers must not break its own authenticated parties.</span>
+<span class="sd">"""</span>
+
+<span class="n">_PARTY_LOG_LENGTH</span> <span class="o">=</span> <span class="mi">64</span>
+<span class="sd">"""Most characters of a malformed party identifier that are logged."""</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_party</span><span class="p">(</span><span class="n">consumer</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">_Party</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Snapshot an authenticated party.</span>
+
+<span class="sd">    :param consumer: What the authenticator returned for an accepted authorization.</span>
+<span class="sd">    :return: The validated party identifier and expiry.</span>
+<span class="sd">    :raises RuntimeError: If the authenticator returned no valid party.</span>
+<span class="sd">    """</span>
+    <span class="n">party</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">consumer</span><span class="p">,</span> <span class="s2">"party"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">expires_at</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">consumer</span><span class="p">,</span> <span class="s2">"expires_at"</span><span class="p">,</span> <span class="n">_MISSING</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">party</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="n">party</span> <span class="o">==</span> <span class="s2">""</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the consumer authenticator returned a malformed party"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">expires_at</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">expires_at</span><span class="p">,</span> <span class="n">datetime</span><span class="p">)</span> <span class="ow">or</span> <span class="n">expires_at</span><span class="o">.</span><span class="n">utcoffset</span><span class="p">()</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the consumer authenticator returned a malformed expiry"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_Party</span><span class="p">(</span><span class="n">party</span><span class="p">,</span> <span class="n">expires_at</span><span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">_ConsumerGate</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Authenticate negotiation and transfer requests before anything else reads them.</span>
+
+<span class="sd">    For a catalogue-only provider, every route under the negotiation or</span>
+<span class="sd">    transfer area answers the uniform not-found error. Otherwise the request</span>
+<span class="sd">    must carry exactly one ``Authorization`` field line that the provider's</span>
+<span class="sd">    authenticator accepts; if not, the authenticator's challenge answers</span>
+<span class="sd">    (``401``, or ``400`` for a malformed request, with ``WWW-Authenticate``;</span>
+<span class="sd">    RFC 6750) before anything about the addressed process is looked up. An</span>
+<span class="sd">    authenticated party must address one of its own processes on every path</span>
+<span class="sd">    other than the two exact creation paths; otherwise the uniform not-found</span>
+<span class="sd">    error answers. Both answer before the method or body is examined further.</span>
+<span class="sd">    Every response in these areas carries ``Cache-Control: no-store``.</span>
+
+<span class="sd">    :param app: Downstream ASGI application.</span>
+<span class="sd">    :param provider: Provider whose authenticator and processes are consulted.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">app</span><span class="p">:</span> <span class="n">ASGIApp</span><span class="p">,</span> <span class="n">provider</span><span class="p">:</span> <span class="n">DspProvider</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">app</span> <span class="o">=</span> <span class="n">app</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">provider</span> <span class="o">=</span> <span class="n">provider</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="fm">__call__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">scope</span><span class="p">:</span> <span class="n">Scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">:</span> <span class="n">Receive</span><span class="p">,</span> <span class="n">send</span><span class="p">:</span> <span class="n">Send</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">scope</span><span class="p">[</span><span class="s2">"type"</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"http"</span><span class="p">:</span>
+            <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">app</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+            <span class="k">return</span>
+        <span class="n">kind</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">creation</span> <span class="o">=</span> <span class="n">classify_route</span><span class="p">(</span><span class="n">scope</span><span class="p">[</span><span class="s2">"path"</span><span class="p">],</span> <span class="n">scope</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"root_path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">kind</span> <span class="o">==</span> <span class="s2">"catalog"</span><span class="p">:</span>
+            <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">app</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+            <span class="k">return</span>
+
+        <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">send_no_store</span><span class="p">(</span><span class="n">message</span><span class="p">:</span> <span class="n">Message</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">message</span><span class="p">[</span><span class="s2">"type"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"http.response.start"</span><span class="p">:</span>
+                <span class="n">headers</span> <span class="o">=</span> <span class="p">[(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">message</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"headers"</span><span class="p">,</span> <span class="p">[])</span> <span class="k">if</span> <span class="n">name</span> <span class="o">!=</span> <span class="sa">b</span><span class="s2">"cache-control"</span><span class="p">]</span>
+                <span class="n">message</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="n">message</span><span class="p">,</span> <span class="s2">"headers"</span><span class="p">:</span> <span class="p">[</span><span class="o">*</span><span class="n">headers</span><span class="p">,</span> <span class="p">(</span><span class="sa">b</span><span class="s2">"cache-control"</span><span class="p">,</span> <span class="sa">b</span><span class="s2">"no-store"</span><span class="p">)]}</span>
+            <span class="k">await</span> <span class="n">send</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+
+        <span class="n">authenticator</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">provider</span><span class="o">.</span><span class="n">authenticator</span>
+        <span class="k">if</span> <span class="n">authenticator</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">response</span> <span class="o">=</span> <span class="n">JSONResponse</span><span class="p">(</span><span class="n">process_not_found</span><span class="p">(</span><span class="n">kind</span><span class="p">)</span><span class="o">.</span><span class="n">as_document</span><span class="p">(),</span> <span class="n">status_code</span><span class="o">=</span><span class="mi">404</span><span class="p">)</span>
+            <span class="k">await</span> <span class="n">response</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send_no_store</span><span class="p">)</span>
+            <span class="k">return</span>
+        <span class="n">authorizations</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">value</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">"latin-1"</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">scope</span><span class="p">[</span><span class="s2">"headers"</span><span class="p">]</span> <span class="k">if</span> <span class="n">name</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="o">==</span> <span class="sa">b</span><span class="s2">"authorization"</span>
+        <span class="p">]</span>
+        <span class="n">consumer</span> <span class="o">=</span> <span class="n">authenticator</span><span class="o">.</span><span class="n">authenticate</span><span class="p">(</span><span class="n">authorizations</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">authorizations</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">consumer</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">challenge</span> <span class="o">=</span> <span class="n">authenticator</span><span class="o">.</span><span class="n">challenge</span><span class="p">(</span><span class="nb">tuple</span><span class="p">(</span><span class="n">authorizations</span><span class="p">))</span>
+            <span class="n">status_code</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">challenge</span><span class="p">,</span> <span class="s2">"status_code"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="n">www_authenticate</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">challenge</span><span class="p">,</span> <span class="s2">"www_authenticate"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="n">code</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">challenge</span><span class="p">,</span> <span class="s2">"code"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="n">reason</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">challenge</span><span class="p">,</span> <span class="s2">"reason"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="k">if</span> <span class="p">(</span>
+                <span class="nb">type</span><span class="p">(</span><span class="n">status_code</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="nb">int</span>
+                <span class="ow">or</span> <span class="n">status_code</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">400</span><span class="p">,</span> <span class="mi">401</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">www_authenticate</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="n">_FIELD_VALUE</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="n">www_authenticate</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">code</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">reason</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="n">code</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="n">reason</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="n">is_json_encodable_text</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
+                <span class="ow">or</span> <span class="ow">not</span> <span class="n">is_json_encodable_text</span><span class="p">(</span><span class="n">reason</span><span class="p">)</span>
+            <span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the consumer authenticator returned a malformed challenge"</span><span class="p">)</span>
+            <span class="n">error</span> <span class="o">=</span> <span class="n">authentication_failed</span><span class="p">(</span><span class="n">kind</span><span class="p">,</span> <span class="n">status_code</span><span class="o">=</span><span class="n">status_code</span><span class="p">,</span> <span class="n">code</span><span class="o">=</span><span class="n">code</span><span class="p">,</span> <span class="n">reason</span><span class="o">=</span><span class="n">reason</span><span class="p">)</span>
+            <span class="n">response</span> <span class="o">=</span> <span class="n">JSONResponse</span><span class="p">(</span>
+                <span class="n">error</span><span class="o">.</span><span class="n">as_document</span><span class="p">(),</span> <span class="n">status_code</span><span class="o">=</span><span class="n">status_code</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="p">{</span><span class="s2">"WWW-Authenticate"</span><span class="p">:</span> <span class="n">www_authenticate</span><span class="p">}</span>
+            <span class="p">)</span>
+            <span class="k">await</span> <span class="n">response</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send_no_store</span><span class="p">)</span>
+            <span class="k">return</span>
+        <span class="n">party</span> <span class="o">=</span> <span class="n">_party</span><span class="p">(</span><span class="n">consumer</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">is_visible_ascii_identifier</span><span class="p">(</span><span class="n">party</span><span class="o">.</span><span class="n">party</span><span class="p">,</span> <span class="n">_PARTY_MAX_LENGTH</span><span class="p">):</span>
+            <span class="c1"># An authenticator bug, not a client error: the party must be a bounded visible-ASCII identifier.</span>
+            <span class="n">_LOGGER</span><span class="o">.</span><span class="n">error</span><span class="p">(</span>
+                <span class="s2">"the consumer authenticator returned a party that is not a bounded visible-ASCII identifier: </span><span class="si">%r</span><span class="s2">"</span><span class="p">,</span>
+                <span class="n">party</span><span class="o">.</span><span class="n">party</span><span class="p">[:</span><span class="n">_PARTY_LOG_LENGTH</span><span class="p">],</span>
+            <span class="p">)</span>
+            <span class="k">await</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="mi">500</span><span class="p">,</span> <span class="s2">"internal-error"</span><span class="p">,</span> <span class="s2">"internal error"</span><span class="p">,</span> <span class="p">{})(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send_no_store</span><span class="p">)</span>
+            <span class="k">return</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">creation</span><span class="p">:</span>
+            <span class="n">process</span> <span class="o">=</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">provider</span><span class="o">.</span><span class="n">_owned_pids</span><span class="p">(</span><span class="n">kind</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">party</span><span class="o">.</span><span class="n">party</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">process</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">response</span> <span class="o">=</span> <span class="n">JSONResponse</span><span class="p">(</span><span class="n">process_not_found</span><span class="p">(</span><span class="n">kind</span><span class="p">)</span><span class="o">.</span><span class="n">as_document</span><span class="p">(),</span> <span class="n">status_code</span><span class="o">=</span><span class="mi">404</span><span class="p">)</span>
+                <span class="k">await</span> <span class="n">response</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send_no_store</span><span class="p">)</span>
+                <span class="k">return</span>
+            <span class="n">party</span> <span class="o">=</span> <span class="n">_Party</span><span class="p">(</span><span class="n">party</span><span class="o">.</span><span class="n">party</span><span class="p">,</span> <span class="n">party</span><span class="o">.</span><span class="n">expires_at</span><span class="p">,</span> <span class="n">process</span><span class="p">)</span>
+        <span class="n">token</span> <span class="o">=</span> <span class="n">_CONSUMER</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">party</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">app</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send_no_store</span><span class="p">)</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="n">_CONSUMER</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">token</span><span class="p">)</span>
+            <span class="c1"># A response's post-send hook releases its callbacks inside the call above;</span>
+            <span class="c1"># those of a response that failed or was never sent are given back here.</span>
+            <span class="k">for</span> <span class="n">batch</span> <span class="ow">in</span> <span class="n">party</span><span class="o">.</span><span class="n">batches</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">provider</span><span class="o">.</span><span class="n">_discard_automatic</span><span class="p">(</span><span class="n">batch</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_route_error</span><span class="p">(</span><span class="n">scope</span><span class="p">:</span> <span class="n">Scope</span><span class="p">,</span> <span class="n">status_code</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">code</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">reason</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">headers</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer a request that reached no operation with the DSP error document of its route's area.</span>
+
+<span class="sd">    Under the negotiation and transfer areas the document echoes no request</span>
+<span class="sd">    value, a ``404`` is the uniform :func:`~httk.serve.dsp.errors.process_not_found`</span>
+<span class="sd">    document, other documents carry only the stored identifiers of a process</span>
+<span class="sd">    the gate resolved as the party's own (otherwise ``""``), a ``405`` on a</span>
+<span class="sd">    creation path allows only ``POST``, and the response carries</span>
+<span class="sd">    ``Cache-Control: no-store``; elsewhere it is a ``CatalogError``.</span>
+<span class="sd">    """</span>
+    <span class="n">route</span> <span class="o">=</span> <span class="n">classify_route</span><span class="p">(</span><span class="n">scope</span><span class="p">[</span><span class="s2">"path"</span><span class="p">],</span> <span class="n">scope</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"root_path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">route</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"catalog"</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">JSONResponse</span><span class="p">(</span><span class="n">error_document</span><span class="p">(</span><span class="s2">"catalog"</span><span class="p">,</span> <span class="n">reason</span><span class="p">,</span> <span class="n">code</span><span class="o">=</span><span class="n">code</span><span class="p">),</span> <span class="n">status_code</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">headers</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">status_code</span> <span class="o">==</span> <span class="mi">404</span><span class="p">:</span>
+        <span class="n">document</span> <span class="o">=</span> <span class="n">process_not_found</span><span class="p">(</span><span class="n">route</span><span class="o">.</span><span class="n">kind</span><span class="p">)</span><span class="o">.</span><span class="n">as_document</span><span class="p">()</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">document</span> <span class="o">=</span> <span class="n">process_error_document</span><span class="p">(</span><span class="n">route</span><span class="o">.</span><span class="n">kind</span><span class="p">,</span> <span class="n">reason</span><span class="p">,</span> <span class="n">code</span><span class="p">,</span> <span class="o">*</span><span class="n">_own_process</span><span class="p">())</span>
+    <span class="k">if</span> <span class="n">status_code</span> <span class="o">==</span> <span class="mi">405</span> <span class="ow">and</span> <span class="n">route</span><span class="o">.</span><span class="n">creation</span><span class="p">:</span>
+        <span class="c1"># The router reports the methods of the provider-process route that shadows this path.</span>
+        <span class="n">headers</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="n">headers</span><span class="p">,</span> <span class="s2">"Allow"</span><span class="p">:</span> <span class="s2">"POST"</span><span class="p">}</span>
+    <span class="k">return</span> <span class="n">JSONResponse</span><span class="p">(</span><span class="n">document</span><span class="p">,</span> <span class="n">status_code</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="p">{</span><span class="o">**</span><span class="n">headers</span><span class="p">,</span> <span class="s2">"Cache-Control"</span><span class="p">:</span> <span class="s2">"no-store"</span><span class="p">})</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_not_found</span><span class="p">(</span><span class="n">request</span><span class="p">:</span> <span class="n">Request</span><span class="p">,</span> <span class="n">_error</span><span class="p">:</span> <span class="ne">Exception</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer an unrouted path."""</span>
+    <span class="k">return</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">scope</span><span class="p">,</span> <span class="mi">404</span><span class="p">,</span> <span class="s2">"not-found"</span><span class="p">,</span> <span class="s2">"not found"</span><span class="p">,</span> <span class="p">{})</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_method_not_allowed</span><span class="p">(</span><span class="n">request</span><span class="p">:</span> <span class="n">Request</span><span class="p">,</span> <span class="n">error</span><span class="p">:</span> <span class="ne">Exception</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer a routed path with a method it does not serve, keeping ``Allow`` in a stable order."""</span>
+    <span class="n">headers</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">error</span><span class="o">.</span><span class="n">headers</span> <span class="ow">or</span> <span class="p">{})</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">HTTPException</span><span class="p">)</span> <span class="k">else</span> <span class="p">{}</span>
+    <span class="k">if</span> <span class="s2">"Allow"</span> <span class="ow">in</span> <span class="n">headers</span><span class="p">:</span>
+        <span class="c1"># The router joins a set of methods, whose order varies between processes.</span>
+        <span class="n">headers</span><span class="p">[</span><span class="s2">"Allow"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">method</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span> <span class="k">for</span> <span class="n">method</span> <span class="ow">in</span> <span class="n">headers</span><span class="p">[</span><span class="s2">"Allow"</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">","</span><span class="p">)))</span>
+    <span class="k">return</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">scope</span><span class="p">,</span> <span class="mi">405</span><span class="p">,</span> <span class="s2">"method-not-allowed"</span><span class="p">,</span> <span class="s2">"method not allowed"</span><span class="p">,</span> <span class="n">headers</span><span class="p">)</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_internal_error</span><span class="p">(</span><span class="n">request</span><span class="p">:</span> <span class="n">Request</span><span class="p">,</span> <span class="n">_error</span><span class="p">:</span> <span class="ne">Exception</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer an unexpected failure, wherever in the application it arose, without revealing its detail.</span>
+
+<span class="sd">    Starlette re-raises the exception after this response, so the server logs it.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">request</span><span class="o">.</span><span class="n">scope</span><span class="p">,</span> <span class="mi">500</span><span class="p">,</span> <span class="s2">"internal-error"</span><span class="p">,</span> <span class="s2">"internal error"</span><span class="p">,</span> <span class="p">{})</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_guard_rejection</span><span class="p">(</span><span class="n">scope</span><span class="p">:</span> <span class="n">Scope</span><span class="p">,</span> <span class="n">status</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Answer a malformed path (``404``) or query (``400``) with the DSP error document of its area.</span>
+
+<span class="sd">    The shared guard runs outside ``_Endpoints`` and ``_ConsumerGate``, so</span>
+<span class="sd">    mounted endpoints and protocol areas answer alike.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">status</span> <span class="o">==</span> <span class="mi">400</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="mi">400</span><span class="p">,</span> <span class="s2">"invalid-request"</span><span class="p">,</span> <span class="s2">"invalid request"</span><span class="p">,</span> <span class="p">{})</span>
+    <span class="n">path</span><span class="p">,</span> <span class="n">root_path</span> <span class="o">=</span> <span class="n">scope</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"path"</span><span class="p">),</span> <span class="n">scope</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"root_path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">root_path</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="n">scope</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="n">scope</span><span class="p">,</span> <span class="s2">"path"</span><span class="p">:</span> <span class="s2">""</span><span class="p">,</span> <span class="s2">"root_path"</span><span class="p">:</span> <span class="s2">""</span><span class="p">}</span>
+    <span class="k">return</span> <span class="n">_route_error</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="mi">404</span><span class="p">,</span> <span class="s2">"not-found"</span><span class="p">,</span> <span class="s2">"not found"</span><span class="p">,</span> <span class="p">{})</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_endpoint_segment</span><span class="p">(</span><span class="n">key</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Validate one ``endpoints`` key as a single route-relative path segment."""</span>
+    <span class="k">if</span> <span class="p">(</span>
+        <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+        <span class="ow">or</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">""</span><span class="p">,</span> <span class="s2">"."</span><span class="p">,</span> <span class="s2">".."</span><span class="p">,</span> <span class="s2">".well-known"</span><span class="p">,</span> <span class="n">DSP_VERSION</span><span class="p">}</span>
+        <span class="ow">or</span> <span class="s2">"/"</span> <span class="ow">in</span> <span class="n">key</span>
+        <span class="ow">or</span> <span class="n">_has_control_character</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+        <span class="ow">or</span> <span class="ow">not</span> <span class="n">is_json_encodable_text</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"endpoints keys must be single path segments other than '.well-known' and the DSP version, "</span>
+            <span class="s2">"without '/' or control characters"</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">key</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">_Endpoints</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Serve additional applications at exact single-segment paths below the DSP root.</span>
+
+<span class="sd">    A request whose route-relative path is exactly ``/&lt;key&gt;`` goes to the</span>
+<span class="sd">    application of that key; every other request, including ``/&lt;key&gt;/`` and</span>
+<span class="sd">    any longer path, continues to DSP handling.</span>
+
+<span class="sd">    :param app: Downstream DSP application.</span>
+<span class="sd">    :param endpoints: Route-relative paths mapped to the applications served there.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">app</span><span class="p">:</span> <span class="n">ASGIApp</span><span class="p">,</span> <span class="n">endpoints</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ServeApp</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">app</span> <span class="o">=</span> <span class="n">app</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">endpoints</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">endpoints</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="fm">__call__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">scope</span><span class="p">:</span> <span class="n">Scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">:</span> <span class="n">Receive</span><span class="p">,</span> <span class="n">send</span><span class="p">:</span> <span class="n">Send</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">scope</span><span class="p">[</span><span class="s2">"type"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"http"</span><span class="p">:</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">route_path</span><span class="p">(</span><span class="n">scope</span><span class="p">[</span><span class="s2">"path"</span><span class="p">],</span> <span class="n">scope</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"root_path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">))</span>
+            <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">):</span>
+                <span class="n">endpoint</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endpoints</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">path</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+                <span class="k">if</span> <span class="n">endpoint</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">await</span> <span class="n">endpoint</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+                    <span class="k">return</span>
+        <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">app</span><span class="p">(</span><span class="n">scope</span><span class="p">,</span> <span class="n">receive</span><span class="p">,</span> <span class="n">send</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="create_dsp_app">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/index.html#httk.serve.dsp.api.create_dsp_app">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">create_dsp_app</span><span class="p">(</span>
+    <span class="n">provider</span><span class="p">:</span> <span class="n">DspProvider</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">debug</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">endpoints</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ServeApp</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ServeApp</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Create a mountable serving application for one DSP provider.</span>
+
+<span class="sd">    Routes, methods, body schemas, status codes, and media types are loaded from</span>
+<span class="sd">    the packaged OpenAPI 3.1 contract. Request and response validation resolves</span>
+<span class="sd">    only the packaged offline schema registry. Version discovery and the</span>
+<span class="sd">    catalogue need no authorization. Catalogue requests are answered page by</span>
+<span class="sd">    page as :meth:`~httk.serve.dsp.provider.DspProvider.catalogue` describes,</span>
+<span class="sd">    taking the page reference from the ``page`` and ``snapshot`` query</span>
+<span class="sd">    parameters; a malformed, out-of-range or stale reference answers the DSP</span>
+<span class="sd">    ``404`` error document.</span>
+
+<span class="sd">    For a catalogue-only provider (no authenticator), every negotiation and</span>
+<span class="sd">    transfer path answers the DSP ``404`` error document without any lookup.</span>
+<span class="sd">    Otherwise negotiation and transfer requests are authenticated first, by the</span>
+<span class="sd">    provider's authenticator from the request's single ``Authorization`` field</span>
+<span class="sd">    line, and bound to that party's processes and agreements. A request that</span>
+<span class="sd">    authenticates no party (missing, duplicated, unrecognised, malformed or</span>
+<span class="sd">    expired authorization) gets the authenticator's RFC 6750 answer: ``401``,</span>
+<span class="sd">    or ``400`` for a malformed request, with a ``WWW-Authenticate`` challenge</span>
+<span class="sd">    and a DSP error document that depends only on the authorization and the</span>
+<span class="sd">    route. For an authenticated party, a process or agreement of another party</span>
+<span class="sd">    and an unknown one receive the same ``404`` document (DSP: "If the client</span>
+<span class="sd">    is not authorized, the Consumer or Provider MUST return an HTTP 404 (Not</span>
+<span class="sd">    Found) response"). The authorization, and for a path addressing a provider</span>
+<span class="sd">    process also that process's ownership, are checked before the method or</span>
+<span class="sd">    body is examined. The ``agreementId`` of a transfer request is resolved for</span>
+<span class="sd">    the party after the body passes schema validation, which depends only on</span>
+<span class="sd">    the body, and before any other check. Every negotiation and transfer</span>
+<span class="sd">    response carries ``Cache-Control: no-store``. A malformed answer from the</span>
+<span class="sd">    authenticator is an internal error, including a party identifier that is</span>
+<span class="sd">    not 1 to 4096 visible ASCII characters, a fixed bound independent of the</span>
+<span class="sd">    ``identifier_length`` limit, which is logged.</span>
+
+<span class="sd">    No response carries a value taken from the request. Error reasons are fixed</span>
+<span class="sd">    server text, and a negotiation or transfer error document carries in</span>
+<span class="sd">    ``providerPid`` and ``consumerPid`` only the identifiers stored on the</span>
+<span class="sd">    authenticated party's own process that the path addresses; otherwise both</span>
+<span class="sd">    are ``""``. The single exception is protocol-required: a party's own</span>
+<span class="sd">    ``consumerPid``, which it chose, appears in the documents of its own processes.</span>
+
+<span class="sd">    The request body is bounded by the ``request_body_bytes`` and</span>
+<span class="sd">    ``json_depth`` of :attr:`~httk.serve.dsp.provider.DspProvider.limits`: a</span>
+<span class="sd">    larger body answers ``413`` and a deeper one ``400``. A request that the</span>
+<span class="sd">    provider's process or pending-callback limits refuse answers ``429`` with</span>
+<span class="sd">    ``Retry-After: 30`` (see</span>
+<span class="sd">    :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`); the</span>
+<span class="sd">    automatic callbacks of a response that fails or is never sent are not</span>
+<span class="sd">    scheduled, and their admission is given back.</span>
+
+<span class="sd">    In provider mode, while the application runs, its lifespan runs</span>
+<span class="sd">    :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates</span>
+<span class="sd">    the open processes of parties whose authentication has expired. Shutdown</span>
+<span class="sd">    stops the application's sweep and cancels the provider's pending automatic</span>
+<span class="sd">    callbacks, including those started through another running application of</span>
+<span class="sd">    the same provider. The provider counts its running applications: only when</span>
+<span class="sd">    the last of them shuts down is the callback poster the provider built for</span>
+<span class="sd">    itself, if any, closed and replaced with a fresh one, so a delivery in</span>
+<span class="sd">    flight through another application keeps its poster. Two applications</span>
+<span class="sd">    created for one provider run two sweeps, which is harmless.</span>
+
+<span class="sd">    A request that reaches no operation answers with the ``application/json``</span>
+<span class="sd">    DSP error document of its path's area: an unrouted path, including any</span>
+<span class="sd">    trailing-slash variant of a route (no redirects), with ``404``; a method</span>
+<span class="sd">    the route does not serve with ``405`` and a sorted ``Allow`` (``POST`` on</span>
+<span class="sd">    the two creation paths); and an unexpected failure anywhere in the</span>
+<span class="sd">    application, including the authentication gate, with a ``500`` that</span>
+<span class="sd">    reveals no detail, unless ``debug`` is set. The exception is then re-raised</span>
+<span class="sd">    to the server, which logs it. Under the negotiation and transfer areas</span>
+<span class="sd">    these are the uniform not-found document and documents whose process</span>
+<span class="sd">    identifiers are empty, except that a ``405`` for a process the party owns</span>
+<span class="sd">    carries that process's stored identifiers, with ``Cache-Control:</span>
+<span class="sd">    no-store``. A decoded path</span>
+<span class="sd">    containing a C0 control character or DEL answers the ``404`` before</span>
+<span class="sd">    routing, authentication or ``endpoints``.</span>
+
+<span class="sd">    Each ``endpoints`` entry serves its application at exactly the path</span>
+<span class="sd">    ``/&lt;key&gt;`` below the DSP root, ahead of authentication and DSP routing; any</span>
+<span class="sd">    other path, such as ``/&lt;key&gt;/``, is DSP's. The anonymous-session protocol of</span>
+<span class="sd">    :mod:`httk.serve.http.sessions` places its token endpoint at</span>
+<span class="sd">    ``POST &lt;DSP root&gt;/session``, so a provider authenticating with</span>
+<span class="sd">    :class:`~httk.serve.http.AnonymousSessions` serves it with</span>
+<span class="sd">    ``endpoints={"session": create_anonymous_session_app(sessions)}``.</span>
+
+<span class="sd">    :param provider: In-memory provider whose business operations are exposed.</span>
+<span class="sd">    :param debug: Whether Starlette debug responses replace the JSON ``500`` for unexpected failures.</span>
+<span class="sd">    :param endpoints: Applications to serve at single route-relative path</span>
+<span class="sd">        segments below the DSP root, keyed by segment.</span>
+<span class="sd">    :return: Mountable serving application with the provider on ``app.state``.</span>
+<span class="sd">    :raises TypeError: If ``provider`` is not a :class:`DspProvider`, or</span>
+<span class="sd">        ``endpoints`` is not a mapping of serving applications.</span>
+<span class="sd">    :raises ValueError: If an ``endpoints`` key is not a single path segment,</span>
+<span class="sd">        is ``.well-known`` or the DSP version, or contains a control character.</span>
+<span class="sd">    :raises RuntimeError: If the packaged contract uses an unsupported construct.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">provider</span><span class="p">,</span> <span class="n">DspProvider</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"provider must be a DspProvider"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">endpoints</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">endpoints</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">endpoints</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"endpoints must be a mapping of path segments to serving applications"</span><span class="p">)</span>
+    <span class="n">served</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ServeApp</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">endpoint</span> <span class="ow">in</span> <span class="n">endpoints</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="n">segment</span> <span class="o">=</span> <span class="n">_endpoint_segment</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">endpoint</span><span class="p">,</span> <span class="n">Starlette</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"endpoints values must be serving applications"</span><span class="p">)</span>
+        <span class="n">served</span><span class="p">[</span><span class="n">segment</span><span class="p">]</span> <span class="o">=</span> <span class="n">endpoint</span>
+
+    <span class="nd">@asynccontextmanager</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">lifespan</span><span class="p">(</span><span class="n">_app</span><span class="p">:</span> <span class="n">ServeApp</span><span class="p">):</span>
+        <span class="n">provider</span><span class="o">.</span><span class="n">_application_started</span><span class="p">()</span>
+        <span class="n">sweep</span><span class="p">:</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">Task</span><span class="p">[</span><span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">provider</span><span class="o">.</span><span class="n">authenticator</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">sweep</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">create_task</span><span class="p">(</span><span class="n">provider</span><span class="o">.</span><span class="n">sweep_expired</span><span class="p">())</span>
+            <span class="k">yield</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">sweep</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">sweep</span><span class="o">.</span><span class="n">cancel</span><span class="p">()</span>
+                    <span class="k">with</span> <span class="n">suppress</span><span class="p">(</span><span class="n">asyncio</span><span class="o">.</span><span class="n">CancelledError</span><span class="p">):</span>
+                        <span class="k">await</span> <span class="n">sweep</span>
+                <span class="k">await</span> <span class="n">provider</span><span class="o">.</span><span class="n">cancel_automatic</span><span class="p">()</span>
+            <span class="k">finally</span><span class="p">:</span>
+                <span class="n">provider</span><span class="o">.</span><span class="n">_application_stopped</span><span class="p">()</span>
+
+    <span class="n">contract</span> <span class="o">=</span> <span class="n">dsp_contract</span><span class="p">()</span>
+    <span class="n">operations</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="o">**</span><span class="n">_OPERATIONS</span><span class="p">,</span>
+        <span class="s2">"catalog_request"</span><span class="p">:</span> <span class="n">operation</span><span class="p">(</span>
+            <span class="n">MethodType</span><span class="p">(</span><span class="n">_catalog_request</span><span class="p">,</span> <span class="n">provider</span><span class="p">),</span> <span class="n">aliases</span><span class="o">=</span><span class="p">{</span><span class="s2">"body"</span><span class="p">:</span> <span class="s2">"request"</span><span class="p">},</span> <span class="n">extras</span><span class="o">=</span><span class="p">(</span><span class="s2">"representation"</span><span class="p">,)</span>
+        <span class="p">),</span>
+    <span class="p">}</span>
+    <span class="n">exception_handlers</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">type</span><span class="p">[</span><span class="ne">Exception</span><span class="p">],</span> <span class="n">Callable</span><span class="p">[[</span><span class="ne">Exception</span><span class="p">,</span> <span class="n">OpenAPIRequest</span><span class="p">],</span> <span class="n">OpenAPIResponse</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">DspProtocolError</span><span class="p">:</span> <span class="n">_adapt_protocol_error</span>
+    <span class="p">}</span>
+    <span class="n">limits</span><span class="p">:</span> <span class="n">HttpLimits</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="s2">"request_body_bytes"</span><span class="p">:</span> <span class="n">provider</span><span class="o">.</span><span class="n">limits</span><span class="p">[</span><span class="s2">"request_body_bytes"</span><span class="p">],</span>
+        <span class="s2">"json_depth"</span><span class="p">:</span> <span class="n">provider</span><span class="o">.</span><span class="n">limits</span><span class="p">[</span><span class="s2">"json_depth"</span><span class="p">],</span>
+    <span class="p">}</span>
+    <span class="n">app</span> <span class="o">=</span> <span class="n">create_openapi_app</span><span class="p">(</span>
+        <span class="n">contract</span><span class="p">,</span>
+        <span class="n">operations</span><span class="p">,</span>
+        <span class="n">implementation</span><span class="o">=</span><span class="n">provider</span><span class="p">,</span>
+        <span class="n">request_error_handler</span><span class="o">=</span><span class="n">_request_error</span><span class="p">,</span>
+        <span class="n">exception_handlers</span><span class="o">=</span><span class="n">exception_handlers</span><span class="p">,</span>
+        <span class="n">request_scope</span><span class="o">=</span><span class="n">partial</span><span class="p">(</span><span class="n">_scope</span><span class="p">,</span> <span class="n">provider</span><span class="p">),</span>
+        <span class="n">scope_names</span><span class="o">=</span><span class="p">(</span><span class="s2">"_automatic_batch"</span><span class="p">,</span> <span class="s2">"representation"</span><span class="p">,</span> <span class="s2">"consumer"</span><span class="p">,</span> <span class="s2">"consumer_expires_at"</span><span class="p">),</span>
+        <span class="n">lifespan</span><span class="o">=</span><span class="n">lifespan</span><span class="p">,</span>
+        <span class="n">debug</span><span class="o">=</span><span class="n">debug</span><span class="p">,</span>
+        <span class="n">path_converters</span><span class="o">=</span><span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="s2">"path"</span><span class="p">},</span>
+        <span class="n">limits</span><span class="o">=</span><span class="n">limits</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">router</span><span class="o">.</span><span class="n">redirect_slashes</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">add_exception_handler</span><span class="p">(</span><span class="mi">404</span><span class="p">,</span> <span class="n">_not_found</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">add_exception_handler</span><span class="p">(</span><span class="mi">405</span><span class="p">,</span> <span class="n">_method_not_allowed</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">add_exception_handler</span><span class="p">(</span><span class="ne">Exception</span><span class="p">,</span> <span class="n">_internal_error</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">add_middleware</span><span class="p">(</span><span class="n">_ConsumerGate</span><span class="p">,</span> <span class="n">provider</span><span class="o">=</span><span class="n">provider</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">served</span><span class="p">:</span>
+        <span class="n">app</span><span class="o">.</span><span class="n">add_middleware</span><span class="p">(</span><span class="n">_Endpoints</span><span class="p">,</span> <span class="n">endpoints</span><span class="o">=</span><span class="n">served</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">add_middleware</span><span class="p">(</span><span class="n">_RejectControlCharacters</span><span class="p">,</span> <span class="n">respond</span><span class="o">=</span><span class="n">_guard_rejection</span><span class="p">)</span>
+    <span class="n">app</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">dsp_provider</span> <span class="o">=</span> <span class="n">provider</span>
+    <span class="k">return</span> <span class="n">app</span></div>
+
+
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"DCAT_MEDIA_TYPE"</span><span class="p">,</span> <span class="s2">"DCAT_PROFILE"</span><span class="p">,</span> <span class="s2">"create_dsp_app"</span><span class="p">]</span>
+</pre></div>
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, The httk-serve AUTHORS
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer no-toc">
+      
+      
+      
+    </aside>
+  </div>
+</div><script src="../../../../_static/documentation_options.js?v=5c59209a"></script>
+    <script src="../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../../../_static/selector.js?v=d8e9b3ce"></script>
+    <script>window.HTTK_DOCS_VERSIONING = {"channel":"release","version":"v2.1.6","versionPathDepth":1};</script>
+    </body>
+</html>

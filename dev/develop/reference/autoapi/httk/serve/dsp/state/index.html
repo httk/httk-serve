@@ -1,0 +1,1035 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../../../../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../../../../../genindex.html"><link rel="search" title="Search" href="../../../../../../search.html"><link rel="next" title="httk.serve.dsp.validation" href="../validation/index.html"><link rel="prev" title="httk.serve.dsp.serializers" href="../serializers/index.html">
+
+    <!-- Generated with Sphinx 9.1.1 and Furo 2025.12.19 -->
+        <title>httk.serve.dsp.state - httk-serve dev:develop documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../../../../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/selector.css?v=626bada3" />
+    <link rel="stylesheet" type="text/css" href="../../../../../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+<div class="announcement">
+  <aside class="announcement-content">
+     Development documentation (dev:develop) — built from the GitHub develop branch; content may differ from any release. 
+  </aside>
+</div>
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../../../../../index.html"><div class="brand">httk-serve dev:develop documentation</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../../../../../index.html">
+  
+  <span class="sidebar-brand-text">httk-serve dev:develop documentation</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../../../../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../../../../../dsp.html">DSP minimal and DCAT-AP minimal public catalogues</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../../http/index.html">HTTP application helpers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../../web/index.html">Web guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../../optimade/index.html">OPTIMADE guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../../combined/index.html">Combined server</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../index.html">Reference</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="../../../../index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" checked="" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2 current has-children"><a class="reference internal" href="../../index.html">httk.serve</a><input aria-label="Toggle navigation of httk.serve" checked="" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="../../cli/index.html">httk.serve.cli</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../combined/index.html">httk.serve.combined</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../composition/index.html">httk.serve.composition</a></li>
+<li class="toctree-l3 current has-children"><a class="reference internal" href="../index.html">httk.serve.dsp</a><input aria-label="Toggle navigation of httk.serve.dsp" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l4"><a class="reference internal" href="../api/index.html">httk.serve.dsp.api</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../authentication/index.html">httk.serve.dsp.authentication</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../callbacks/index.html">httk.serve.dsp.callbacks</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../catalogue/index.html">httk.serve.dsp.catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../config/index.html">httk.serve.dsp.config</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../data_plane/index.html">httk.serve.dsp.data_plane</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../errors/index.html">httk.serve.dsp.errors</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../limits/index.html">httk.serve.dsp.limits</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models/index.html">httk.serve.dsp.models</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../provider/index.html">httk.serve.dsp.provider</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../serializers/index.html">httk.serve.dsp.serializers</a></li>
+<li class="toctree-l4 current current-page"><a class="current reference internal" href="#">httk.serve.dsp.state</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../validation/index.html">httk.serve.dsp.validation</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../../http/index.html">httk.serve.http</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../jsondata/index.html">httk.serve.jsondata</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../optimade/index.html">httk.serve.optimade</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../web/index.html">httk.serve.web</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../../../registry/cli/serve/index.html">httk.registry.cli.serve</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../registry/entries/serve/index.html">httk.registry.entries.serve</a></li>
+</ul>
+</li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="../../../../../../_sources/reference/autoapi/httk/serve/dsp/state/index.rst.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div>
+<div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="module-httk.serve.dsp.state">
+<span id="httk-serve-dsp-state"></span><h1>httk.serve.dsp.state<a class="headerlink" href="#module-httk.serve.dsp.state" title="Link to this heading">¶</a></h1>
+<p>Locked, non-durable state repository for DSP negotiations and transfers.</p>
+<section id="exceptions">
+<h2>Exceptions<a class="headerlink" href="#exceptions" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected" title="httk.serve.dsp.state.TransitionRejected"><code class="xref py py-obj docutils literal notranslate"><span class="pre">TransitionRejected</span></code></a></p></td>
+<td><p>Report that a process is not in a state that admits the requested transition.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#httk.serve.dsp.state.ProcessLimitReached" title="httk.serve.dsp.state.ProcessLimitReached"><code class="xref py py-obj docutils literal notranslate"><span class="pre">ProcessLimitReached</span></code></a></p></td>
+<td><p>Report that storing a new process would exceed a process limit; nothing was stored.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="classes">
+<h2>Classes<a class="headerlink" href="#classes" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper autosummary longtable docutils container">
+<table class="autosummary longtable docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p><a class="reference internal" href="#httk.serve.dsp.state.DspState" title="httk.serve.dsp.state.DspState"><code class="xref py py-obj docutils literal notranslate"><span class="pre">DspState</span></code></a></p></td>
+<td><p>Own immutable DSP process snapshots behind one asynchronous lock.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="module-contents">
+<h2>Module Contents<a class="headerlink" href="#module-contents" title="Link to this heading">¶</a></h2>
+<dl class="py exception">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.TransitionRejected">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">httk.serve.dsp.state.</span></span><span class="sig-name descname"><span class="pre">TransitionRejected</span></span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#TransitionRejected"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.TransitionRejected" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#RuntimeError" title="(in Python v3.15)"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RuntimeError</span></code></a></p>
+<p>Report that a process is not in a state that admits the requested transition.</p>
+<p>The process may have a callback pending, be out of sync, or be in a state
+outside the transition’s expected states.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.ProcessLimitReached">
+<span class="property"><span class="k"><span class="pre">exception</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">httk.serve.dsp.state.</span></span><span class="sig-name descname"><span class="pre">ProcessLimitReached</span></span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#ProcessLimitReached"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.ProcessLimitReached" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#RuntimeError" title="(in Python v3.15)"><code class="xref py py-obj docutils literal notranslate"><span class="pre">RuntimeError</span></code></a></p>
+<p>Report that storing a new process would exceed a process limit; nothing was stored.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">httk.serve.dsp.state.</span></span><span class="sig-name descname"><span class="pre">DspState</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">processes_per_party</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">processes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState" title="Link to this definition">¶</a></dt>
+<dd><p>Own immutable DSP process snapshots behind one asynchronous lock.</p>
+<p>The repository is deliberately in-memory only. Callback transitions are
+reserved with a unique pending token while holding the lock, sent by the
+provider outside the lock, then committed only when the reservation still
+belongs to that callback.</p>
+<p>A process entering a terminal state (<code class="docutils literal notranslate"><span class="pre">FINALIZED</span></code> or <code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code> for a
+negotiation, <code class="docutils literal notranslate"><span class="pre">COMPLETED</span></code> or <code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code> for a transfer) records the
+<code class="docutils literal notranslate"><span class="pre">now</span></code> its settlement is given as its <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>; the repository
+reads no clock. Records stay until <a class="reference internal" href="#httk.serve.dsp.state.DspState.evict" title="httk.serve.dsp.state.DspState.evict"><code class="xref py py-meth docutils literal notranslate"><span class="pre">evict()</span></code></a> or one of the bulk
+evictions removes them, together with every index entry pointing at them.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>processes_per_party</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> | </em><em>None</em>) – Most records (negotiations and transfers, in
+any state) one party may hold, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for no bound.</p></li>
+<li><p><strong>processes</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em> | </em><em>None</em>) – Most records in total, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for no bound.</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.create_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">create_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">record</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">admit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.create_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.create_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Store a new negotiation process.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>record</strong> (<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord"><em>httk.serve.dsp.models.NegotiationRecord</em></a>) – Initial negotiation record to store.</p></li>
+<li><p><strong>admit</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><em>]</em><em>, </em><em>None</em><em>] </em><em>| </em><em>None</em>) – Optional check run under the lock once the record is known
+to fit, just before it is stored; any exception it raises
+propagates and nothing is stored. It must be brief and perform no I/O.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Stored immutable snapshot.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#ValueError" title="(in Python v3.15)"><strong>ValueError</strong></a> – If its provider process identifier already exists.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.ProcessLimitReached" title="httk.serve.dsp.state.ProcessLimitReached"><strong>ProcessLimitReached</strong></a> – If the party, or the repository, already
+holds its limit of records.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord">httk.serve.dsp.models.NegotiationRecord</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.get_or_create_transfer_for_consumer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">get_or_create_transfer_for_consumer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">consumer</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">consumer_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">create</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">admit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.get_or_create_transfer_for_consumer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.get_or_create_transfer_for_consumer" title="Link to this definition">¶</a></dt>
+<dd><p>Atomically recover or construct one transfer for a party’s consumer process ID.</p>
+<p>This is the only way a transfer is stored. Recovery is scoped to the
+party: two parties using the same consumer process identifier never see
+each other’s transfer. <code class="docutils literal notranslate"><span class="pre">create</span></code> runs only when no existing process is
+found and is called while the lock is held. It must perform no I/O; this
+lets callers defer ID allocation until an idempotent retry is known to be
+new.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>consumer</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Authenticated party identifier owning the transfer.</p></li>
+<li><p><strong>consumer_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Consumer transfer-process identifier to recover.</p></li>
+<li><p><strong>create</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><em>]</em><em>, </em><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord"><em>httk.serve.dsp.models.TransferRecord</em></a><em>]</em>) – Zero-argument constructor for a new immutable record.</p></li>
+<li><p><strong>admit</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><em>]</em><em>, </em><em>None</em><em>] </em><em>| </em><em>None</em>) – Optional check run under the lock only for a new record,
+once it is known to fit, just before it is stored; any exception it
+raises propagates and nothing is stored. It must be brief and
+perform no I/O.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(record,</span> <span class="pre">True)</span></code> when stored, otherwise the existing record
+and <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#ValueError" title="(in Python v3.15)"><strong>ValueError</strong></a> – If the constructed record conflicts or uses a different
+party or consumer PID.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.ProcessLimitReached" title="httk.serve.dsp.state.ProcessLimitReached"><strong>ProcessLimitReached</strong></a> – If a new record is needed and the party, or
+the repository, already holds its limit of records; an existing
+record is recovered whatever the limits.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.transfer_for_consumer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">transfer_for_consumer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">consumer</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">consumer_pid</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.transfer_for_consumer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.transfer_for_consumer" title="Link to this definition">¶</a></dt>
+<dd><p>Return a party’s transfer identified by its consumer process ID.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>consumer</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Authenticated party identifier owning the transfer.</p></li>
+<li><p><strong>consumer_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Consumer transfer-process identifier.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Current immutable snapshot, or <code class="docutils literal notranslate"><span class="pre">None</span></code> when the party has none.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a> | None</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Return one negotiation snapshot.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to resolve.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Immutable negotiation snapshot.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord">httk.serve.dsp.models.NegotiationRecord</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Return one transfer snapshot.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to resolve.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Immutable transfer snapshot.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.agreement">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">agreement</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">consumer</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">agreement_id</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.agreement"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.agreement" title="Link to this definition">¶</a></dt>
+<dd><p>Return a party’s acknowledged agreement and its negotiation state.</p>
+<p>Agreements are indexed by the party that negotiated them, so another
+party’s agreement is indistinguishable from an unknown one.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>consumer</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Authenticated party identifier the agreement was made with.</p></li>
+<li><p><strong>agreement_id</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Agreement identifier to resolve.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Agreement record paired with its negotiation’s current state, or
+<code class="docutils literal notranslate"><span class="pre">None</span></code> when the party has no such agreement.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.AgreementRecord" title="httk.serve.dsp.models.AgreementRecord">httk.serve.dsp.models.AgreementRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>] | None</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.expired">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">expired</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">now</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.expired"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.expired" title="Link to this definition">¶</a></dt>
+<dd><p>Return the open processes whose consumer can no longer authenticate.</p>
+<p>A process is open when its state is not terminal; one with a callback in
+flight is left out until that callback settles.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a>) – Aware current time; a consumer expiring at or before it has expired.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Provider process identifiers of such negotiations, then of such transfers.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>, …], <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>, …]]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.reserve_expired">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">reserve_expired</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">now</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">admit</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.reserve_expired"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.reserve_expired" title="Link to this definition">¶</a></dt>
+<dd><p>Reserve the termination of the open processes whose consumer can no longer authenticate.</p>
+<p>Of the processes <a class="reference internal" href="#httk.serve.dsp.state.DspState.expired" title="httk.serve.dsp.state.DspState.expired"><code class="xref py py-meth docutils literal notranslate"><span class="pre">expired()</span></code></a> reports, transfers first, each one that
+<code class="docutils literal notranslate"><span class="pre">admit</span></code> accepts is reserved, in one hold of the lock, with a unique
+<code class="docutils literal notranslate"><span class="pre">termination</span></code> token, so that it can make no other transition until
+the reservation settles.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a>) – Aware current time; a consumer expiring at or before it has expired.</p></li>
+<li><p><strong>admit</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>] </em><em>| </em><em>None</em>) – Optional check run under the lock with a process’s party
+just before the process is reserved; a process it refuses is left
+as it is. It must be brief and perform no I/O.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Pre-reservation snapshots and tokens of such negotiations, then of such transfers.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord">httk.serve.dsp.models.NegotiationRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>], …], <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>], …]]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.evict">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">evict</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">record</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.evict"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.evict" title="Link to this definition">¶</a></dt>
+<dd><p>Remove a process and every index entry pointing at it.</p>
+<p>For a negotiation these are its agreement’s entry; for a transfer its
+party’s consumer process identifier entry (its idempotency key) and the
+digests of its current and pending data credentials. The process is
+looked up by its provider process identifier, so any snapshot of it
+will do. Afterwards the process, its agreement and its credentials are
+unknown, as if they had never existed.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>record</strong> (<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord"><em>httk.serve.dsp.models.NegotiationRecord</em></a><em> | </em><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord"><em>httk.serve.dsp.models.TransferRecord</em></a>) – Snapshot of the negotiation or transfer to remove.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether the process existed and was removed.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.evict_expired">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">evict_expired</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">cutoff</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">busy</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.evict_expired"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.evict_expired" title="Link to this definition">¶</a></dt>
+<dd><p>Remove every process, in any state, whose consumer expired at or before <code class="docutils literal notranslate"><span class="pre">cutoff</span></code>, as <a class="reference internal" href="#httk.serve.dsp.state.DspState.evict" title="httk.serve.dsp.state.DspState.evict"><code class="xref py py-meth docutils literal notranslate"><span class="pre">evict()</span></code></a> does.</p>
+<p>Finding and removing the processes take one hold of the lock. A process
+that <code class="docutils literal notranslate"><span class="pre">busy</span></code> reports is kept and returned instead, so that the caller
+can settle what keeps it busy and call again.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>cutoff</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a>) – Aware time.</p></li>
+<li><p><strong>busy</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><a class="reference internal" href="../errors/index.html#httk.serve.dsp.errors.ProcessKind" title="httk.serve.dsp.errors.ProcessKind"><em>httk.serve.dsp.errors.ProcessKind</em></a><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>] </em><em>| </em><em>None</em>) – Optional check, run under the lock with a process’s kind
+and provider process identifier, of whether something outside the
+repository still uses the process. It must be brief and perform no I/O.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Number of processes removed, and the <code class="docutils literal notranslate"><span class="pre">(kind,</span> <span class="pre">providerPid)</span></code>
+keys of the processes kept because they are busy.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#frozenset" title="(in Python v3.15)">frozenset</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../errors/index.html#httk.serve.dsp.errors.ProcessKind" title="httk.serve.dsp.errors.ProcessKind">httk.serve.dsp.errors.ProcessKind</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>]]]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.evict_retained">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">evict_retained</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">now</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">terminal_retention</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">agreement_retention</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">busy</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.evict_retained"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.evict_retained" title="Link to this definition">¶</a></dt>
+<dd><p>Remove the terminal processes that their retention no longer keeps, as <a class="reference internal" href="#httk.serve.dsp.state.DspState.evict" title="httk.serve.dsp.state.DspState.evict"><code class="xref py py-meth docutils literal notranslate"><span class="pre">evict()</span></code></a> does.</p>
+<p>Removed, in one hold of the lock:</p>
+<ul class="simple">
+<li><p>a <code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code> negotiation, and a <code class="docutils literal notranslate"><span class="pre">COMPLETED</span></code> or <code class="docutils literal notranslate"><span class="pre">TERMINATED</span></code>
+transfer, terminal for at least <code class="docutils literal notranslate"><span class="pre">terminal_retention</span></code>;</p></li>
+<li><p>a <code class="docutils literal notranslate"><span class="pre">FINALIZED</span></code> negotiation, with its agreement, once its consumer
+has expired (at or before <code class="docutils literal notranslate"><span class="pre">now</span></code>), or, for a consumer that never
+expires, finalized for at least <code class="docutils literal notranslate"><span class="pre">agreement_retention</span></code>.</p></li>
+</ul>
+<p>A process with a callback reservation, or that <code class="docutils literal notranslate"><span class="pre">busy</span></code> reports, is
+never removed, nor a negotiation whose agreement a transfer that is not
+terminal still uses. A terminal process whose settlement had no time
+to record (<code class="docutils literal notranslate"><span class="pre">terminal_at</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>) gets <code class="docutils literal notranslate"><span class="pre">now</span></code> as its
+<code class="docutils literal notranslate"><span class="pre">terminal_at</span></code> instead, so its retention runs from then.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a>) – Aware current time.</p></li>
+<li><p><strong>terminal_retention</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.timedelta" title="(in Python v3.15)"><em>datetime.timedelta</em></a>) – How long terminated and completed processes are retained.</p></li>
+<li><p><strong>agreement_retention</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.timedelta" title="(in Python v3.15)"><em>datetime.timedelta</em></a>) – How long a finalized negotiation of a
+consumer that never expires is retained.</p></li>
+<li><p><strong>busy</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><a class="reference internal" href="../errors/index.html#httk.serve.dsp.errors.ProcessKind" title="httk.serve.dsp.errors.ProcessKind"><em>httk.serve.dsp.errors.ProcessKind</em></a><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>] </em><em>| </em><em>None</em>) – Optional check, run under the lock with a process’s kind
+and provider process identifier, of whether something outside the
+repository still uses the process. It must be brief and perform no I/O.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Number of processes removed.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.reserve_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">reserve_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">expected_states</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transition</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.reserve_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.reserve_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Reserve an outbound negotiation transition without holding the lock for I/O.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to transition.</p></li>
+<li><p><strong>expected_states</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#frozenset" title="(in Python v3.15)"><em>frozenset</em></a><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em>) – States from which the transition is valid.</p></li>
+<li><p><strong>transition</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Descriptive local transition name.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Pre-transition snapshot and unique reservation token.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected" title="httk.serve.dsp.state.TransitionRejected"><strong>TransitionRejected</strong></a> – If another callback is pending or the state is invalid.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord">httk.serve.dsp.models.NegotiationRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.reserve_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">reserve_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">expected_states</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transition</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">data_credential_sha256</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.reserve_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.reserve_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Reserve an outbound transfer transition without holding the lock for I/O.</p>
+<p>This is the only place a data credential is recorded.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to transition.</p></li>
+<li><p><strong>expected_states</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#frozenset" title="(in Python v3.15)"><em>frozenset</em></a><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em>) – States from which the transition is valid.</p></li>
+<li><p><strong>transition</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Descriptive local transition name.</p></li>
+<li><p><strong>data_credential_sha256</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> | </em><em>None</em>) – Digest of a data credential this
+transition carries, bound to this reservation as the pending
+credential. The transfer’s previous credential keeps resolving
+until <a class="reference internal" href="#httk.serve.dsp.state.DspState.commit_transfer" title="httk.serve.dsp.state.DspState.commit_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">commit_transfer()</span></code></a> replaces it; <a class="reference internal" href="#httk.serve.dsp.state.DspState.fail_transfer" title="httk.serve.dsp.state.DspState.fail_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">fail_transfer()</span></code></a>
+and <a class="reference internal" href="#httk.serve.dsp.state.DspState.release_transfer" title="httk.serve.dsp.state.DspState.release_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">release_transfer()</span></code></a> drop the pending one instead.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Pre-transition snapshot and unique reservation token.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected" title="httk.serve.dsp.state.TransitionRejected"><strong>TransitionRejected</strong></a> – If another callback is pending or the state is invalid.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.data_credential_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">data_credential_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">data_credential_sha256</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.data_credential_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.data_credential_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Return the transfer one of whose data credentials has this digest.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>data_credential_sha256</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – SHA-256 hex digest of a presented credential.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Snapshot of that transfer, paired with whether the digest is
+that of the credential of a start still being delivered rather than
+the acknowledged one; <code class="docutils literal notranslate"><span class="pre">None</span></code> when no credential has it.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a>] | None</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.release_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">release_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.release_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.release_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>End an outbound transfer reservation that changes nothing, as if it was never made.</p>
+<p>For a callback that is not a transition (a repeated start): the state and
+delivery health are kept, and a pending data credential is dropped.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_transfer" title="httk.serve.dsp.state.DspState.reserve_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_transfer()</span></code></a>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was released.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.release_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">release_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.release_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.release_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>End an outbound negotiation reservation that changes nothing, as if it was never made.</p>
+<p>For a callback that was never attempted: the state and delivery health are kept.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_negotiation" title="httk.serve.dsp.state.DspState.reserve_negotiation"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_negotiation()</span></code></a>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was released.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.commit_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">commit_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">agreement</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.commit_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.commit_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Commit an acknowledged negotiation callback when its token still matches.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_negotiation" title="httk.serve.dsp.state.DspState.reserve_negotiation"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_negotiation()</span></code></a>.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Newly acknowledged DSP state.</p></li>
+<li><p><strong>agreement</strong> (<a class="reference internal" href="../models/index.html#httk.serve.dsp.models.AgreementRecord" title="httk.serve.dsp.models.AgreementRecord"><em>httk.serve.dsp.models.AgreementRecord</em></a><em> | </em><em>None</em>) – Agreement to store, if an agreement was acknowledged.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was committed.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.commit_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">commit_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.commit_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.commit_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Commit an acknowledged transfer callback when its token still matches.</p>
+<p>A data credential the callback carried replaces the transfer’s previous one.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_transfer" title="httk.serve.dsp.state.DspState.reserve_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_transfer()</span></code></a>.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Newly acknowledged DSP state.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was committed.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.fail_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">fail_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">detail</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">retries</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.fail_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.fail_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Record an unacknowledged negotiation callback failure.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_negotiation" title="httk.serve.dsp.state.DspState.reserve_negotiation"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_negotiation()</span></code></a>.</p></li>
+<li><p><strong>detail</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Safe callback failure detail.</p></li>
+<li><p><strong>retries</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Delivery attempts used for the failed callback.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> | </em><em>None</em>) – State to enter regardless, for a transition the provider
+makes without the peer’s acknowledgement; by default the state is kept.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was updated.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.fail_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">fail_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">token</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">detail</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">retries</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.fail_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.fail_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Record an unacknowledged transfer callback failure.</p>
+<p>A data credential the callback carried is dropped.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to update.</p></li>
+<li><p><strong>token</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Reservation token returned by <a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_transfer" title="httk.serve.dsp.state.DspState.reserve_transfer"><code class="xref py py-meth docutils literal notranslate"><span class="pre">reserve_transfer()</span></code></a>.</p></li>
+<li><p><strong>detail</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Safe callback failure detail.</p></li>
+<li><p><strong>retries</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Delivery attempts used for the failed callback.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> | </em><em>None</em>) – State to enter regardless, for a transition the provider
+makes without the peer’s acknowledgement; by default the state is kept.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Whether this reservation was still current and was updated.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.receive_negotiation">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">receive_negotiation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">expected_states</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">check</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.receive_negotiation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.receive_negotiation" title="Link to this definition">¶</a></dt>
+<dd><p>Commit an inbound negotiation transition atomically.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider process identifier to update.</p></li>
+<li><p><strong>expected_states</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#frozenset" title="(in Python v3.15)"><em>frozenset</em></a><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em>) – States from which the inbound transition is valid.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Newly received DSP state.</p></li>
+<li><p><strong>check</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord"><em>httk.serve.dsp.models.NegotiationRecord</em></a><em>]</em><em>, </em><em>None</em><em>] </em><em>| </em><em>None</em>) – Optional validation of the current snapshot, run under the
+lock after the transition is known to be valid; any exception it raises
+propagates and leaves the process unchanged. It blocks every other
+state operation while it runs, so it must be brief.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Updated immutable process snapshot.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected" title="httk.serve.dsp.state.TransitionRejected"><strong>TransitionRejected</strong></a> – If another callback is pending or the state is invalid.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.NegotiationRecord" title="httk.serve.dsp.models.NegotiationRecord">httk.serve.dsp.models.NegotiationRecord</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="httk.serve.dsp.state.DspState.receive_transfer">
+<span class="property"><span class="k"><span class="pre">async</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">receive_transfer</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">provider_pid</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">expected_states</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">state</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">check</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">now</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../../../../../../_modules/httk/serve/dsp/state.html#DspState.receive_transfer"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#httk.serve.dsp.state.DspState.receive_transfer" title="Link to this definition">¶</a></dt>
+<dd><p>Commit an inbound transfer transition atomically.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider_pid</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Provider transfer-process identifier to update.</p></li>
+<li><p><strong>expected_states</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#frozenset" title="(in Python v3.15)"><em>frozenset</em></a><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>]</em>) – States from which the inbound transition is valid.</p></li>
+<li><p><strong>state</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Newly received DSP state.</p></li>
+<li><p><strong>check</strong> (<a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Callable" title="(in Python v3.15)"><em>collections.abc.Callable</em></a><em>[</em><em>[</em><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord"><em>httk.serve.dsp.models.TransferRecord</em></a><em>]</em><em>, </em><em>None</em><em>] </em><em>| </em><em>None</em>) – Optional validation of the current snapshot, run under the
+lock after the transition is known to be valid; any exception it raises
+propagates and leaves the process unchanged. It blocks every other
+state operation while it runs, so it must be brief.</p></li>
+<li><p><strong>now</strong> (<a class="reference external" href="https://docs.python.org/3/library/datetime.html#datetime.datetime" title="(in Python v3.15)"><em>datetime.datetime</em></a><em> | </em><em>None</em>) – Aware time of the settlement, recorded as <code class="docutils literal notranslate"><span class="pre">terminal_at</span></code>
+when the process enters a terminal state; <code class="docutils literal notranslate"><span class="pre">None</span></code> leaves it unset.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Updated immutable process snapshot.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If no such process exists.</p></li>
+<li><p><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected" title="httk.serve.dsp.state.TransitionRejected"><strong>TransitionRejected</strong></a> – If another callback is pending or the state is invalid.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference internal" href="../models/index.html#httk.serve.dsp.models.TransferRecord" title="httk.serve.dsp.models.TransferRecord">httk.serve.dsp.models.TransferRecord</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="../validation/index.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">httk.serve.dsp.validation</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="../serializers/index.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">httk.serve.dsp.serializers</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, The httk-serve AUTHORS
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">httk.serve.dsp.state</a><ul>
+<li><a class="reference internal" href="#exceptions">Exceptions</a></li>
+<li><a class="reference internal" href="#classes">Classes</a></li>
+<li><a class="reference internal" href="#module-contents">Module Contents</a><ul>
+<li><a class="reference internal" href="#httk.serve.dsp.state.TransitionRejected"><code class="docutils literal notranslate"><span class="pre">TransitionRejected</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.ProcessLimitReached"><code class="docutils literal notranslate"><span class="pre">ProcessLimitReached</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState"><code class="docutils literal notranslate"><span class="pre">DspState</span></code></a><ul>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.create_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.create_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.get_or_create_transfer_for_consumer"><code class="docutils literal notranslate"><span class="pre">DspState.get_or_create_transfer_for_consumer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.transfer_for_consumer"><code class="docutils literal notranslate"><span class="pre">DspState.transfer_for_consumer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.transfer"><code class="docutils literal notranslate"><span class="pre">DspState.transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.agreement"><code class="docutils literal notranslate"><span class="pre">DspState.agreement()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.expired"><code class="docutils literal notranslate"><span class="pre">DspState.expired()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_expired"><code class="docutils literal notranslate"><span class="pre">DspState.reserve_expired()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.evict"><code class="docutils literal notranslate"><span class="pre">DspState.evict()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.evict_expired"><code class="docutils literal notranslate"><span class="pre">DspState.evict_expired()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.evict_retained"><code class="docutils literal notranslate"><span class="pre">DspState.evict_retained()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.reserve_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.reserve_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.reserve_transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.data_credential_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.data_credential_transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.release_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.release_transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.release_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.release_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.commit_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.commit_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.commit_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.commit_transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.fail_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.fail_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.fail_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.fail_transfer()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.receive_negotiation"><code class="docutils literal notranslate"><span class="pre">DspState.receive_negotiation()</span></code></a></li>
+<li><a class="reference internal" href="#httk.serve.dsp.state.DspState.receive_transfer"><code class="docutils literal notranslate"><span class="pre">DspState.receive_transfer()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../../../../../_static/documentation_options.js?v=952df46a"></script>
+    <script src="../../../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../../../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../../../../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../../../../../_static/selector.js?v=d8e9b3ce"></script>
+    <script>window.HTTK_DOCS_VERSIONING = {"channel":"dev","version":"dev:develop","versionPathDepth":2};</script>
+    </body>
+</html>

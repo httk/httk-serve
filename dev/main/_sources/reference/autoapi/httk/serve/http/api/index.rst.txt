@@ -1,0 +1,105 @@
+httk.serve.http.api
+===================
+
+.. py:module:: httk.serve.http.api
+
+.. autoapi-nested-parse::
+
+   Provide lightweight HTTP applications independent of website sources.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.api.JsonDocument
+   httk.serve.http.api.JsonDocumentFactory
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.http.api.json_get_app
+   httk.serve.http.api.jsonld_get_app
+   httk.serve.http.api.create_file_map_app
+
+
+Module Contents
+---------------
+
+.. py:type:: JsonDocument
+   :canonical: Mapping[str, object]
+
+
+.. py:type:: JsonDocumentFactory
+   :canonical: Callable[[], JsonDocument | Awaitable[JsonDocument]]
+
+
+.. py:function:: json_get_app(document, *, path = '/', media_type = 'application/json', profile = None, cache_control = 'public, max-age=60', cors_allow_origin = '*', debug = False)
+
+   Create a lightweight application serving one live JSON document.
+
+   Every response header is built from these settings and the served
+   document, never from the request. Requests that reach no route get
+   Starlette's plain-text ``404``/``405``, an unacceptable ``Accept`` the
+   fixed plain-text ``406``, trailing-slash variants of the route are not
+   redirected, and a decoded path holding a C0 control character or DEL
+   answers the plain ``404`` before routing.
+
+   :param document: JSON mapping or live zero-argument document factory.
+   :param path: Canonical root-relative route, normally ``/`` for mounting.
+   :param media_type: JSON response media type, including optional parameters.
+   :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
+   :param cache_control: Optional ``Cache-Control`` response value.
+   :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared JSON resource.
+   :raises TypeError: If ``document`` is neither a mapping nor a callable.
+   :raises ValueError: If ``path`` is not canonical, ``media_type`` is not a
+       JSON media type, or a header setting is not a valid single-line
+       visible-ASCII header value (``profile`` also without spaces, ``<``,
+       ``>`` or ``"``).
+
+
+.. py:function:: jsonld_get_app(document, *, path = '/', media_type = 'application/ld+json', profile = None, cache_control = 'public, max-age=60', cors_allow_origin = '*', debug = False)
+
+   Create a lightweight application serving one live JSON-LD document.
+
+   :param document: JSON-LD mapping or live zero-argument document factory.
+   :param path: Canonical root-relative route, normally ``/`` for mounting.
+   :param media_type: JSON-LD response media type, including optional parameters.
+   :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
+   :param cache_control: Optional ``Cache-Control`` response value.
+   :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared JSON-LD resource.
+   :raises ValueError: If ``media_type`` is not ``application/ld+json`` or
+       :func:`json_get_app` rejects a setting.
+
+
+.. py:function:: create_file_map_app(files, *, debug = False)
+
+   Create an application exposing only explicitly mapped files.
+
+   A request for any other path, or for a mapped file that no longer exists,
+   gets the plain-text ``404``; a method other than ``GET`` the plain ``405``.
+   Trailing-slash variants are not redirected, and a decoded path holding a
+   C0 control character or DEL answers the plain ``404`` before routing.
+
+   :param files: Root-relative URL paths mapped to filesystem paths.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared files.
+   :raises TypeError: If ``files`` is not a mapping or a value is not a path.
+   :raises ValueError: If a URL path is not canonical or is repeated.
+
+

@@ -1,0 +1,140 @@
+httk.serve.dsp.api
+==================
+
+.. py:module:: httk.serve.dsp.api
+
+.. autoapi-nested-parse::
+
+   Adapt the bundled DSP OpenAPI contract through the public OpenAPI adapter.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.api.DCAT_MEDIA_TYPE
+   httk.serve.dsp.api.DCAT_PROFILE
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.dsp.api.create_dsp_app
+
+
+Module Contents
+---------------
+
+.. py:data:: DCAT_MEDIA_TYPE
+   :value: 'application/ld+json; profile="https://semiceu.github.io/DCAT-AP/releases/3.0.1/"'
+
+
+   Full media type of the built-in alternate catalogue representation.
+
+.. py:data:: DCAT_PROFILE
+   :value: 'https://semiceu.github.io/DCAT-AP/releases/3.0.1/'
+
+
+   DCAT-AP profile parameter used by the built-in alternate representation.
+
+.. py:function:: create_dsp_app(provider, *, debug = False, endpoints = None)
+
+   Create a mountable serving application for one DSP provider.
+
+   Routes, methods, body schemas, status codes, and media types are loaded from
+   the packaged OpenAPI 3.1 contract. Request and response validation resolves
+   only the packaged offline schema registry. Version discovery and the
+   catalogue need no authorization. Catalogue requests are answered page by
+   page as :meth:`~httk.serve.dsp.provider.DspProvider.catalogue` describes,
+   taking the page reference from the ``page`` and ``snapshot`` query
+   parameters; a malformed, out-of-range or stale reference answers the DSP
+   ``404`` error document.
+
+   For a catalogue-only provider (no authenticator), every negotiation and
+   transfer path answers the DSP ``404`` error document without any lookup.
+   Otherwise negotiation and transfer requests are authenticated first, by the
+   provider's authenticator from the request's single ``Authorization`` field
+   line, and bound to that party's processes and agreements. A request that
+   authenticates no party (missing, duplicated, unrecognised, malformed or
+   expired authorization) gets the authenticator's RFC 6750 answer: ``401``,
+   or ``400`` for a malformed request, with a ``WWW-Authenticate`` challenge
+   and a DSP error document that depends only on the authorization and the
+   route. For an authenticated party, a process or agreement of another party
+   and an unknown one receive the same ``404`` document (DSP: "If the client
+   is not authorized, the Consumer or Provider MUST return an HTTP 404 (Not
+   Found) response"). The authorization, and for a path addressing a provider
+   process also that process's ownership, are checked before the method or
+   body is examined. The ``agreementId`` of a transfer request is resolved for
+   the party after the body passes schema validation, which depends only on
+   the body, and before any other check. Every negotiation and transfer
+   response carries ``Cache-Control: no-store``. A malformed answer from the
+   authenticator is an internal error, including a party identifier that is
+   not 1 to 4096 visible ASCII characters, a fixed bound independent of the
+   ``identifier_length`` limit, which is logged.
+
+   No response carries a value taken from the request. Error reasons are fixed
+   server text, and a negotiation or transfer error document carries in
+   ``providerPid`` and ``consumerPid`` only the identifiers stored on the
+   authenticated party's own process that the path addresses; otherwise both
+   are ``""``. The single exception is protocol-required: a party's own
+   ``consumerPid``, which it chose, appears in the documents of its own processes.
+
+   The request body is bounded by the ``request_body_bytes`` and
+   ``json_depth`` of :attr:`~httk.serve.dsp.provider.DspProvider.limits`: a
+   larger body answers ``413`` and a deeper one ``400``. A request that the
+   provider's process or pending-callback limits refuse answers ``429`` with
+   ``Retry-After: 30`` (see
+   :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`); the
+   automatic callbacks of a response that fails or is never sent are not
+   scheduled, and their admission is given back.
+
+   In provider mode, while the application runs, its lifespan runs
+   :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates
+   the open processes of parties whose authentication has expired. Shutdown
+   stops the application's sweep and cancels the provider's pending automatic
+   callbacks, including those started through another running application of
+   the same provider. The provider counts its running applications: only when
+   the last of them shuts down is the callback poster the provider built for
+   itself, if any, closed and replaced with a fresh one, so a delivery in
+   flight through another application keeps its poster. Two applications
+   created for one provider run two sweeps, which is harmless.
+
+   A request that reaches no operation answers with the ``application/json``
+   DSP error document of its path's area: an unrouted path, including any
+   trailing-slash variant of a route (no redirects), with ``404``; a method
+   the route does not serve with ``405`` and a sorted ``Allow`` (``POST`` on
+   the two creation paths); and an unexpected failure anywhere in the
+   application, including the authentication gate, with a ``500`` that
+   reveals no detail, unless ``debug`` is set. The exception is then re-raised
+   to the server, which logs it. Under the negotiation and transfer areas
+   these are the uniform not-found document and documents whose process
+   identifiers are empty, except that a ``405`` for a process the party owns
+   carries that process's stored identifiers, with ``Cache-Control:
+   no-store``. A decoded path
+   containing a C0 control character or DEL answers the ``404`` before
+   routing, authentication or ``endpoints``.
+
+   Each ``endpoints`` entry serves its application at exactly the path
+   ``/<key>`` below the DSP root, ahead of authentication and DSP routing; any
+   other path, such as ``/<key>/``, is DSP's. The anonymous-session protocol of
+   :mod:`httk.serve.http.sessions` places its token endpoint at
+   ``POST <DSP root>/session``, so a provider authenticating with
+   :class:`~httk.serve.http.AnonymousSessions` serves it with
+   ``endpoints={"session": create_anonymous_session_app(sessions)}``.
+
+   :param provider: In-memory provider whose business operations are exposed.
+   :param debug: Whether Starlette debug responses replace the JSON ``500`` for unexpected failures.
+   :param endpoints: Applications to serve at single route-relative path
+       segments below the DSP root, keyed by segment.
+   :return: Mountable serving application with the provider on ``app.state``.
+   :raises TypeError: If ``provider`` is not a :class:`DspProvider`, or
+       ``endpoints`` is not a mapping of serving applications.
+   :raises ValueError: If an ``endpoints`` key is not a single path segment,
+       is ``.well-known`` or the DSP version, or contains a control character.
+   :raises RuntimeError: If the packaged contract uses an unsupported construct.
+
+

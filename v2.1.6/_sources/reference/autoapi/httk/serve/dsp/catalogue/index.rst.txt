@@ -1,0 +1,196 @@
+httk.serve.dsp.catalogue
+========================
+
+.. py:module:: httk.serve.dsp.catalogue
+
+.. autoapi-nested-parse::
+
+   Public catalogue-policy seam and the built-in DSP minimal policy.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.catalogue.DCAT_PROFILE
+   httk.serve.dsp.catalogue.DCAT_MEDIA_TYPE
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.catalogue.DspCatalogueRepresentation
+   httk.serve.dsp.catalogue.DspCataloguePolicy
+   httk.serve.dsp.catalogue.MinimalDspCataloguePolicy
+
+
+Module Contents
+---------------
+
+.. py:data:: DCAT_PROFILE
+   :value: 'https://semiceu.github.io/DCAT-AP/releases/3.0.1/'
+
+
+   DCAT-AP profile parameter used by the built-in alternate representation.
+
+.. py:data:: DCAT_MEDIA_TYPE
+   :value: 'application/ld+json; profile="https://semiceu.github.io/DCAT-AP/releases/3.0.1/"'
+
+
+   Full media type of the built-in alternate catalogue representation.
+
+.. py:class:: DspCatalogueRepresentation
+
+   Describe one selected HTTP representation of a catalogue response.
+
+   :param media_type: Exact response media type declared by the DSP OpenAPI contract.
+   :param alternate: Whether the policy should render its alternate catalogue projection.
+   :param headers: Additional response headers as immutable name-value pairs.
+
+
+   .. py:attribute:: media_type
+      :type:  str
+
+
+   .. py:attribute:: alternate
+      :type:  bool
+      :value: False
+
+
+
+   .. py:attribute:: headers
+      :type:  tuple[tuple[str, str], ...]
+      :value: ()
+
+
+
+.. py:class:: DspCataloguePolicy
+
+   Bases: :py:obj:`Protocol`
+
+
+   Define the replaceable publication-profile part of a DSP provider.
+
+   Implementations own catalogue snapshot requirements, catalogue and dataset
+   serialization, offer serialization, filter policy, and selection of an
+   optional alternate catalogue representation. The provider continues to own
+   live publication retrieval and all DSP negotiation and transfer mechanics.
+
+
+   .. py:method:: build_profile(config, publications, *, dsp_conformant)
+
+      Build and validate one immutable live catalogue snapshot.
+
+      ``dsp_conformant`` is true when the provider serves identity-bound
+      negotiation and transfer, so that its access service may claim the DSP
+      specification; a catalogue-only provider passes false.
+
+
+
+   .. py:method:: validate_catalogue_request(config, message)
+
+      Validate profile-specific catalogue request constraints.
+
+
+
+   .. py:method:: select_catalogue_representation(config, accept)
+
+      Select the catalogue HTTP representation for an Accept field.
+
+
+
+   .. py:method:: serialize_catalogue(profile, *, alternate)
+
+      Serialize one catalogue snapshot in the selected projection.
+
+      With :attr:`~httk.serve.dsp.config.DspProviderConfig.page_size` set, the
+      provider pages the document's top-level ``dataset`` array, which must
+      then hold the datasets in the same order in every projection.
+
+
+
+   .. py:method:: serialize_dataset(profile)
+
+      Serialize one dataset root response.
+
+
+
+   .. py:method:: serialize_offer(offer, *, include_target)
+
+      Serialize an offer consistently for catalogues and negotiations.
+
+
+
+.. py:class:: MinimalDspCataloguePolicy
+
+   Implement the built-in stable DSP minimal catalogue profile.
+
+
+   .. py:method:: build_profile(config, publications, *, dsp_conformant)
+
+      Build and cross-validate the built-in immutable snapshot.
+
+      The access service conforms to ``config.dsp_profile``, and also to
+      :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION` when
+      ``dsp_conformant`` is true. It serves every catalogue dataset that is
+      not held at another connector; a catalogue that lists only held
+      datasets is an index, whose own service serves none.
+
+      A publication whose ``access_service_id`` is ``config.service_id`` is
+      protected: its distribution has no download URL, and its access URL is
+      where the provider's own data plane serves it. Only a
+      ``dsp_conformant`` provider, which issues the transfer credentials, can
+      publish one, and its media type must be an IANA media-type IRI so that
+      the data plane can answer with it.
+
+      A publication with any other ``access_service_id`` is held at another
+      connector. That identifier must name a published catalogue service
+      that conforms to one of
+      :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATIONS` and lists the
+      dataset in explicit ``serves_dataset_ids``, and the publication's access
+      URL must be that service's endpoint URL, which must not be this
+      provider's own connector root or lie below it. The distribution embeds that
+      service as its access service and has no download URL; this provider
+      refuses offers, and so transfers, for the dataset.
+
+      A catalogue service published without explicit ``serves_dataset_ids``
+      serves only the directly downloadable datasets. A service qualifying
+      for ``dcat_ap_content_negotiation`` must serve every catalogue dataset,
+      so it lists any protected or held dataset explicitly.
+
+
+
+   .. py:method:: validate_catalogue_request(config, message)
+
+      Reject catalogue filtering in the built-in minimal profile.
+
+
+
+   .. py:method:: select_catalogue_representation(config, accept)
+
+      Apply the built-in exact alternate-representation negotiation rule.
+
+
+
+   .. py:method:: serialize_catalogue(profile, *, alternate)
+
+      Serialize the built-in DSP or context-substituted catalogue.
+
+
+
+   .. py:method:: serialize_dataset(profile)
+
+      Serialize one built-in DSP dataset document.
+
+
+
+   .. py:method:: serialize_offer(offer, *, include_target)
+
+      Serialize one built-in unconditional-use offer.
+
+
+
