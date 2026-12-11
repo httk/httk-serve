@@ -52,6 +52,7 @@ from httk.serve.optimade.endpoints.partial_data import generate_partial_data_rep
 from httk.serve.optimade.engine._filter_errors import framed_property_error, unrecognized_filter_property
 from httk.serve.optimade.engine.processing import _reject_hidden_filter_properties
 from httk.serve.optimade.model.request import ValidatedParameters, ValidatedRequest
+from httk.serve.optimade.runtime import asgi as optimade_asgi
 from httk.serve.optimade.runtime.asgi import _json_format
 from httk.serve.web.cli import _content_routes
 from httk.serve.web.engine.site_engine import SiteEngine
@@ -491,7 +492,7 @@ def test_optimade_rejects_multiple_host_headers_even_when_wildcard_allowed() -> 
     assert b"evil.example" not in body
 
 
-def test_optimade_non_finite_provider_value_answers_a_json_api_500() -> None:
+def test_optimade_non_finite_provider_value_answers_a_json_api_500(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Row:
         sid = "nan-1"
 
@@ -513,24 +514,42 @@ def test_optimade_non_finite_provider_value_answers_a_json_api_500() -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.json()["errors"][0]["detail"] == "The response could not be serialized."
 
-    # Nesting too deep for the encoder, and metadata that the error document itself
-    # cannot carry, still answer a fixed JSON:API 500.
-    deep: list[object] = []
-    for _ in range(100_000):
-        deep = [deep]
-    deep_adapter = BackendAdapter(
+    # A circular value, and metadata that the error document itself cannot carry,
+    # still answer a fixed JSON:API 500.
+    circular: list[object] = []
+    circular.append(circular)
+    circular_adapter = BackendAdapter(
         store=FakeStore(rows_by_target={"t": [_Row()]}),
-        sources={"structures": (EntrySource(target="t", fields={**fields, "elements": lambda _row: deep}),)},
+        sources={"structures": (EntrySource(target="t", fields={**fields, "elements": lambda _row: circular}),)},
         schema=schema,
     )
     bad_meta = OptimadeConfig(implementation={"version": math.nan})
-    for served, config in ((deep_adapter, OptimadeConfig()), (adapter, bad_meta)):
-        app = create_asgi_app(served, config, baseurl="http://testserver/")
-        with TestClient(app, base_url="http://testserver") as client:
-            response = client.get("/structures/nan-1", params={"response_fields": "elements"})
-        assert response.status_code == 500
-        assert response.headers["x-content-type-options"] == "nosniff"
-        assert response.json()["errors"][0]["detail"] == "The response could not be serialized."
+    cases = [(circular_adapter, OptimadeConfig()), (adapter, bad_meta)]
+    for served, config in cases:
+        _assert_serialization_500(served, config)
+
+    # Encoder recursion failures too. Deep nesting raises RecursionError on Python
+    # 3.12-3.13 but not on 3.14, whose stack-based limit lets json.dumps produce an
+    # indented document quadratic in the depth; so the failure is injected.
+    original = optimade_asgi._json_format
+
+    def recursing(response: object) -> str:
+        if isinstance(response, dict) and "data" in response:
+            raise RecursionError("maximum recursion depth exceeded")
+        return original(response)
+
+    monkeypatch.setattr(optimade_asgi, "_json_format", recursing)
+    _assert_serialization_500(adapter, OptimadeConfig())
+
+
+def _assert_serialization_500(adapter: BackendAdapter, config: OptimadeConfig) -> None:
+    with TestClient(
+        create_asgi_app(adapter, config, baseurl="http://testserver/"), base_url="http://testserver"
+    ) as client:
+        response = client.get("/structures/nan-1", params={"response_fields": "elements"})
+    assert response.status_code == 500
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.json()["errors"][0]["detail"] == "The response could not be serialized."
 
 
 def test_optimade_config_nan_and_partial_data_defenses() -> None:
