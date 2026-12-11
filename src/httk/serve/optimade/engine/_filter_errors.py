@@ -7,6 +7,7 @@ filter; a property-name refusal names the property, single-quoted, in a
 sentence stating that the name comes from the request.
 """
 
+import re
 import unicodedata
 from collections.abc import Iterator
 from typing import Any
@@ -31,6 +32,7 @@ _ELLIPSIS = "\u2026"  # HORIZONTAL ELLIPSIS
 _ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
 # A filter property name is named in a refusal only up to this length.
 _NAME_LENGTH_MAX = 128
+_PROPERTY_NAME_RE = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*\Z")
 
 # Fixed reasons for the parser's closed ``ParserSyntaxError.info`` vocabulary.
 _SYNTAX_REASONS = {
@@ -71,7 +73,14 @@ def _error_offset(filter_string: str, line: object, pos: object) -> int | None:
     characters within a line from 1; line 0 or position 0 means it could not
     place the error.
     """
-    if not isinstance(line, int) or not isinstance(pos, int) or line < 1 or pos < 1:
+    if (
+        isinstance(line, bool)
+        or isinstance(pos, bool)
+        or not isinstance(line, int)
+        or not isinstance(pos, int)
+        or line < 1
+        or pos < 1
+    ):
         return None
     lines = filter_string.splitlines(True)
     if line > len(lines) or pos > len(lines[line - 1]):
@@ -147,7 +156,7 @@ def framed_property_error(sentence: str, name: str | None) -> OptimadeError:
     :param name: The property name, or ``None`` when it cannot be named.
     :return: The error to answer with.
     """
-    if name is None or len(name) > _NAME_LENGTH_MAX:
+    if not isinstance(name, str) or len(name) > _NAME_LENGTH_MAX or _PROPERTY_NAME_RE.fullmatch(name) is None:
         return OptimadeError(sentence + ".", 400, "Bad request", source=_FILTER_SOURCE)
     return OptimadeError(f"{sentence}: '{name}'.", 400, "Bad request", source=_FILTER_SOURCE)
 
@@ -169,26 +178,24 @@ def unrecognized_filter_property(node: FilterAst, endpoint: str, schema: ServedS
     :return: The unrecognized property name, or ``None``.
     """
     candidates: set[str] = set()
-
-    def walk(item: object) -> None:
+    stack: list[object] = [node]
+    while stack:
+        item = stack.pop()
         if not isinstance(item, tuple) or not item:
-            return
+            continue
         if item[0] == "Identifier":
             names = item[1:]
             if not names or not all(isinstance(name, str) for name in names) or names[0] == _RELATIONSHIPS_ROOT:
-                return
+                continue
             entry = endpoint
             if len(names) > 1 and names[0] in schema.all_entries:
                 entry, names = names[0], names[1:]
             key = ".".join(names)
             if key in schema.properties_by_entry.get(entry, ()):
-                return
+                continue
             if key.startswith("_") and not key.startswith(schema.recognized_prefixes):
-                return
+                continue
             candidates.add(key)
-            return
-        for child in item:
-            walk(child)
-
-    walk(node)
+            continue
+        stack.extend(reversed(item[1:]))
     return candidates.pop() if len(candidates) == 1 else None

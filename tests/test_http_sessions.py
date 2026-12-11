@@ -309,7 +309,7 @@ def test_session_app_guards_control_chars_and_non_utf8_query(composed: bool) -> 
         body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")  # type: ignore[misc]
         return int(start["status"]), headers, json.loads(body)  # type: ignore[arg-type]
 
-    for bad_path in ("/a\x00b", "/a\rb", "/a\x7fb"):
+    for bad_path in ("/a\x00b", "/a\nb", "/a\rb", "/a\x7fb"):
         status, headers, payload = asyncio.run(raw_post(bad_path))
         assert (status, payload) == (404, {"error": "not_found"})
         assert headers["cache-control"] == "no-store"

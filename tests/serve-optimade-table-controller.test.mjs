@@ -524,3 +524,26 @@ test("an OPTIMADE error without an excerpt, or not a 400, shows only the fixed m
     assert.deepEqual(cell.children ?? [], []);
   }
 });
+
+test("summary pills and filterPillHref ignore Object.prototype keys in summary.fields", () => {
+  const doc = stubDocument();
+  const el = stubElement();
+  const clauses = [
+    { property: "constructor", op: "=", values: [{ type: "number", value: 1 }] },
+    { property: "toString", op: "=", values: [{ type: "string", value: "ok" }] },
+  ];
+  const sort = [{ property: "constructor", descending: false }];
+  renderSummary(
+    el,
+    doc,
+    { noun: "entries", fields: { nsites: { label: "Sites" } } },
+    { filter: clauses, sort },
+    true,
+    { dataReturned: 1, dataAvailable: 1 },
+    { filterQuery: "filter", sortQuery: "sort", search: "?filter=x&sort=constructor" },
+  );
+  assert.equal(flatten(el.children[2]).startsWith("constructor 1"), true);
+  assert.equal(flatten(el.children[3]).startsWith('toString "ok"'), true);
+  assert.equal(flatten(el.children[4]).startsWith("Sorted by constructor ↑"), true);
+  assert.equal(filterPillHref(clauses, 0, {}, "filter", "?keep=1"), "?keep=1&filter=toString+%3D+%22ok%22");
+});

@@ -108,6 +108,11 @@ class _DataPlane:
         if not stat.S_ISREG(stat_result.st_mode):
             _LOGGER.error("a protected dataset's file is not a regular file")
             return _error(500, "server_error", "internal error")
+        try:
+            await asyncio.to_thread(lambda: entry[1].open("rb").close())
+        except OSError:
+            _LOGGER.exception("a protected dataset's file cannot be opened")
+            return _error(500, "server_error", "internal error")
         # Limitation: whole files only, no Range support; large files would need it.
         response = FileResponse(entry[1], headers={**_NO_STORE, "Content-Type": media_type}, stat_result=stat_result)
         del response.headers["accept-ranges"]

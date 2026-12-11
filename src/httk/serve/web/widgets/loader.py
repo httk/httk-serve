@@ -31,9 +31,14 @@ class SiteWidgetLoader:
         """
         if not self.widgets_dir.exists():
             return []
+        resolved_root = self.widgets_dir.resolve(strict=False)
         items: list[tuple[str, str]] = []
         for path in sorted(self.widgets_dir.glob("*.py")):
-            if path.name == "__init__.py":
+            if path.name == "__init__.py" or not path.is_file():
+                continue
+            try:
+                path.resolve(strict=False).relative_to(resolved_root)
+            except ValueError:
                 continue
             if self._valid_name(path.stem):
                 items.append((f"site.{path.stem}", str(path)))

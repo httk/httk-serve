@@ -10,7 +10,7 @@ import uvicorn
 from httk.serve.http import ServeApp
 
 from .api import create_asgi_app, serve
-from .engine.discovery import DEFAULT_CONTENT_EXTENSIONS
+from .engine.discovery import DEFAULT_CONTENT_EXTENSIONS, _is_within
 from .engine.site_engine import SiteEngine
 from .model.config import SiteConfig
 from .model.errors import WebError
@@ -116,7 +116,9 @@ def _content_routes(content_dir: Path) -> list[str]:
     for path in sorted(content_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in DEFAULT_CONTENT_EXTENSIONS:
             continue
-        routes.append(str(path.relative_to(content_dir).with_suffix("")).replace("\\", "/"))
+        if not _is_within(path, content_dir):
+            continue
+        routes.append(path.relative_to(content_dir).with_suffix("").as_posix())
     return routes
 
 

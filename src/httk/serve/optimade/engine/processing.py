@@ -172,30 +172,32 @@ def _reject_hidden_filter_properties(node: FilterAst, endpoint: str, schema: Ser
     :param schema: Served schema whose per-property ``queryable`` flags apply.
     :raises httk.serve.optimade.model.errors.OptimadeError: If the filter names a hidden or non-queryable property.
     """
-    if not isinstance(node, tuple) or not node:
-        return
-    if node[0] == 'Identifier':
-        # A dotted identifier is a depth-1 relationship filter only when its head
-        # names a served entry type; validate the trailing property against that
-        # type. Every other identifier is a property of the current endpoint: its
-        # head is validated here, so a nested name (which the translator resolves
-        # as a dictionary member or rejects) cannot smuggle a hidden head property
-        # past validation (e.g. `_httk_custom_public_id.x`).
-        if len(node) == 2:
-            _reject_hidden_property(node[1], endpoint, schema)
-        elif len(node) > 2:
-            if node[1] == _RELATIONSHIPS_ROOT:
-                # A `_httk_relationships.<key>.id` filter-grammar extension
-                # identifier: not a served property, resolved entirely by the
-                # translator (which filters a known key and 400s an unknown one).
-                return
-            if node[1] in schema.all_entries:
-                _reject_hidden_property(node[-1], node[1], schema)
-            else:
-                _reject_hidden_property(node[1], endpoint, schema)
-        return
-    for child in node:
-        _reject_hidden_filter_properties(child, endpoint, schema)
+    stack: list[object] = [node]
+    while stack:
+        current = stack.pop()
+        if not isinstance(current, tuple) or not current:
+            continue
+        if current[0] == 'Identifier':
+            # A dotted identifier is a depth-1 relationship filter only when its head
+            # names a served entry type; validate the trailing property against that
+            # type. Every other identifier is a property of the current endpoint: its
+            # head is validated here, so a nested name (which the translator resolves
+            # as a dictionary member or rejects) cannot smuggle a hidden head property
+            # past validation (e.g. `_httk_custom_public_id.x`).
+            if len(current) == 2:
+                _reject_hidden_property(current[1], endpoint, schema)
+            elif len(current) > 2:
+                if current[1] == _RELATIONSHIPS_ROOT:
+                    # A `_httk_relationships.<key>.id` filter-grammar extension
+                    # identifier: not a served property, resolved entirely by the
+                    # translator (which filters a known key and 400s an unknown one).
+                    continue
+                if current[1] in schema.all_entries:
+                    _reject_hidden_property(current[-1], current[1], schema)
+                else:
+                    _reject_hidden_property(current[1], endpoint, schema)
+            continue
+        stack.extend(reversed(current[1:]))
 
 
 def process(

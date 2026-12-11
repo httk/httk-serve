@@ -586,22 +586,32 @@ class TableRuntime:
         if self._row_template_path(candidate) is None:
             raise TableProtocolError(f"table row_template was not found: {name}")
 
+    def _within_templates(self, path: Path) -> bool:
+        root = self.engine.config.template_dir.resolve(strict=False)
+        try:
+            path.resolve(strict=False).relative_to(root)
+        except ValueError:
+            return False
+        return True
+
     def _row_template_path(self, candidate: Path) -> Path | None:
+        if "\\" in str(candidate):
+            return None
         root = self.engine.config.template_dir
         direct = root / candidate
-        if direct.exists() and direct.is_file():
+        if direct.exists() and direct.is_file() and self._within_templates(direct):
             return direct
         if candidate.suffix:
             if candidate.name.endswith(".html"):
                 for suffix in (".j2", ".jinja"):
                     alternative = root / f"{candidate}{suffix}"
-                    if alternative.exists() and alternative.is_file():
+                    if alternative.exists() and alternative.is_file() and self._within_templates(alternative):
                         return alternative
             return None
         suffixes = getattr(self.engine.template_engine, "template_suffixes", ())
         for suffix in suffixes:
             alternative = root / f"{candidate}{suffix}"
-            if alternative.exists() and alternative.is_file():
+            if alternative.exists() and alternative.is_file() and self._within_templates(alternative):
                 return alternative
         return None
 
@@ -697,9 +707,12 @@ class TableRuntime:
     @staticmethod
     def _internal_root(context: WidgetContext) -> str:
         relative_base = context.page.get("relbaseurl", ".")
-        if not isinstance(relative_base, str) or not relative_base or relative_base.startswith("/"):
+        if not isinstance(relative_base, str):
             raise TableProtocolError("page context has no safe relative base URL")
-        return f"{relative_base.rstrip('/')}/_httk/serve"
+        cleaned = relative_base.rstrip("/") if relative_base != "/" else "/"
+        if not cleaned or not (cleaned == "." or all(part == ".." for part in cleaned.split("/"))):
+            raise TableProtocolError("page context has no safe relative base URL")
+        return f"{cleaned}/_httk/serve"
 
     @staticmethod
     def _summary(page: TablePage) -> str:

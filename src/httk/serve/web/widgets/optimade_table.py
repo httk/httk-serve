@@ -532,11 +532,15 @@ def _advanced_filter_help_url(value: object) -> str | None:
     if value is None:
         return None
     text = _text(value, field="advanced_filter help_url", maximum=MAX_OPTIMADE_URL_CHARS)
-    if "\\" in text or any(char.isspace() for char in text):
+    if "\\" in text or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in text):
         raise OptimadeTableProtocolError("advanced_filter help_url must not contain whitespace or backslashes")
-    parsed = urlsplit(text)
+    try:
+        parsed = urlsplit(text)
+        _port = parsed.port
+    except ValueError as exc:
+        raise OptimadeTableProtocolError("advanced_filter help_url is malformed") from exc
     if parsed.scheme:
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.netloc.endswith(":"):
             raise OptimadeTableProtocolError("advanced_filter help_url must use HTTP(S) with a host")
         if parsed.username is not None or parsed.password is not None:
             raise OptimadeTableProtocolError("advanced_filter help_url must not include credentials")

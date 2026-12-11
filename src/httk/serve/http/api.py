@@ -4,9 +4,11 @@ import hashlib
 import inspect
 import json
 import re
+import stat
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
@@ -51,6 +53,7 @@ def _canonical_get_path(path: object) -> str:
         or "#" in path
         or "%" in path
         or "\\" in path
+        or any(ord(character) < 32 or ord(character) == 127 for character in path)
         or any(part in {".", ".."} for part in path.split("/"))
     ):
         raise ValueError("JSON URL path must be a canonical root-relative path")
@@ -135,7 +138,7 @@ def json_get_app(
 
     async def json_document(request: Request) -> Response:
         if not _accepts_media_type(_combined(request, "accept"), media_type):
-            headers = {"Vary": "Accept"}
+            headers = {"Vary": "Accept", "X-Content-Type-Options": "nosniff"}
             if cors_allow_origin is not None:
                 headers["Access-Control-Allow-Origin"] = cors_allow_origin
             return Response("Not Acceptable", status_code=406, media_type="text/plain", headers=headers)
@@ -144,9 +147,9 @@ def json_get_app(
             value = await value
         if not isinstance(value, Mapping):
             raise TypeError("the JSON document factory must return a mapping")
-        content = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        content = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         etag = f'"{hashlib.sha256(content).hexdigest()}"'
-        headers = {"ETag": etag, "Vary": "Accept"}
+        headers = {"ETag": etag, "Vary": "Accept", "X-Content-Type-Options": "nosniff"}
         if cache_control is not None:
             headers["Cache-Control"] = cache_control
         if cors_allow_origin is not None:
@@ -229,7 +232,10 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
             or url_path.endswith("/")
             or "?" in url_path
             or "#" in url_path
+            or "%" in url_path
+            or "\\" in url_path
             or "//" in url_path
+            or any(ord(character) < 32 or ord(character) == 127 for character in url_path)
             or any(part in {".", ".."} for part in url_path.split("/"))
         ):
             raise ValueError("file-map URL paths must be canonical root-relative file paths")
@@ -240,14 +246,43 @@ def create_file_map_app(files: Mapping[str, str | Path], *, debug: bool = False)
         target = Path(file_path)
 
         async def mapped_file(_request: Request, *, path: Path = target) -> Response:
-            if not path.is_file():
+            try:
+                stat_result = await run_in_threadpool(path.stat)
+            except (FileNotFoundError, NotADirectoryError):
                 return Response(
                     "Not Found",
                     status_code=404,
                     media_type="text/plain",
                     headers={"X-Content-Type-Options": "nosniff"},
                 )
-            return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+            except OSError:
+                if debug:
+                    raise
+                return Response(
+                    "Internal Server Error",
+                    status_code=500,
+                    media_type="text/plain",
+                    headers={"X-Content-Type-Options": "nosniff"},
+                )
+            if not stat.S_ISREG(stat_result.st_mode):
+                return Response(
+                    "Not Found",
+                    status_code=404,
+                    media_type="text/plain",
+                    headers={"X-Content-Type-Options": "nosniff"},
+                )
+            try:
+                await run_in_threadpool(lambda: path.open("rb").close())
+            except OSError:
+                if debug:
+                    raise
+                return Response(
+                    "Internal Server Error",
+                    status_code=500,
+                    media_type="text/plain",
+                    headers={"X-Content-Type-Options": "nosniff"},
+                )
+            return FileResponse(path, stat_result=stat_result, headers={"X-Content-Type-Options": "nosniff"})
 
         mapped_file.__name__ = f"mapped_file_{len(routes)}"
         routes.append(Route(url_path, mapped_file, methods=["GET"]))

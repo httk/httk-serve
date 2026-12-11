@@ -121,7 +121,11 @@ test("DOI links come only from validated DOI strings, encoded per segment", () =
 test("alternative ids split at the last ~ with a valid kind", () => {
   assert.deepEqual(splitAlternativeId("httk-1-1~file_ab"), { main: "httk-1-1", kind: "file_ab" });
   assert.deepEqual(splitAlternativeId("a~b~conventional"), { main: "a~b", kind: "conventional" });
-  for (const id of ["plain", "~kind", "a~", "a~Kind", "a~1x", "a~b-c", null]) assert.equal(splitAlternativeId(id), null);
+  for (const id of ["plain", "~kind", "a~", "a~Kind", "a~1x", "a~b-c", ".~vasp", "..~vasp", "a\x00b~vasp", null]) {
+    assert.equal(splitAlternativeId(id), null);
+  }
+  assert.throws(() => withKind("a = 1", "bad kind"));
+  assert.throws(() => withKind("a = 1", "1bad"));
 });
 
 test("relationship headings group provenance, references and the rest", () => {

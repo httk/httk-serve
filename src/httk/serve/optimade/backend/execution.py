@@ -88,12 +88,20 @@ class StoreResults:
                         if field.startswith(prefix):
                             stripped = field[len(prefix) :]
                             break
-                    try:
-                        result[stripped] = getattr(row, stripped)
-                    except AttributeError:
-                        # The row object has no such attribute; serve the
-                        # requested field as null instead of failing the query.
+                    if not stripped or stripped.startswith("_"):
                         result[field] = None
+                    else:
+                        try:
+                            attr = getattr(row, stripped)
+                        except AttributeError:
+                            # The row object has no such attribute; serve the
+                            # requested field as null instead of failing the query.
+                            result[field] = None
+                        else:
+                            if callable(attr):
+                                result[field] = None
+                            else:
+                                result[stripped] = attr
                 else:
                     # A recognized (schema-advertised) property for which this
                     # source provides no extractor. Per the OPTIMADE spec, an

@@ -57,7 +57,11 @@ def publish_site(*, engine: SiteEngine, outdir: str | Path) -> PublishReport:
                 continue
 
             rel = content_file.relative_to(content_dir)
-            route = str(rel.with_suffix(""))
+            if not _is_within(content_file, content_dir):
+                _LOGGER.warning("publish skipped a content file that resolves outside the content directory: %r", rel)
+                warnings.append(f"Skipped content file that resolves outside the content directory: {rel.as_posix()}")
+                continue
+            route = rel.with_suffix("").as_posix()
             result = engine.render(route)
             warnings.extend(result.warnings)
             pages.append((rel.with_suffix(".html"), result))

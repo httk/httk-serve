@@ -100,13 +100,16 @@ def _description(value: object) -> str:
 def _link(value: object) -> str | None:
     if not isinstance(value, str) or not value or len(value) > MAX_OPTIMADE_URL_CHARS:
         return None
+    if "\\" in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
     try:
         parsed = urlsplit(value)
+        _port = parsed.port
         if parsed.username is not None or parsed.password is not None:
             return None
     except ValueError:
         return None
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.netloc.endswith(":"):
         return None
     if "/ad-hoc/" in parsed.path:
         return None

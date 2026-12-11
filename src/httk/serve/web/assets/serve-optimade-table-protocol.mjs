@@ -134,7 +134,7 @@ export class OptimadeTransport {
 
     this.requestedBase = checkedUrl(configuration.base_url, this.documentBase);
     this.requestedBase = stripTrailingSlash(this.requestedBase);
-    this.entryType = nonemptyString(configuration.entry_type, "entry_type");
+    this.entryType = validEntryType(configuration.entry_type);
     this.pageSize = configuration.page_size === undefined && configuration.response_fields !== undefined
       ? 1
       : positiveInteger(configuration.page_size, "page_size");
@@ -250,7 +250,9 @@ export class OptimadeTransport {
 
   async #fetchSingle(id, suffix, include, signal) {
     await this.discover();
-    if (typeof id !== "string" || !id) throw protocol("configuration", "id must be a non-empty string");
+    if (typeof id !== "string" || !id || id === "." || id === ".." || /[\u0000-\u001f\u007f]/.test(id)) {
+      throw protocol("configuration", "id must be a non-empty non-dot segment without control characters");
+    }
     if (!Array.isArray(include) || include.some((item) => typeof item !== "string" || !item)) {
       throw protocol("configuration", "include must be an array of non-empty strings");
     }
@@ -335,6 +337,14 @@ function isObject(value) {
 function nonemptyString(value, label) {
   if (typeof value !== "string" || !value) throw protocol("configuration", `${label} must be a non-empty string`);
   return value;
+}
+
+function validEntryType(value) {
+  const text = nonemptyString(value, "entry_type");
+  if (text === "." || text === ".." || text.includes("/") || text.includes("\\") || /[\u0000-\u001f\u007f]/.test(text)) {
+    throw protocol("configuration", "entry_type must be a single path segment without control characters");
+  }
+  return text;
 }
 
 function optionalString(value, label) {

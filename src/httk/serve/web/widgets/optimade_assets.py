@@ -13,9 +13,12 @@ def _internal_root(context: WidgetContext) -> str:
     :raises ValueError: If the page has no safe relative base URL.
     """
     relative_base = context.page.get("relbaseurl", ".")
-    if not isinstance(relative_base, str) or not relative_base or relative_base.startswith("/"):
+    if not isinstance(relative_base, str):
         raise ValueError("page context has no safe relative base URL")
-    return f"{relative_base.rstrip('/')}/_httk/serve"
+    cleaned = relative_base.rstrip("/") if relative_base != "/" else "/"
+    if not cleaned or not (cleaned == "." or all(part == ".." for part in cleaned.split("/"))):
+        raise ValueError("page context has no safe relative base URL")
+    return f"{cleaned}/_httk/serve"
 
 
 def optimade_protocol_asset() -> WidgetAsset:

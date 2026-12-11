@@ -73,10 +73,19 @@ def _mount_path(request: Request) -> str:
     return "/" + root_path + "/" if root_path else "/"
 
 
+def _host_headers(scope: Scope) -> list[str]:
+    """Return every ``Host`` header in ``scope``, decoded as Latin-1."""
+    return [
+        value.decode("latin-1")
+        for name, value in scope.get("headers", ())
+        if isinstance(name, bytes) and name.lower() == b"host" and isinstance(value, bytes)
+    ]
+
+
 def _host_header(scope: Scope) -> str | None:
-    """Return the request's first ``Host`` header, decoded as Latin-1, or ``None``."""
-    raw = next((value for name, value in scope.get("headers", ()) if name == b"host"), None)
-    return raw.decode("latin-1") if isinstance(raw, bytes) else None
+    """Return the request's single ``Host`` header, decoded as Latin-1, or ``None``."""
+    headers = _host_headers(scope)
+    return headers[0] if len(headers) == 1 else None
 
 
 def _render_host(host: str, port: int | None, scheme: str) -> str:
@@ -237,16 +246,20 @@ def _host_allowed(request: Request) -> bool:
     """Return whether the request's ``Host`` names a host in the application's allow-list.
 
     A request without a ``Host`` header is admitted: its links derive from
-    the address the connection was accepted on. With the default allow-list,
-    that address (the ASGI ``server`` host) is admitted as a host too.
+    the address the connection was accepted on. A request carrying more than
+    one ``Host`` header is always refused (RFC 9112 section 3.2). With the
+    default allow-list, that address (the ASGI ``server`` host) is admitted as
+    a host too.
     """
+    headers = _host_headers(request.scope)
+    if len(headers) > 1:
+        return False
     allowed: frozenset[tuple[str, int | None]] | None = request.app.state.allowed_hosts
     if allowed is None:
         return True
-    header = _host_header(request.scope)
-    if header is None:
+    if not headers:
         return True
-    pair = _split_host(header)
+    pair = _split_host(headers[0])
     if pair is None:
         return False
     host, port = pair
@@ -334,7 +347,7 @@ class _VaryOriginMiddleware:
 
 
 def _json_format(response: Any) -> str:
-    return json.dumps(response, indent=4, separators=(',', ': '), sort_keys=True)
+    return json.dumps(response, indent=4, separators=(',', ': '), sort_keys=True, allow_nan=False)
 
 
 def _render(output: EndpointResponse) -> Response:

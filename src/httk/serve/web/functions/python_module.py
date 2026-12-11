@@ -100,12 +100,14 @@ class PythonFunctionHandler:
         candidate = function_name.strip()
         if not candidate:
             raise ValueError("Function name cannot be empty")
+        if "\\" in candidate:
+            raise ValueError(f"Function path must not contain backslashes: {function_name}")
 
         rel = Path(candidate)
         if rel.is_absolute():
             raise ValueError(f"Function path must be relative: {function_name}")
 
-        with_suffix = rel if rel.suffix == ".py" else rel.with_suffix(".py")
+        with_suffix = rel if candidate.endswith(".py") else Path(f"{candidate}.py")
         resolved = (self.functions_dir / with_suffix).resolve(strict=False)
 
         try:

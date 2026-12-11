@@ -44,7 +44,8 @@ def _public_base_url(value: str) -> str:
         or parsed.password is not None
         or "?" in value
         or "#" in value
-        or any(character.isspace() or ord(character) < 32 for character in value)
+        or "\\" in value
+        or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value)
     ):
         raise ValueError(
             f"public_base_url must be an absolute HTTP(S) URL without credentials, query or fragment: {value!r}"

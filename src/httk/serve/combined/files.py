@@ -32,6 +32,15 @@ def _bounded(name: str, limit: int = 255) -> str:
     return name[: limit - len(suffix)] + suffix
 
 
+def _download_name(candidate: str | None, fallback: str) -> str:
+    """Sanitize a stored download file name into a single safe basename."""
+    raw = (candidate or "").replace("\\", "/").split("/")[-1]
+    cleaned = "".join(character for character in raw if ord(character) >= 32 and ord(character) != 127).strip()
+    if cleaned in ("", ".", ".."):
+        cleaned = fallback
+    return _bounded(cleaned)
+
+
 def _directory(value: str | os.PathLike[str], name: str | None = None) -> Path:
     where = "data_path" if name is None else f"data_path for workspace {name!r}"
     if not os.fspath(value):
@@ -112,11 +121,16 @@ def create_files_app(
         found = next((item for item in records if item.size is None or item.size == status.st_size), None)
         if found is None:
             return _not_found("file changed or missing")
+        try:
+            with target.open("rb"):
+                pass
+        except OSError:
+            return _not_found("file changed or missing")
         media_type = found.media_type if _MEDIA_TYPE.fullmatch(found.media_type or "") else "application/octet-stream"
         return FileResponse(
             target,
             media_type=media_type,
-            filename=_bounded(found.name or PurePosixPath(path).name),
+            filename=_download_name(found.name, PurePosixPath(path).name),
             stat_result=status,
             content_disposition_type="attachment",
             headers={"X-Content-Type-Options": "nosniff"},

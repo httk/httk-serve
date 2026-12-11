@@ -80,7 +80,7 @@ class JinjaTemplateEngine:
             return None
 
         candidate = name.strip()
-        if not candidate:
+        if not candidate or "\\" in candidate:
             return None
 
         path_candidate = Path(candidate)
@@ -95,9 +95,12 @@ class JinjaTemplateEngine:
             return None
 
         for suffix in self.template_suffixes:
-            with_suffix = self.template_dir / f"{candidate}{suffix}"
+            suffixed_name = f"{candidate}{suffix}"
+            if not self._is_safe_relative_path(Path(suffixed_name)):
+                continue
+            with_suffix = self.template_dir / suffixed_name
             if with_suffix.exists() and with_suffix.is_file():
-                return f"{candidate}{suffix}"
+                return suffixed_name
 
         return None
 

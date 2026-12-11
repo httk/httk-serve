@@ -1,6 +1,7 @@
 """Serve an existing database over OPTIMADE from a store plus a property-to-field map."""
 
 import datetime
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -41,7 +42,13 @@ def _present(value: Any, name: str) -> Any:
     :return: The JSON-serialisable value.
     :raises TypeError: If the value type cannot be presented.
     """
-    if value is None or isinstance(value, bool | int | float | str):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise TypeError(
+                f"property {name!r}: cannot serve the non-finite float {value}; map it with a fields extractor"
+            )
+        return value
+    if value is None or isinstance(value, bool | int | str):
         return value
     if isinstance(value, datetime.datetime):
         utc = value.replace(tzinfo=datetime.UTC) if value.tzinfo is None else value.astimezone(datetime.UTC)
@@ -54,7 +61,12 @@ def _present(value: Any, name: str) -> Any:
             raise TypeError(
                 f"property {name!r}: cannot serve the non-finite Decimal {value}; map it with a fields extractor"
             )
-        return int(value) if value == value.to_integral_value() else float(value)
+        if value == value.to_integral_value():
+            return int(value)
+        converted = float(value)
+        if not math.isfinite(converted):
+            raise TypeError(f"property {name!r}: Decimal {value} overflows float; map it with a fields extractor")
+        return converted
     if isinstance(value, list | tuple):
         return [_present(item, name) for item in value]
     if isinstance(value, Mapping):

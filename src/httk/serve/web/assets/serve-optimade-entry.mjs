@@ -90,6 +90,10 @@ function nonIntrinsic(attributes) {
   return Object.keys(attributes ?? {}).filter((name) => !INTRINSIC.has(name));
 }
 
+function ownValue(object, key) {
+  return object && typeof object === "object" && Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
 /** A bounded nested rendering of one served value. */
 function valueNode(value, unit = "", depth = 0) {
   if (value === null || typeof value !== "object" || depth >= MAX_DEPTH) return document.createTextNode(formatValue(value, unit));
@@ -141,7 +145,7 @@ function summaryNode(resource, context) {
   const span = node("span", "httk-serve-optimade-explorer__summary");
   if (resource.type === "_httk_records") {
     const name = nonIntrinsic(attributes).find((key) => attributes[key] !== null && attributes[key] !== undefined);
-    if (name) span.append(`${name} = ${formatValue(attributes[name], unitOf(context.recordProperties?.[name]))}`);
+    if (name) span.append(`${name} = ${formatValue(attributes[name], unitOf(ownValue(context.recordProperties, name)))}`);
   } else if (resource.type === "files") {
     if (typeof attributes.name === "string") span.append(boundedText(attributes.name, 256), " ");
     if (humanSize(attributes.size)) span.append(`(${humanSize(attributes.size)}) `);
@@ -263,12 +267,15 @@ function sitesTable(attributes) {
 
 function typePanel(resource, properties) {
   const attributes = resource.attributes;
-  const title = (name) => (typeof properties?.[name]?.title === "string" ? boundedText(properties[name].title, 128) : name);
+  const title = (name) => {
+    const definition = ownValue(properties, name);
+    return typeof definition?.title === "string" ? boundedText(definition.title, 128) : name;
+  };
   if (resource.type === "_httk_records") {
     const names = nonIntrinsic(attributes).filter((name) => attributes[name] !== null && attributes[name] !== undefined);
     if (!names.length) return null;
     const panel = section("Values", "httk-serve-optimade-explorer__values");
-    panel.append(definitionList(names.map((name) => [title(name), valueNode(attributes[name], unitOf(properties?.[name])), name])));
+    panel.append(definitionList(names.map((name) => [title(name), valueNode(attributes[name], unitOf(ownValue(properties, name))), name])));
     return panel;
   }
   if (resource.type === "files") {
@@ -333,7 +340,7 @@ function propertiesSection(resource, properties) {
   let empty = 0;
   for (const name of names) {
     const value = resource.attributes[name];
-    const definition = properties?.[name];
+    const definition = ownValue(properties, name);
     const dt = node("dt", "", typeof definition?.title === "string" ? boundedText(definition.title, 128) : name);
     dt.title = [name, firstSentence(definition?.description)].filter(Boolean).join(" — ");
     const dd = node("dd");
@@ -415,7 +422,7 @@ async function loadEntry(shell) {
   const id = params.get("id");
   const typeValid = isIdentifier(type);
   const browseHref = routeHref(config.browse_route, typeValid ? { type } : {}, document.baseURI);
-  if (!typeValid || typeof id !== "string" || !id || id.length > MAX_ID_CHARS || /[\u0000-\u001f\u007f]/.test(id)) {
+  if (!typeValid || typeof id !== "string" || !id || id === "." || id === ".." || id.length > MAX_ID_CHARS || /[\u0000-\u001f\u007f]/.test(id)) {
     return showState(shell, "Choose an entry to view: no valid entry type and id were given.", browseHref);
   }
   let alternative = splitAlternativeId(id);

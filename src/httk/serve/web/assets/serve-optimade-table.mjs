@@ -303,6 +303,10 @@ export function composeFilter(clauses) {
   return clauses.map(clauseText).join(" AND ");
 }
 
+function ownField(fields, key) {
+  return fields && typeof fields === "object" && Object.hasOwn(fields, key) ? fields[key] : undefined;
+}
+
 /**
  * Href that removes one filter pill: rewrites filter_query to the filter with that
  * clause dropped, and deletes the field's configured `clears` source URL params so a
@@ -314,7 +318,7 @@ export function filterPillHref(clauses, index, fields, filterQuery, search) {
   const remaining = clauses.filter((_, i) => i !== index);
   const params = new URLSearchParams(typeof search === "string" ? search : "");
   params.set(filterQuery, composeFilter(remaining));
-  for (const name of fields?.[clauses[index].property]?.clears ?? []) params.delete(name);
+  for (const name of ownField(fields, clauses[index].property)?.clears ?? []) params.delete(name);
   return `?${params.toString()}`;
 }
 
@@ -383,8 +387,9 @@ function summaryPill(document, label, text, remove) {
 export function pillParts(clause, fieldSpec) {
   const label = fieldSpec?.label ?? clause.property;
   const joined = clause.values.map((value) => pillValue(value, fieldSpec)).join(", ");
+  const prefix = Object.hasOwn(SUMMARY_OP_PREFIX, clause.op) ? SUMMARY_OP_PREFIX[clause.op] : "";
   // Cap pill text like a table cell so a crafted URL filter cannot inflate the widget.
-  const text = formatCellValue(`${SUMMARY_OP_PREFIX[clause.op] ?? ""}${joined}`, SUMMARY_PILL_MAX_CHARS).text;
+  const text = formatCellValue(`${prefix}${joined}`, SUMMARY_PILL_MAX_CHARS).text;
   return { label, text };
 }
 
@@ -418,14 +423,14 @@ export function renderSummary(element, document, summary, pills, filterActive, p
     element.append(label);
   }
   clauses.forEach((clause, index) => {
-    const { label, text } = pillParts(clause, fields[clause.property]);
+    const { label, text } = pillParts(clause, ownField(fields, clause.property));
     const href = filterPillHref(clauses, index, fields, filterQuery, search);
     element.append(summaryPill(document, label, text, { href, ariaLabel: `Remove filter ${label} ${text}`, onRemove: onRemovePill }));
     rendered = true;
   });
   if (pills?.sort) {
     const rawText = pills.sort
-      .map((component) => `${fields[component.property]?.label ?? component.property} ${component.descending ? "↓" : "↑"}`)
+      .map((component) => `${ownField(fields, component.property)?.label ?? component.property} ${component.descending ? "↓" : "↑"}`)
       .join(", ");
     const text = formatCellValue(rawText, SUMMARY_PILL_MAX_CHARS).text;
     const href = sortPillHref(sortQuery, search);

@@ -540,10 +540,13 @@ class SiteEngine:
             return None
 
         def listdir(path: str, filters: str = "", limit: int | None = None) -> list[str]:
+            if "\\" in path:
+                return []
             content_root = self.config.content_dir
+            resolved_root = content_root.resolve()
             target = (content_root / path).resolve()
             try:
-                target.relative_to(content_root.resolve())
+                target.relative_to(resolved_root)
             except ValueError:
                 return []
 
@@ -555,7 +558,11 @@ class SiteEngine:
             for child in sorted(target.iterdir()):
                 if not child.is_file():
                     continue
-                rel = str(child.relative_to(content_root)).replace("\\", "/")
+                try:
+                    child.resolve().relative_to(resolved_root)
+                except ValueError:
+                    continue
+                rel = child.relative_to(resolved_root).as_posix()
                 if suffixes and not any(rel.endswith(suffix) for suffix in suffixes):
                     continue
                 files.append(rel)

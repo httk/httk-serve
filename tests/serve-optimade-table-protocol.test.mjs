@@ -566,3 +566,30 @@ test("filterExcerptOf tolerates missing or invalid meta and bounds the excerpt",
   assert.equal(long.text.length, MAX_FILTER_EXCERPT_CHARS);
   assert.equal(long.position, null);
 });
+
+test("transport refuses dot-segment, slash and control-character entry types and single-entry ids", async () => {
+  const ready = routes({
+    [`${ORIGIN}/v1/info`]: json(info(), `${ORIGIN}/v1/info`),
+    [`${ORIGIN}/v1/info/structures`]: json(entry(), `${ORIGIN}/v1/info/structures`),
+  });
+  for (const badType of [".", "..", "structures/other", "structures\\other", "structures\n"]) {
+    assert.throws(
+      () => transport(ready.fetch, { base_url: `${ORIGIN}/v1`, entry_type: badType }),
+      (error) => error instanceof OptimadeProtocolError && error.code === "configuration",
+    );
+  }
+  const client = transport(ready.fetch, { base_url: `${ORIGIN}/v1` });
+  await client.discover();
+  const countBefore = ready.requests.length;
+  for (const badId of [".", "..", "id\x00bad", "id\nbad"]) {
+    await assert.rejects(
+      client.fetchOne(badId),
+      (error) => error instanceof OptimadeProtocolError && error.code === "configuration",
+    );
+    await assert.rejects(
+      client.fetchAlternative(badId, "vasp"),
+      (error) => error instanceof OptimadeProtocolError && error.code === "configuration",
+    );
+  }
+  assert.equal(ready.requests.length, countBefore);
+});

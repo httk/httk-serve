@@ -1,3 +1,4 @@
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -65,6 +66,19 @@ class OptimadeConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.page_limit_max, int) or isinstance(self.page_limit_max, bool) or self.page_limit_max < 1:
             raise ValueError("page_limit_max must be an integer >= 1")
+        if (
+            not isinstance(self.partial_data_chunk_size, int)
+            or isinstance(self.partial_data_chunk_size, bool)
+            or self.partial_data_chunk_size < 1
+        ):
+            raise ValueError("partial_data_chunk_size must be an integer >= 1")
+        if self.request_delay is not None and (
+            isinstance(self.request_delay, bool)
+            or not isinstance(self.request_delay, int | float)
+            or not math.isfinite(self.request_delay)
+            or self.request_delay < 0
+        ):
+            raise ValueError("request_delay must be None or a non-negative finite number")
 
 
 @dataclass

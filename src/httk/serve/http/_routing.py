@@ -54,20 +54,31 @@ class _RejectControlCharacters:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         status = _rejected_status(scope) if scope["type"] == "http" else None
-        if status is not None and not self._delegated(scope):
-            await self.respond(scope, status)(scope, receive, send)
+        if status is not None:
+            delegated = self._delegated_scope(scope)
+            if delegated is None:
+                await self.respond(scope, status)(scope, receive, send)
+                return
+            await self.app(delegated, receive, send)
             return
         await self.app(scope, receive, send)
 
-    def _delegated(self, scope: Scope) -> bool:
-        """Report whether the router would hand ``scope`` to a mount that guards itself."""
+    def _delegated_scope(self, scope: Scope) -> Scope | None:
+        """Return the scope to forward when a self-guarded mount owns ``scope``, else ``None``."""
         if self.router is None or self.delegate is None:
-            return False
+            return None
+        path = scope.get("path", "")
+        root_path = scope.get("root_path", "")
+        if not isinstance(path, str) or not isinstance(root_path, str):
+            return None
+        # Starlette's Mount pattern uses '.*' without DOTALL, so replace '\n' with '\x00'
+        # so both route matching and Router dispatch reach the self-guarded child mount.
+        probe_scope = {**scope, "path": path.replace("\n", "\x00")} if "\n" in path else scope
         for route in self.router.routes:
-            match, _child_scope = route.matches(scope)
+            match, _child_scope = route.matches(probe_scope)
             if match is Match.FULL:
-                return isinstance(route, Mount) and self.delegate(route.app)
-        return False
+                return probe_scope if isinstance(route, Mount) and self.delegate(route.app) else None
+        return None
 
 
 def _rejected_status(scope: Scope) -> int | None:

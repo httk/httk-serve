@@ -32,6 +32,8 @@ from urllib.parse import urlsplit
 
 from httk.serve.jsondata import JsonValue
 
+from .fields import is_field_name
+
 type WebhookSender = Callable[[str, dict[str, JsonValue]], Awaitable[int]]
 type _Resolver = Callable[["_WebhookTarget", float], Awaitable[tuple["_ResolvedAddress", ...]]]
 type _Connector = Callable[
@@ -40,7 +42,7 @@ type _Connector = Callable[
 
 _HEADER_LIMIT = 65_536
 
-_STATUS_CODE = re.compile(rb"[0-9]{3}")
+_STATUS_CODE = re.compile(rb"[2-5][0-9]{2}")
 _CONTENT_LENGTH = re.compile(r"[0-9]{1,20}")
 _CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,16}")
 
@@ -355,7 +357,14 @@ def _parse_callback_url(url: str, *, allow_private_addresses: bool = False) -> _
         request_target = (parsed.path or "/").encode("ascii").decode("ascii")
     except UnicodeError as error:
         raise WebhookTransportError("callback URL host and path must be ASCII-compatible") from error
-    if any(not (character.isalnum() or character in ".-:") for character in hostname):
+    if ":" in hostname:
+        try:
+            parsed_ipv6 = ipaddress.IPv6Address(hostname)
+        except ValueError as error:
+            raise WebhookTransportError("callback URL host is malformed") from error
+        if parsed_ipv6.scope_id is not None:
+            raise WebhookTransportError("callback URL host is malformed")
+    elif any(not (character.isalnum() or character in ".-") for character in hostname):
         raise WebhookTransportError("callback URL host is malformed")
     _public_address(hostname, allow_private_addresses=allow_private_addresses)
     if any(character.isspace() or ord(character) < 32 or 127 <= ord(character) <= 159 for character in request_target):
@@ -491,7 +500,7 @@ async def _validate_callback_url(url: str) -> None:
     :param url: Complete webhook URL to validate without sending a request.
     :raises WebhookTransportError: If URL or DNS policy checks fail.
     """
-    target = _parse_callback_url(url)
+    target = _admitted_target(url, allow_private_addresses=False)
     await _resolve_public_addresses(target, 5.0)
 
 
@@ -595,12 +604,20 @@ class PinnedHttpsJsonPoster:
         resolver: _Resolver | None = None,
         connector: _Connector | None = None,
     ) -> None:
-        if min(connect_timeout, read_timeout, dns_timeout, total_timeout) <= 0:
-            raise ValueError("callback timeouts must be positive")
-        if response_body_limit < 0:
+        for timeout in (connect_timeout, read_timeout, dns_timeout, total_timeout):
+            if (
+                isinstance(timeout, bool)
+                or not isinstance(timeout, int | float)
+                or not math.isfinite(timeout)
+                or timeout <= 0
+            ):
+                raise ValueError("callback timeouts must be positive and finite")
+        if isinstance(response_body_limit, bool) or not isinstance(response_body_limit, int) or response_body_limit < 0:
             raise ValueError("response_body_limit must be non-negative")
-        if max_concurrency < 1:
+        if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise ValueError("max_concurrency must be at least one")
+        if not isinstance(allow_private_addresses, bool):
+            raise TypeError("allow_private_addresses must be a boolean")
         if max_concurrency_per_host is not None and (
             isinstance(max_concurrency_per_host, bool)
             or not isinstance(max_concurrency_per_host, int)
@@ -801,6 +818,19 @@ class PinnedHttpsJsonPoster:
             raise WebhookTransportError("callback request target cannot be encoded") from error
         return headers + payload
 
+    @staticmethod
+    def _parse_header_line(line: bytes) -> tuple[str, str]:
+        """Validate one CRLF-terminated HTTP/1.1 header or trailer field line."""
+        try:
+            name, value = line[:-2].decode("ascii").split(":", 1)
+        except (UnicodeDecodeError, ValueError) as error:
+            raise WebhookTransportError("callback returned malformed HTTP headers") from error
+        if not is_field_name(name) or any(
+            (ord(character) < 32 and character != "\t") or ord(character) == 127 for character in value
+        ):
+            raise WebhookTransportError("callback returned malformed HTTP headers")
+        return name.lower(), value.strip(" \t")
+
     async def _read_response(self, reader: asyncio.StreamReader) -> int:
         """Read one bounded HTTP/1.1 response without allowing a body to grow unbounded."""
         status_line = await self._readline(reader)
@@ -817,27 +847,28 @@ class PinnedHttpsJsonPoster:
                 raise WebhookTransportError("callback response headers exceeded the configured limit")
             if line == b"\r\n":
                 break
-            try:
-                name, value = line.decode("ascii").rstrip("\r\n").split(":", 1)
-            except (UnicodeDecodeError, ValueError) as error:
-                raise WebhookTransportError("callback returned malformed HTTP headers") from error
-            name = name.lower()
+            name, cleaned = self._parse_header_line(line)
             if name in headers and name in {"content-length", "transfer-encoding"}:
                 raise WebhookTransportError("callback returned repeated framing headers")
-            headers[name] = value.strip()
+            headers[name] = cleaned
         if "transfer-encoding" in headers:
             # Only a lone chunked coding has bounded framing the poster can read.
             if headers["transfer-encoding"].lower() != "chunked":
                 raise WebhookTransportError("callback returned an unsupported Transfer-Encoding")
+            if "content-length" in headers or status in {204, 304}:
+                raise WebhookTransportError("callback returned conflicting framing headers")
             await self._read_chunked_body(reader, header_bytes=header_bytes)
         elif "content-length" in headers:
             if _CONTENT_LENGTH.fullmatch(headers["content-length"]) is None:
                 raise WebhookTransportError("callback returned an invalid Content-Length")
             size = int(headers["content-length"])
-            if size > self._response_body_limit:
-                raise WebhookTransportError("callback response body exceeded the configured limit")
-            await self._readexactly(reader, size)
-        else:
+            if status == 204 and size != 0:
+                raise WebhookTransportError("callback returned an invalid Content-Length")
+            if status not in {204, 304}:
+                if size > self._response_body_limit:
+                    raise WebhookTransportError("callback response body exceeded the configured limit")
+                await self._readexactly(reader, size)
+        elif status not in {204, 304}:
             await self._read_to_eof(reader)
         return status
 
@@ -850,7 +881,10 @@ class PinnedHttpsJsonPoster:
             framing_bytes += len(line)
             if framing_bytes > _HEADER_LIMIT:
                 raise WebhookTransportError("callback response chunk framing exceeded the configured limit")
-            size_text = line.split(b";", 1)[0].strip()
+            size_part, *extension = line[:-2].split(b";", 1)
+            if extension and any((byte < 32 and byte != 9) or byte == 127 for byte in extension[0]):
+                raise WebhookTransportError("callback returned malformed chunk framing")
+            size_text = size_part.strip(b" \t")
             if _CHUNK_SIZE.fullmatch(size_text) is None:
                 raise WebhookTransportError("callback returned an invalid chunk size")
             size = int(size_text, 16)
@@ -858,11 +892,12 @@ class PinnedHttpsJsonPoster:
                 trailer_bytes = header_bytes
                 while True:
                     trailer = await self._readline(reader)
-                    if trailer == b"\r\n":
-                        return
                     trailer_bytes += len(trailer)
                     if trailer_bytes > _HEADER_LIMIT:
                         raise WebhookTransportError("callback response headers exceeded the configured limit")
+                    if trailer == b"\r\n":
+                        return
+                    self._parse_header_line(trailer)
             received += size
             if received > self._response_body_limit:
                 raise WebhookTransportError("callback response body exceeded the configured limit")

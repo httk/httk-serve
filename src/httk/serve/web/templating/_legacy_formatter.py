@@ -17,6 +17,19 @@ _MAX_SPEC_NESTING = 2
 """Nesting depth of fields inside format specs, as :meth:`string.Formatter.vformat` allows."""
 
 
+def _has_private_attribute(field_name: str) -> bool:
+    """Report whether ``field_name`` traverses an underscore-prefixed attribute outside ``[...]``."""
+    in_brackets = False
+    for index, character in enumerate(field_name):
+        if character == "[":
+            in_brackets = True
+        elif character == "]":
+            in_brackets = False
+        elif character == "." and not in_brackets and index + 1 < len(field_name) and field_name[index + 1] == "_":
+            return True
+    return False
+
+
 class _Literals:
     """The values substituted into format specs during one render, held out of the template text.
 
@@ -25,26 +38,31 @@ class _Literals:
     placeholder carrying a per-render random nonce, so no later parse can read
     a value as fields, ``::`` separators or ``::else::`` branches; the author's
     own text, including what an ``if`` or ``repeat`` renders from it, stays
-    parseable. Placeholders are put back once, in the finished text, and as the
-    literal key or argument of a ``getitem``, ``getattr`` or ``call`` spec.
+    parseable. Placeholders are put back once, HTML-escaped in the finished
+    rendered text, and unescaped as the literal key, argument or format spec of
+    a ``getitem``, ``getattr``, ``call`` or standard format spec.
     """
 
     def __init__(self) -> None:
         nonce = secrets.token_hex(8)
         self._open = f"\ue000{nonce}"
         self._pattern = re.compile(re.escape(self._open) + "([0-9]+)\ue001")
-        self._values: list[str] = []
+        self._values: list[tuple[str, str]] = []
 
-    def hold(self, text: str) -> str:
-        """Return a placeholder for ``text``, whose own placeholders are resolved first; empty text stays empty."""
-        if not text:
+    def hold(self, escaped: str, raw: str) -> str:
+        """Return a placeholder for ``(escaped, raw)``, resolving nested placeholders first."""
+        if not escaped and not raw:
             return ""
-        self._values.append(self.resolve(text))
+        self._values.append((self.resolve(escaped), self.resolve_raw(raw)))
         return f"{self._open}{len(self._values) - 1}\ue001"
 
     def resolve(self, text: str) -> str:
-        """Put the held values back in place of their placeholders."""
-        return self._pattern.sub(lambda match: self._values[int(match.group(1))], text)
+        """Put the HTML-escaped held values back in place of their placeholders."""
+        return self._pattern.sub(lambda match: self._values[int(match.group(1))][0], text)
+
+    def resolve_raw(self, text: str) -> str:
+        """Put the unescaped held values back for lookup keys, call arguments and format specs."""
+        return self._pattern.sub(lambda match: self._values[int(match.group(1))][1], text)
 
 
 class HttkTemplateFormatter(string.Formatter):
@@ -142,7 +160,7 @@ class HttkTemplateFormatter(string.Formatter):
                 if arg.startswith("{") and arg.endswith("}"):
                     parsed_callargs.append(self.get_field(arg[1:-1], (), kwargs)[0])
                 else:
-                    parsed_callargs.append(literals.resolve(arg))
+                    parsed_callargs.append(literals.resolve_raw(arg))
 
             if hasattr(value, "__repr__") and ("of float object" in repr(value) or "of int object" in repr(value)):
                 for callarg_idx in range(1, len(parsed_callargs)):
@@ -169,7 +187,9 @@ class HttkTemplateFormatter(string.Formatter):
             if x.startswith("{") and x.endswith("}"):
                 idx = self.get_field(x[1:-1], (), kwargs)[0]
             else:
-                idx = literals.resolve(x)
+                idx = literals.resolve_raw(x)
+            if spec.startswith("getattr:") and str(idx).startswith("_"):
+                return ""
             try:
                 val = value[idx] if spec.startswith("getitem:") else getattr(value, str(idx))
             except (TypeError, KeyError, AttributeError, IndexError):
@@ -180,7 +200,12 @@ class HttkTemplateFormatter(string.Formatter):
                     return ""
 
             if call_func is not None:
-                val = getattr(val, call_func)
+                if call_func.startswith("_"):
+                    return ""
+                try:
+                    val = getattr(val, call_func)
+                except AttributeError:
+                    return ""
                 newspec = "call" + spec.partition(":call")[-1]
             return self._format_field(val, newspec, quote, kwargs, literals, nested=nested)
 
@@ -206,12 +231,11 @@ class HttkTemplateFormatter(string.Formatter):
         if value is None:
             return ""
 
-        output = super().format_field(value, literals.resolve(spec))
+        raw_output = super().format_field(value, literals.resolve_raw(spec))
         if quote is None:
             quote = not isinstance(value, (UnquotedText, Markup))
-        if quote:
-            output = escape(output, quote=True).replace("'", "&apos;")
-        return literals.hold(output) if nested else output
+        escaped_output = escape(raw_output, quote=True).replace("'", "&apos;") if quote else raw_output
+        return literals.hold(escaped_output, raw_output) if nested else escaped_output
 
     def get_field(
         self,
@@ -219,6 +243,8 @@ class HttkTemplateFormatter(string.Formatter):
         args: Sequence[Any],
         kwargs: Mapping[str, Any],
     ) -> tuple[Any, Any]:
+        if _has_private_attribute(field_name):
+            return None, field_name
         try:
             return super().get_field(field_name, args, kwargs)
         except (KeyError, AttributeError):

@@ -190,6 +190,7 @@ function wholeGroup(text) {
 export function withKind(filter, kind) {
   const text = typeof filter === "string" ? filter.trim() : "";
   if (!kind) return text || null;
+  if (!isIdentifier(kind)) throw new Error("Invalid record kind.");
   const clause = `${kind} IS KNOWN`;
   const prefix = `${clause} AND `;
   if (!text || text === clause) return clause;
@@ -239,8 +240,10 @@ export function splitAlternativeId(id) {
   if (typeof id !== "string") return null;
   const index = id.lastIndexOf("~");
   if (index <= 0) return null;
+  const main = id.slice(0, index);
   const kind = id.slice(index + 1);
-  return ALTERNATIVE_KIND.test(kind) ? { main: id.slice(0, index), kind } : null;
+  if (main === "." || main === ".." || /[\u0000-\u001f\u007f]/.test(main)) return null;
+  return ALTERNATIVE_KIND.test(kind) ? { main, kind } : null;
 }
 
 /** Section group and heading for one relationship key on an entry of the given type. */

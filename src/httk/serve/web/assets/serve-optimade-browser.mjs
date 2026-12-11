@@ -33,19 +33,21 @@ function readConfiguration(shell) {
 }
 
 function replaceSearch(params) {
-  location.replace(`${location.pathname}?${params}${location.hash}`);
+  const url = new URL(location.href);
+  url.search = params.toString();
+  location.replace(url.href);
 }
 
-/** Carry type, kind and the column fallback through the table's raw-filter GET form. */
-function preserveInAdvancedForm(shell, params) {
+/** Carry validated type and kind through the table's raw-filter GET form. */
+function preserveInAdvancedForm(shell, config) {
   const form = shell.querySelector("[data-httk-serve-optimade-advanced] form");
   if (!form) return;
-  for (const name of ["type", "kind"]) {
-    if (!params.get(name)) continue;
+  for (const [name, value] of [["type", config.entry_type], ["kind", config.kind]]) {
+    if (typeof value !== "string" || !value) continue;
     const hidden = node("input");
     hidden.type = "hidden";
     hidden.name = name;
-    hidden.value = params.get(name);
+    hidden.value = value;
     form.append(hidden);
   }
 }
@@ -166,7 +168,7 @@ async function loadBrowser(shell) {
       return replaceSearch(params);
     }
   }
-  preserveInAdvancedForm(shell, params);
+  preserveInAdvancedForm(shell, config);
   const options = { documentBase: document.baseURI };
   // discoverInfo() reads only /info; the entry_type placeholder is never requested.
   const info = await new OptimadeTransport({ base_url: config.base_url, entry_type: "info", response_fields: [] }, options).discoverInfo();

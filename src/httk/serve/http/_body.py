@@ -172,10 +172,12 @@ async def read_bounded_body(stream: AsyncIterator[bytes], content_length: str | 
     :raises BodyRejected: If the declared or received body is malformed,
         incomplete, or over the limit.
     """
+    expected_length: int | None = None
     if content_length is not None:
         if _CONTENT_LENGTH.fullmatch(content_length) is None:
             raise BodyRejected(BODY_LENGTH_INVALID)
-        if int(content_length) > limit:
+        expected_length = int(content_length)
+        if expected_length > limit:
             raise BodyRejected(_BODY_TOO_LARGE, status=413)
     chunks: list[bytes] = []
     received = 0
@@ -184,7 +186,11 @@ async def read_bounded_body(stream: AsyncIterator[bytes], content_length: str | 
             received += len(chunk)
             if received > limit:
                 raise BodyRejected(_BODY_TOO_LARGE, status=413)
+            if expected_length is not None and received > expected_length:
+                raise BodyRejected(BODY_LENGTH_INVALID)
             chunks.append(chunk)
     except ClientDisconnect as error:
         raise BodyRejected(_BODY_INCOMPLETE) from error
+    if expected_length is not None and received < expected_length:
+        raise BodyRejected(_BODY_INCOMPLETE)
     return b"".join(chunks)

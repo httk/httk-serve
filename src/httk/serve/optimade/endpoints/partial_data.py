@@ -60,20 +60,23 @@ def generate_partial_data_reply(
     if not isinstance(value, PartialValue):
         raise OptimadeError("Property is not available as partial data.", 404, "Not Found")
 
-    outer_length = value.dimensions[0].length
-    if outer_length is None:
+    if not value.dimensions or value.dimensions[0].length is None:
         raise OptimadeError("Partial data length is not available for this property.", 501, "Not implemented")
+    outer_length = value.dimensions[0].length
 
     offset = request.partial_data_offset
     chunk = config.partial_data_chunk_size
+    if isinstance(chunk, bool) or not isinstance(chunk, int) or chunk < 1:
+        raise OptimadeError("Internal error: invalid partial_data_chunk_size.", 500, "Internal server error")
     remaining_slices = tuple(slice(None) for _ in value.dimensions[1:])
     items = value.fetch((slice(offset, offset + chunk),) + remaining_slices)
+    canonical_id = str(row.values["id"]) if row.values.get("id") is not None else entry_id
 
     header: dict[str, Any] = {
         "optimade-partial-data": {"format": "1.2"},
         "layout": "dense",
         "property_name": prop,
-        "entry": {"id": entry_id, "type": base_entry},
+        "entry": {"id": canonical_id, "type": base_entry},
         "has_references": False,
     }
     if items:
@@ -81,17 +84,17 @@ def generate_partial_data_reply(
         # chunk (an offset at or beyond the data produces no items).
         header["returned_ranges"] = [{"start": offset, "stop": offset + len(items) - 1, "step": 1}]
 
-    lines = [json.dumps(header)]
+    lines = [json.dumps(header, allow_nan=False)]
     for item in items:
-        lines.append(json.dumps(item))
+        lines.append(json.dumps(item, allow_nan=False))
 
     next_offset = offset + len(items)
-    if next_offset < outer_length:
-        quoted = f"partial_data/{quote(entry, safe='')}/{quote(entry_id, safe='')}/{quote(prop, safe='')}"
+    if items and next_offset < outer_length:
+        quoted = f"partial_data/{quote(entry, safe='')}/{quote(canonical_id, safe='')}/{quote(prop, safe='')}"
         next_link = request.baseurl + quoted + f"?offset={next_offset}"
-        lines.append(json.dumps(["PARTIAL-DATA-NEXT", [next_link]]))
+        lines.append(json.dumps(["PARTIAL-DATA-NEXT", [next_link]], allow_nan=False))
     else:
-        lines.append(json.dumps(["PARTIAL-DATA-END", [""]]))
+        lines.append(json.dumps(["PARTIAL-DATA-END", [""]], allow_nan=False))
 
     content = "\n".join(lines) + "\n"
     return EndpointResponse(content=content, content_type='application/jsonlines')
