@@ -24,7 +24,7 @@ httk-core==2.1.5
 httk-store==2.1.5
 httpcore2==2.18.1
 httpx2==2.18.1
-idna==3.21
+idna==3.22
 imagesize==2.0.1
 importlib-metadata==10.2.0
 ipykernel==7.4.0
