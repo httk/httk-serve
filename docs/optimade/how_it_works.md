@@ -440,3 +440,7 @@ than emitting non-standard JSON.
   endpoints, offsets beyond the result set) — see the regression tests in
   `tests/`.
 - Timestamps in `meta` are now UTC.
+- A served provider-specific property (for example `_httk_extra`) that has no
+  extractor and is read from the row's attribute of the unprefixed name is
+  served under its prefixed name, as OPTIMADE requires. httk v1 emitted it
+  without the prefix.

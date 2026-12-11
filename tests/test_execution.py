@@ -2,9 +2,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from fake_backend import FakeStore
+from httk.core import EntryTypeDefinition, PropertyDefinition
 from materials_fixtures import materials_schema
+from starlette.testclient import TestClient
 
+from httk.serve.optimade import create_asgi_app
 from httk.serve.optimade.backend import BackendAdapter, EntrySource, execute_query
+from httk.serve.optimade.schema.served import build_served_schema
 
 
 @dataclass
@@ -81,8 +85,31 @@ def test_prefixed_field_fallback_reads_attribute() -> None:
     adapter = make_adapter([Row(sid="a", extra="hello")])
     results = execute_query(adapter, ["structures"], ["id", "type", "_httk_extra"], [], 10, 0)
     out = list(results)
-    # Parity with httk v1: the prefix is stripped in the output key.
-    assert out[0].values["extra"] == "hello"
+    # The prefix selects the attribute; the field keeps its prefixed OPTIMADE name.
+    assert out[0].values["_httk_extra"] == "hello"
+    assert "extra" not in out[0].values
+
+
+def test_prefixed_field_is_served_under_its_prefixed_name() -> None:
+    # Served, prefixed properties without an extractor fall back to the row's attribute.
+    properties = {
+        name: PropertyDefinition.from_simple(name, description=name, required_response=name in {"id", "type"})
+        for name in ("id", "type", "_httk_extra", "_httk_missing")
+    }
+    entry_type = EntryTypeDefinition("structures", "Structures.", properties)
+    adapter = BackendAdapter(
+        store=FakeStore(rows_by_target={"structure-table": [Row(sid="a", extra="hello")]}),
+        sources={"structures": (EntrySource(target="structure-table", fields=STRUCTURE_FIELDS),)},
+        schema=build_served_schema({"structures": entry_type}, {"structures": tuple(properties)}),
+    )
+    app = create_asgi_app(adapter, baseurl="http://testserver/")
+    with TestClient(app, base_url="http://testserver") as client:
+        response = client.get("/structures/a", params={"response_fields": "_httk_extra,_httk_missing"})
+    assert response.status_code == 200
+    attributes = response.json()["data"]["attributes"]
+    assert attributes["_httk_extra"] == "hello"
+    assert attributes["_httk_missing"] is None
+    assert "extra" not in attributes
 
 
 def test_limit_truncates_and_reports_more_data() -> None:

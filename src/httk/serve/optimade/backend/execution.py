@@ -101,7 +101,9 @@ class StoreResults:
                             if callable(attr):
                                 result[field] = None
                             else:
-                                result[stripped] = attr
+                                # The prefix only selects the attribute: OPTIMADE serves a
+                                # provider-specific field under its prefixed name.
+                                result[field] = attr
                 else:
                     # A recognized (schema-advertised) property for which this
                     # source provides no extractor. Per the OPTIMADE spec, an

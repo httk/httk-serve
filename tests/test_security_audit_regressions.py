@@ -644,7 +644,8 @@ def test_store_results_blocks_private_and_callable_prefixed_attributes() -> None
         recognized_prefixes=("_httk_",),
     )
     row = next(results)
-    assert row.values["public_val"] == 42
+    assert row.values["_httk_public_val"] == 42
+    assert "public_val" not in row.values
     assert row.values["_httk__secret"] is None
     assert row.values["_httk___class__"] is None
     assert row.values["_httk_helper"] is None
