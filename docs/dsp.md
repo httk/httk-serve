@@ -263,8 +263,12 @@ non-positive value is a `ValueError`, a value that is not an `int` (`True`
 included) a `TypeError`. `provider.limits` is the resolved, read-only mapping,
 holding every key. `create_dsp_app` passes its `request_body_bytes` and
 `json_depth` to the shared OpenAPI adapter, whose
-[body handling](http/untrusted_input.md#limits) answers the DSP `413` or
-`400` error document of the request's area. The data plane serves only `GET`
+[request boundary](http/untrusted_input.md#the-request-boundary) answers an
+oversized body or a malformed `Content-Length` with the DSP `413` or `400`
+error document of the request's area, on any DSP path. The boundary sits behind
+authentication: a negotiation or transfer request without a valid party, or
+for another party's process, gets its `401` or `404` first. The `endpoints`
+applications are served ahead of the boundary, as of authentication. The data plane serves only `GET`
 and `HEAD` and reads no request body. The process, callback and retention
 limits are described below, under
 [Process and callback limits](#process-and-callback-limits) and

@@ -231,3 +231,31 @@ def test_an_oversized_declared_body_answers_the_dsp_413(caplog: pytest.LogCaptur
         assert harness.provider._state._negotiations == {}
     assert not [record for record in caplog.records if record.exc_info is not None]
     assert "Traceback" not in caplog.text
+
+
+def test_authentication_and_ownership_answer_before_the_body_limit() -> None:
+    """The request boundary sits behind the gate: no party is 401, another party's process 404, then 413."""
+    oversized = {"Content-Length": str(16 * 1024 * 1024 + 1), "Content-Type": "application/json"}
+    with Harness() as harness:
+        owner = harness.token()
+        pid = harness.negotiate(owner)
+        other = harness.token()
+        anonymous = harness.client.post("/dsp/2025-1/negotiations/request", content=b"{}", headers=oversized)
+        foreign = harness.client.post(
+            f"/dsp/2025-1/negotiations/{quote(pid, safe='')}/termination",
+            content=b"{}",
+            headers={**_bearer(other), **oversized},
+        )
+        own = harness.client.post(
+            f"/dsp/2025-1/negotiations/{quote(pid, safe='')}/termination",
+            content=b"{}",
+            headers={**_bearer(owner), **oversized},
+        )
+    assert anonymous.status_code == 401
+    assert foreign.status_code == 404
+    assert own.status_code == 413
+    assert own.headers["cache-control"] == "no-store"
+    document = _validated_error(own)
+    assert (document["@type"], document["code"]) == ("ContractNegotiationError", "invalid-message")
+    # The party's own process: the document carries its stored identifiers, as the adapter's errors do.
+    assert document["providerPid"] == pid

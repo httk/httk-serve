@@ -165,11 +165,18 @@ it returns.
 Request failures the adapter detects reach `request_error_handler` as an
 `OpenAPIRequestError`. Its `detail` is fixed server text that never contains a
 request value, so it may be placed in a response, and its `status` is the
-status to answer with: `413` for a body over the `request_body_bytes` limit,
-`400` otherwise. Declare both on operations with a request body. Body limits,
-strict JSON parsing and the no-echo rule are described in {doc}`untrusted_input`.
-A status the operation does not declare is never answered: the adapter raises
-`OpenAPIContractError`, as for any other undeclared response.
+status to answer with, `400` for a malformed request. Declare it on operations
+with a request body. A status the operation does not declare is never answered
+by the adapter: it raises `OpenAPIContractError`, as for any other undeclared
+response.
+
+The application's request boundary answers a malformed `Content-Length` (`400`),
+a body over the `request_body_bytes` limit (`413`) and a path holding a control
+character (`404`) before the adapter routes the request, on any operation and
+outside the contract, in the format `boundary_error_response` builds. The
+adapter's own `413` is therefore not reached while the boundary is in place.
+Body limits, the request boundary, strict JSON parsing and the no-echo rule are
+described in {doc}`untrusted_input`.
 
 A handler response that fails its declared schema raises `OpenAPIContractError`
 with the full validator diagnostic (the failing value and its JSON path), for

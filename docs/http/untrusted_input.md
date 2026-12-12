@@ -34,11 +34,62 @@ including `True` and `False`, is a `TypeError`. It is generic over the key set,
 so a protocol package can define a larger structure whose defaults include
 these keys and resolve it the same way.
 
-The adapter reads a request body only for an operation that declares one. A
-`Content-Length` must be decimal digits only (`400` otherwise) and within
-`request_body_bytes` (`413` otherwise) before anything is read; the body is
-then counted chunk by chunk, so a chunked body without `Content-Length` is
-bounded too, and a client that disconnects mid-body gets a `400`. A body
+### The request boundary
+
+Every application `create_openapi_app` builds is wrapped in a
+`RequestBoundary` (from `httk.serve.http`) with its `request_body_bytes`
+limit. It bounds every request before the adapter routes it, whether or not
+its operation reads a body, and an unrouted path too; middleware a caller adds
+to the application afterwards runs before it:
+
+- a decoded `path` or `root_path` holding a C0 control character or DEL
+  answers `404`;
+- a `Content-Length` must be one field of decimal digits only (`400`
+  otherwise) and within `request_body_bytes` (`413` otherwise), checked before
+  anything is read;
+- the body is counted chunk by chunk as the application reads it, so a chunked
+  body is bounded too: once it exceeds the limit, the application's next read
+  fails, whatever it sends from then on is dropped, and the boundary answers
+  `413` itself, unless a response had already started;
+- once the client has disconnected before the response is complete, nothing
+  more is sent, and what the application raises is logged at `DEBUG` only.
+
+These answers lie outside the OpenAPI contract: they may come on any
+operation, including one that declares neither `400` nor `413`, and they are
+never checked against it. They are fixed plain text, or the application's own
+format through `boundary_error_response=`, which a protocol with its own error
+documents should pass. It is called with the request path relative to the
+application's mount point (to choose the format only, never to be sent), the
+status and a fixed reason (`BODY_TOO_LARGE`, `BODY_LENGTH_INVALID` or
+`"not found"`):
+
+```python
+from starlette.responses import JSONResponse
+
+
+def boundary_error(_path: str, status: int, reason: str) -> JSONResponse:
+    return JSONResponse({"detail": reason}, status_code=status)
+
+
+app = create_openapi_app(
+    contract,
+    operations,
+    request_error_handler=handle_request_error,
+    boundary_error_response=boundary_error,
+)
+```
+
+Any other ASGI application can install it too:
+`app.add_middleware(RequestBoundary, request_body_bytes=..., error_response=...)`.
+
+### Reading the body
+
+The adapter reads a request body only for an operation that declares one, and
+applies the same checks itself: a `Content-Length` must be decimal digits only
+(`400` otherwise) and within `request_body_bytes` (`413` otherwise) before
+anything is read, and the body is then counted chunk by chunk. Behind the
+boundary, which answers first, these reach the `request_error_handler` only if
+the boundary is removed; a client that disconnects mid-body gets a `400` there. A body
 whose length differs from its declared `Content-Length`, shorter or longer,
 is a `400`. The request must carry exactly one `Content-Type` field naming
 `application/json` (header names are matched case-insensitively); a missing,
@@ -103,16 +154,16 @@ The [OPTIMADE error responses](../optimade/how_it_works.md) and the
   `Link`, `Content-Type` and the operator's settings, never `Accept`.
 - Trailing-slash redirects are disabled, because Starlette builds their
   `Location` from the request's `Host` header. A slash variant of a route is
-  a `404`. The one redirect kept is `compose_asgi_apps`'s answer to a mount
-  path without its slash: `307` to that path with `/`, a relative target made
+  a `404`. The one redirect kept is `compose_asgi_apps`'s answer to a prefix
+  mount path without its slash (an exact mount has none): `307` to that path with `/`, a relative target made
   of the deployment's `root_path` and the configured mount path only, without
   the request's query.
 - A decoded path or `root_path` holding a C0 control character (U+0000 to
   U+001F) or DEL answers the plain `404` before routing, because Starlette's
   route patterns would otherwise admit a final newline. Under
   `compose_asgi_apps` the composing parent answers it, unless the path routes
-  to a child built by one of these constructors, which then answers in its own
-  error style; no other child sees such a path.
+  below the prefix mount of a child built by one of these constructors, which
+  then answers in its own error style; no other child sees such a path.
 - A raw query string that is not valid UTF-8 answers a fixed plain `400`
   under the same guard, because Starlette decodes it strictly and a server
   such as uvicorn's httptools parser passes such bytes through.

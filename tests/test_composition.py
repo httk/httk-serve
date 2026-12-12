@@ -263,3 +263,92 @@ def test_bare_mount_redirects_any_method_and_handles_root_path_slash() -> None:
     for method in ("TRACE", "PROPFIND", "MKCOL"):
         status, headers = asyncio.run(raw_call(method, "/api"))
         assert (status, headers["location"]) == (307, "/api/")
+
+
+async def _echo_method(request: Request) -> PlainTextResponse:
+    return PlainTextResponse(f"{request.url.path} {request.method} {request.scope.get('root_path', '')!r}")
+
+
+def _fixed(path: str, *, methods: list[str] | None = None, events: list[str] | None = None) -> Starlette:
+    @asynccontextmanager
+    async def lifespan(_app: Starlette):
+        if events is not None:
+            events.append(f"start {path}")
+        yield
+        if events is not None:
+            events.append(f"stop {path}")
+
+    return Starlette(
+        routes=[Route(path, _echo_method, methods=methods or ["GET", "POST", "DELETE"])], lifespan=lifespan
+    )
+
+
+def test_an_exact_mount_routes_only_its_path_with_every_method_and_the_scope_unchanged() -> None:
+    events: list[str] = []
+    discovery = _fixed("/.well-known/a", methods=["GET"], events=events)
+    parent = compose_asgi_apps(
+        [
+            ASGIAppMount("/.well-known/a", discovery, exact=True),
+            ASGIAppMount("/.well-known/b", _fixed("/.well-known/b"), exact=True),
+            ASGIAppMount("/api", service("api", [])),
+        ]
+    )
+    with TestClient(parent, follow_redirects=False) as client:
+        assert client.get("/.well-known/a").text == "/.well-known/a GET ''"
+        assert client.delete("/.well-known/b").text == "/.well-known/b DELETE ''"
+        # The child answers a method it does not offer itself.
+        assert client.post("/.well-known/a").status_code == 405
+        # Nothing below or beside an exact path reaches it, and nothing is redirected.
+        for path in ("/.well-known/a/", "/.well-known/a/x", "/.well-known", "/.well-known/", "/.well-known/c"):
+            response = client.get(path, headers={"Host": "evil.example"})
+            assert (response.status_code, "location" in response.headers) == (404, False), path
+        # A control character answers the composition's plain 404 before the exact route's "$" could match.
+        control = client.get("/.well-known/a%0A")
+        assert (control.status_code, control.text) == (404, "Not Found")
+        # Prefix mounts keep their redirect.
+        assert client.get("/api").status_code == 307
+    assert events == ["start /.well-known/a", "stop /.well-known/a"]
+
+
+def test_an_exact_mount_and_a_prefix_mount_compose_by_depth() -> None:
+    parent = compose_asgi_apps(
+        [
+            ASGIAppMount("/a", service("prefix", [])),
+            ASGIAppMount("/a/b", _fixed("/a/b"), exact=True),
+        ]
+    )
+    with TestClient(parent) as client:
+        assert client.get("/a/b").text == "/a/b GET ''"
+        assert client.get("/a/").status_code == 200
+
+
+def test_one_application_may_serve_several_exact_paths() -> None:
+    events: list[str] = []
+    both = Starlette(
+        routes=[Route("/x", _echo_method), Route("/y", _echo_method)],
+        lifespan=_fixed("/unused", events=events).router.lifespan_context,
+    )
+    parent = compose_asgi_apps([ASGIAppMount("/x", both, exact=True), ASGIAppMount("/y", both, exact=True)])
+    with TestClient(parent) as client:
+        assert client.get("/x").status_code == client.get("/y").status_code == 200
+    assert events == ["start /unused", "stop /unused"]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [({"path": "/", "exact": True}, ValueError), ({"path": "/a", "exact": 1}, TypeError)],
+)
+def test_an_exact_mount_needs_a_bool_and_a_path_other_than_root(kwargs: dict[str, Any], error: type[Exception]) -> None:
+    with pytest.raises(error):
+        ASGIAppMount(app=_fixed("/a"), **kwargs)
+
+
+def test_an_exact_and_a_prefix_mount_cannot_share_a_path() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        compose_asgi_apps([ASGIAppMount("/a", _fixed("/a"), exact=True), ASGIAppMount("/a", service("a", []))])
+
+
+def test_an_exact_mount_keeps_the_deployment_root_path() -> None:
+    parent = compose_asgi_apps([ASGIAppMount("/.well-known/a", _fixed("/.well-known/a"), exact=True)])
+    with TestClient(parent, root_path="/r") as client:
+        assert client.get("/r/.well-known/a").text == "/r/.well-known/a GET '/r'"

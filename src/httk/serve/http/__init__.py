@@ -1,5 +1,6 @@
 """Public lightweight HTTP application helpers."""
 
+from ._body import BODY_LENGTH_INVALID
 from .accept import (
     MediaRange,
     best_quality_ignoring_parameterised,
@@ -11,6 +12,7 @@ from .accept import (
 )
 from .api import JsonDocument, JsonDocumentFactory, create_file_map_app, json_get_app, jsonld_get_app
 from .apptypes import ResponseHook, ServeApp
+from .boundary import BODY_TOO_LARGE, BoundaryErrorResponse, RequestBoundary
 from .fields import is_field_name, is_field_value, validated_headers
 from .identifiers import is_json_encodable_text, is_visible_ascii_identifier, urn_uuid, xsd_utc_timestamp
 from .limits import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
@@ -36,14 +38,18 @@ from .webhook import (
 __all__ = [
     "ANONYMOUS_SESSION_PROTOCOL",
     "ANONYMOUS_SESSION_VERSION",
+    "BODY_LENGTH_INVALID",
+    "BODY_TOO_LARGE",
     "DEFAULT_HTTP_LIMITS",
     "AnonymousSessions",
+    "BoundaryErrorResponse",
     "CallbackCapacityError",
     "HttpLimits",
     "JsonDocument",
     "JsonDocumentFactory",
     "MediaRange",
     "PinnedHttpsJsonPoster",
+    "RequestBoundary",
     "ResponseHook",
     "ServeApp",
     "SessionChallenge",

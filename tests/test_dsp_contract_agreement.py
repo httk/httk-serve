@@ -295,8 +295,10 @@ def test_every_raisable_protocol_error_pair_is_declared() -> None:
 def test_every_body_operation_declares_the_statuses_the_adapter_can_emit() -> None:
     """The shared adapter answers a request error with 400, or 413 for an oversized body.
 
-    Both must be declared, with the area's error schema, on every operation that
-    reads a request body, or the adapter's response would be a contract error.
+    Both are declared, with the area's error schema, on every operation that
+    reads a request body. The request boundary answers an oversized body first,
+    outside the contract, but the adapter's own 413 remains declared for an
+    application whose boundary is removed.
     """
     contract = dsp_contract()
     body_operations = [operation for operation in contract.operations if operation.request_schema is not None]

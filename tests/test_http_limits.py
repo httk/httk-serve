@@ -7,9 +7,10 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from starlette.responses import JSONResponse, Response
 from starlette.testclient import TestClient
 
-from httk.serve.http import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
+from httk.serve.http import DEFAULT_HTTP_LIMITS, HttpLimits, RequestBoundary, resolve_limits
 from httk.serve.http.openapi import (
     OpenAPIContractError,
     OpenAPIRequest,
@@ -80,6 +81,11 @@ def _error_response(error: OpenAPIRequestError) -> OpenAPIResponse:
     return OpenAPIResponse(error.status, {"detail": error.detail})
 
 
+def _boundary_response(_path: str, status: int, reason: str) -> Response:
+    """Answer a request the boundary refuses in the same format as an adapter request error."""
+    return JSONResponse({"detail": reason}, status_code=status)
+
+
 def _app(limits: HttpLimits | None = None) -> Any:
     """Build the test application with optional limits."""
     return create_openapi_app(
@@ -91,6 +97,7 @@ def _app(limits: HttpLimits | None = None) -> Any:
         schemas=OpenAPISchemaRegistry(SCHEMAS),
         request_error_handler=_error_response,
         limits=limits,
+        boundary_error_response=_boundary_response,
     )
 
 
@@ -141,6 +148,8 @@ class _Exchange:
             "client": ("testclient", 50000),
         }
         asyncio.run(app(scope, self.receive, self.send))
+        if not self.messages:
+            return 0, {}
         start = next(message for message in self.messages if message["type"] == "http.response.start")
         body = b"".join(
             message.get("body", b"") for message in self.messages if message["type"] == "http.response.body"
@@ -265,19 +274,70 @@ def test_repeated_content_length_lines_are_400() -> None:
     assert (status, body) == (400, {"detail": BAD_LENGTH})
 
 
-def test_disconnect_mid_body_is_a_fixed_400_not_a_500() -> None:
-    """A client that goes away while sending its body gets a request error, not a server error."""
+def test_disconnect_mid_body_sends_nothing_and_raises_nothing() -> None:
+    """A client that goes away while sending its body is sent nothing, and the application does not fail."""
     exchange = _Exchange([b'{"a":'], disconnect=True)
-    status, body = exchange.run(_app(), "/echo", [JSON])
+    assert exchange.run(_app(), "/echo", [JSON]) == (0, {})
+    assert exchange.messages == []
+
+
+def test_disconnect_mid_body_is_a_fixed_400_for_the_request_error_handler() -> None:
+    """Without the boundary, the adapter itself reports an incomplete body as a request error, not a 500."""
+    app = _app()
+    app.user_middleware = [middleware for middleware in app.user_middleware if middleware.cls is not RequestBoundary]
+    exchange = _Exchange([b'{"a":'], disconnect=True)
+    status, body = exchange.run(app, "/echo", [JSON])
     assert (status, body) == (400, {"detail": INCOMPLETE})
 
 
 def test_bodyless_operation_never_reads_the_body() -> None:
     """An operation without a request body contract answers without calling ``receive``."""
     exchange = _Exchange([b"x" * 100])
-    status, _body = exchange.run(_app({"request_body_bytes": 1}), "/empty", [JSON, (b"content-length", b"100")])
+    status, _body = exchange.run(_app({"request_body_bytes": 100}), "/empty", [JSON, (b"content-length", b"100")])
     assert status == 204
     assert exchange.receives == 0
+
+
+def test_the_boundary_refuses_a_declared_length_on_every_route_before_routing() -> None:
+    """The request boundary applies to a bodyless operation and to an unrouted path alike, unread."""
+    for path in ("/empty", "/nowhere"):
+        exchange = _Exchange([b"x" * 100])
+        status, body = exchange.run(_app({"request_body_bytes": 1}), path, [(b"content-length", b"100")])
+        assert (status, body) == (413, {"detail": TOO_LARGE}), path
+        exchange = _Exchange([b"{}"])
+        status, body = exchange.run(_app(), path, [(b"content-length", b"1x")])
+        assert (status, body) == (400, {"detail": BAD_LENGTH}), path
+        assert exchange.receives == 0
+
+
+def test_the_boundary_answers_in_plain_text_without_an_error_format() -> None:
+    """Without ``boundary_error_response``, the boundary's answers are fixed plain text."""
+    app = create_openapi_app(
+        _contract(),
+        {"echo": lambda body: OpenAPIResponse(200, {}), "empty": lambda: OpenAPIResponse(204)},
+        schemas=OpenAPISchemaRegistry(SCHEMAS),
+        request_error_handler=_error_response,
+        limits={"request_body_bytes": 4},
+    )
+    with TestClient(app) as client:
+        large = client.post("/echo", content=b'{"a": 1}', headers={"Content-Type": "application/json"})
+        malformed = client.post("/empty", headers={"Content-Length": "+0"})
+        control = client.post("/echo%0A")
+    assert (large.status_code, large.headers["content-type"], large.text) == (
+        413,
+        "text/plain; charset=utf-8",
+        "Content Too Large",
+    )
+    assert (malformed.status_code, malformed.text) == (400, "Bad Request")
+    assert (control.status_code, control.text) == (404, "Not Found")
+    with pytest.raises(TypeError, match="boundary_error_response"):
+        create_openapi_app(
+            _contract(),
+            {"echo": lambda body: OpenAPIResponse(200, {}), "empty": lambda: OpenAPIResponse(204)},
+            schemas=OpenAPISchemaRegistry(SCHEMAS),
+            request_error_handler=_error_response,
+            boundary_error_response="plain",  # type: ignore[arg-type]
+        )
 
 
 def test_wrong_content_type_is_400_without_reading() -> None:
@@ -350,18 +410,17 @@ def test_invalid_utf8_and_json_are_400(content: bytes) -> None:
 
 
 def test_an_undeclared_error_status_is_still_a_contract_error() -> None:
-    """The adapter never answers with a status the operation does not declare; declaring 413 is the fix."""
+    """The adapter never answers with a status the operation does not declare; declaring 400 is the fix."""
     contract = _contract()
-    del contract["paths"]["/echo"]["post"]["responses"]["413"]
+    del contract["paths"]["/echo"]["post"]["responses"]["400"]
     app = create_openapi_app(
         contract,
         {"echo": lambda body: OpenAPIResponse(200, {}), "empty": lambda: OpenAPIResponse(204)},
         schemas=OpenAPISchemaRegistry(SCHEMAS),
         request_error_handler=_error_response,
-        limits={"request_body_bytes": 4},
     )
-    with TestClient(app) as client, pytest.raises(OpenAPIContractError, match="does not declare 413"):
-        client.post("/echo", content=b'{"a": 1}', headers={"Content-Type": "application/json"})
+    with TestClient(app) as client, pytest.raises(OpenAPIContractError, match="does not declare 400"):
+        client.post("/echo", content=b"{", headers={"Content-Type": "application/json"})
 
 
 def test_lone_surrogates_reach_a_strictly_decoded_body_only_as_escapes() -> None:

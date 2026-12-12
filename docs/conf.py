@@ -139,6 +139,12 @@ nitpick_ignore = [
     # though it is part of the runtime API used by create_file_map_app.
     ("py:class", "starlette.responses.FileResponse"),
     ("py:class", "starlette.background.BackgroundTask"),
+    # Nor does it expose the base response class or the ASGI application type,
+    # which RequestBoundary takes and its error-format alias returns; AutoAPI
+    # renders the alias's Response by its bare name.
+    ("py:class", "starlette.responses.Response"),
+    ("py:class", "Response"),
+    ("py:class", "starlette.types.ASGIApp"),
     # The ServeApp branded alias (type ServeApp = Starlette) is rendered by
     # AutoAPI as the bare name Starlette, which the committed inventory only
     # exposes under its fully qualified path.

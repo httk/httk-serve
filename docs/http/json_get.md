@@ -32,6 +32,20 @@ validated at construction, every response header is built from them and the
 document, and other paths answer a fixed plain-text `404` without
 trailing-slash redirects; see {doc}`untrusted_input`.
 
+A document at one fixed URL, such as an RFC 8615 well-known URI, is an exact
+mount: `ASGIAppMount(path, app, exact=True)` routes only `path` to the
+application, with every method and the request scope unchanged, so the
+application serves `path` itself and a bare `path` is not redirected to
+`path/`:
+
+```python
+from httk.serve import ASGIAppMount, compose_asgi_apps
+from httk.serve.http import json_get_app
+
+discovery = json_get_app({"versions": ["1"]}, path="/.well-known/my-protocol")
+app = compose_asgi_apps([ASGIAppMount("/.well-known/my-protocol", discovery, exact=True)])
+```
+
 These are HTTP representation helpers, not linked-data protocols. They do not
 define discovery, prescribe JSON-LD terms, validate a schema or RDF graph, or
 make a conformance claim. Those contracts and their OpenAPI or schema assets

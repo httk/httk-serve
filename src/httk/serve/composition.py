@@ -40,9 +40,19 @@ def _validate_mount_path(path: object) -> str:
 class ASGIAppMount:
     """Associate a Starlette application with an explicit absolute path.
 
+    By default the application is mounted below ``path``: it serves every path
+    under it, relative to ``path``. An exact mount instead routes only HTTP
+    requests for ``path`` itself to the application, with every method, and
+    leaves the scope's ``path`` and ``root_path`` unchanged, so the
+    application serves ``path`` as its own route, as a document at a fixed URL
+    such as a well-known URI does. A WebSocket connection never reaches an
+    exact mount, and an exact mount takes no part in the composition's reverse
+    routing (``url_path_for``).
+
     :param path: Canonical absolute URL path, with ``/`` reserved for a root
         fallback.
     :param app: Starlette application to mount.
+    :param exact: Whether only ``path`` itself reaches the application.
 
     The composed application owns the mounted applications for the duration of
     its lifespan and enters each distinct child's Starlette lifespan once.
@@ -52,11 +62,16 @@ class ASGIAppMount:
 
     path: str
     app: Starlette
+    exact: bool = False
 
     def __post_init__(self) -> None:
         _validate_mount_path(self.path)
         if not isinstance(self.app, Starlette):
             raise TypeError("ASGIAppMount.app must be a Starlette application")
+        if not isinstance(self.exact, bool):
+            raise TypeError("ASGIAppMount.exact must be a bool")
+        if self.exact and self.path == "/":
+            raise ValueError("an exact mount needs a path other than '/'")
 
 
 class _MountedChild:
@@ -118,12 +133,14 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
     A request matching no mount gets Starlette's plain-text ``404``. A request
     for a mount path without its trailing slash, with any method, is answered
     ``307`` with ``Location`` set to the mount path with a trailing slash under
-    the deployment's ``root_path``. The target is a relative reference built only
+    the deployment's ``root_path``. An exact mount's path instead reaches its
+    application unchanged, with any method, and nothing below it does: its
+    trailing-slash variant is not redirected. The target is a relative reference built only
     from the server's own configuration: it never derives from the request's
     ``Host`` (as Starlette's own slash redirects do), and the request's query
     is not carried over. A decoded path holding
     a C0 control character or DEL answers the plain ``404`` before routing,
-    unless it routes to a child built by an *httk-serve* constructor that
+    unless it routes below the prefix mount of a child built by an *httk-serve* constructor that
     applies the same guard, which then answers in its own error style; no
     other child ever sees such a path.
 
@@ -145,6 +162,10 @@ def compose_asgi_apps(mounts: Iterable[ASGIAppMount], *, root: ASGIAppMount | No
             child = _MountedChild(mount.app)
             children_by_id[app_id] = child
             children.append(child)
+        if mount.exact:
+            # An ASGI application as endpoint: every method, the scope unchanged.
+            routes.append(Route(mount.path, endpoint=child))
+            continue
         if mount is not root:
             routes.append(Route(mount.path, endpoint=_SlashRedirect(mount.path)))
         routes.append(Mount(mount.path, app=child))

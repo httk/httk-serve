@@ -414,6 +414,17 @@ def _guard_rejection(scope: Scope, status: int) -> Response:
     return _route_error(scope, 404, "not-found", "not found", {})
 
 
+def _boundary_rejection(path: str, status: int, reason: str) -> Response:
+    """Answer a request the request boundary refuses with the DSP error document of its area.
+
+    A ``400`` or ``413`` carries the code ``invalid-message``, as the adapter's
+    own body errors do, and a ``404`` the code ``not-found``; ``path`` is
+    route-relative and selects the area only.
+    """
+    code = "not-found" if status == 404 else "invalid-message"
+    return _route_error({"path": path, "root_path": ""}, status, code, reason, {})
+
+
 def _endpoint_segment(key: object) -> str:
     """Validate one ``endpoints`` key as a single route-relative path segment."""
     if (
@@ -504,7 +515,11 @@ def create_dsp_app(
 
     The request body is bounded by the ``request_body_bytes`` and
     ``json_depth`` of :attr:`~httk.serve.dsp.provider.DspProvider.limits`: a
-    larger body answers ``413`` and a deeper one ``400``. A request that the
+    larger body answers ``413`` and a deeper one ``400``. The size limit and a
+    malformed ``Content-Length`` are answered by the adapter's request boundary
+    (see :func:`~httk.serve.http.openapi.create_openapi_app`) on any DSP path,
+    after authentication and the ownership check, and before the method or
+    body is examined; the ``endpoints`` applications are served ahead of it. A request that the
     provider's process or pending-callback limits refuse answers ``429`` with
     ``Retry-After: 30`` (see
     :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`); the
@@ -613,6 +628,7 @@ def create_dsp_app(
         debug=debug,
         path_converters={"id": "path"},
         limits=limits,
+        boundary_error_response=_boundary_rejection,
     )
     app.router.redirect_slashes = False
     app.add_exception_handler(404, _not_found)

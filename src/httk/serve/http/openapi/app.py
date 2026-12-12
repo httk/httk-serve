@@ -23,6 +23,7 @@ from .._body import (
 )
 from .._routing import _guarded_starlette
 from ..apptypes import ResponseHook, ServeApp
+from ..boundary import BoundaryErrorResponse, RequestBoundary
 from ..fields import _combined_fields
 from ..limits import DEFAULT_HTTP_LIMITS, HttpLimits, resolve_limits
 from .schemas import _MISMATCH, OpenAPISchemaError, OpenAPISchemaRegistry
@@ -569,6 +570,7 @@ def create_openapi_app(
     debug: bool = False,
     path_converters: Mapping[str, str] | None = None,
     limits: HttpLimits | None = None,
+    boundary_error_response: BoundaryErrorResponse | None = None,
 ) -> ServeApp:
     """Create a Starlette app from a constrained OpenAPI 3.1 contract.
 
@@ -592,8 +594,20 @@ def create_openapi_app(
     ``413`` for an oversized body and ``400`` otherwise; a schema mismatch is
     described only by the class of the failed keyword. Requests that reach no
     operation get Starlette's plain-text ``404``/``405``, trailing-slash
-    variants of routes are not redirected, and a decoded path holding a C0
-    control character or DEL answers the plain ``404`` before routing.
+    variants of routes are not redirected.
+
+    The application is wrapped in a :class:`~httk.serve.http.boundary.RequestBoundary`
+    with its ``request_body_bytes`` limit, so every request is bounded before
+    the adapter routes it, whether or not its operation reads a body: a decoded
+    path holding a C0 control character or DEL answers ``404``, a
+    ``Content-Length`` that is not decimal digits only ``400``, a declared or
+    received body over the limit ``413``, and nothing is sent once the client
+    has disconnected mid-request. These answers lie outside the contract: they
+    may come on any operation and are not checked against its declared
+    statuses. They come from ``boundary_error_response``, or are fixed plain
+    text; a protocol with its own error documents should pass the former.
+    Middleware a caller adds to the application afterwards runs before the
+    boundary.
 
     :param contract: Parsed contract, or a caller-owned OpenAPI path document.
     :param operations: Operation-id-to-handler mapping.
@@ -621,18 +635,26 @@ def create_openapi_app(
     :param path_converters: OpenAPI path parameter to Starlette converter mapping.
     :param limits: Request limits overriding
         :data:`~httk.serve.http.limits.DEFAULT_HTTP_LIMITS` key by key.
+    :param boundary_error_response: Builds the application's own answer to a
+        request its request boundary refuses (see
+        :data:`~httk.serve.http.boundary.BoundaryErrorResponse`); by default
+        fixed plain text.
     :return: Mountable Starlette application.
     :raises OpenAPIContractError: If the operations or the contract are incomplete
         or unsupported, if a handler cannot satisfy an operation's declared inputs
         by name, or if ``contract`` and ``schemas`` disagree about which schema
         registry to use.
-    :raises TypeError: If a ``limits`` value is not an ``int``.
+    :raises TypeError: If a ``limits`` value is not an ``int``, or
+        ``boundary_error_response`` is given but not callable.
     :raises ValueError: If ``limits`` names an unknown key or a non-positive value.
     """
     from .binding import bind_operation  # local: see the TYPE_CHECKING import above
     from .contract import OpenAPIContract  # local: see the TYPE_CHECKING import above
 
     resolved_limits = resolve_limits(limits, DEFAULT_HTTP_LIMITS)
+    if boundary_error_response is not None and not callable(boundary_error_response):
+        # Starlette builds middleware at the first request: refuse it now.
+        raise TypeError("boundary_error_response must be callable")
     if isinstance(contract, OpenAPIContract):
         if schemas is not None:
             raise OpenAPIContractError("schemas must not be supplied together with an OpenAPIContract")
@@ -700,7 +722,13 @@ def create_openapi_app(
 
         endpoint.__name__ = operation.operation_id
         routes.append(Route(route_path, endpoint, methods=[operation.method.upper()]))
-    return _guarded_starlette(debug=debug, routes=routes, lifespan=lifespan)
+    app = _guarded_starlette(debug=debug, routes=routes, lifespan=lifespan)
+    app.add_middleware(
+        RequestBoundary,
+        request_body_bytes=resolved_limits["request_body_bytes"],
+        error_response=boundary_error_response,
+    )
+    return app
 
 
 __all__ = [
