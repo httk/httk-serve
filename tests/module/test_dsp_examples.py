@@ -6,15 +6,15 @@ discovery, the session endpoint and a session-bound negotiation request.
 """
 
 import runpy
-from pathlib import Path
 
 import pytest
+from conftest import REPO_ROOT
 from starlette.testclient import TestClient
 
 from httk.serve.dsp import DSP_CONTEXT, DspProvider
 from httk.serve.http import ANONYMOUS_SESSION_PROTOCOL
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLES = REPO_ROOT / "examples"
 
 
 def _load(relative: str) -> dict[str, object]:

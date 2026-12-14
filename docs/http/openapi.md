@@ -74,7 +74,7 @@ OpenAPI contract as package data, binds each operation to a provider method, and
 builds the app with `create_openapi_app` (see `httk/serve/dsp/api.py`). Because
 the contract accessors let an implementation be tested against its own document,
 `httk.serve.dsp` checks that the errors and media types written in Python cannot
-drift from the contract (`tests/test_dsp_contract_agreement.py`).
+drift from the contract (`tests/module/test_dsp_contract_agreement.py`).
 
 ## Details
 

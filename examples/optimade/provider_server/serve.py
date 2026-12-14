@@ -29,7 +29,7 @@ from httk.serve.optimade import adapter_from_providers, serve
 
 # Run this example by hand (``python examples/optimade/provider_server/serve.py``): it
 # binds port 8080 and serves until interrupted, so the examples smoke test in
-# tests/test_examples.py must not launch it unattended.
+# tests/module/test_examples.py must not launch it unattended.
 HTTK_EXAMPLE_NO_AUTORUN = True
 
 

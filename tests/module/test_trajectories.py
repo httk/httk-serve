@@ -115,7 +115,6 @@ def test_nframes_and_reference_frames_present() -> None:
 
 
 def test_helper_matches_core_members_of_vendored_definition() -> None:
-    pytest.importorskip('httk.core')
     try:
         official = load_entry_type_definition('https://schemas.optimade.org/defs/v1.3/entrytypes/optimade/trajectories')
         structures = load_entry_type_definition('https://schemas.optimade.org/defs/v1.3/entrytypes/optimade/structures')

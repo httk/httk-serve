@@ -343,9 +343,9 @@ def test_protocol_identifiers_are_httk_owned() -> None:
 
 def test_the_documented_example_runs() -> None:
     """The ``docs/http/sessions.md`` example is executed, not only rendered."""
-    from pathlib import Path
+    from conftest import REPO_ROOT
 
-    page = (Path(__file__).resolve().parents[1] / "docs" / "http" / "sessions.md").read_text(encoding="utf-8")
+    page = (REPO_ROOT / "docs" / "http" / "sessions.md").read_text(encoding="utf-8")
     [example] = [block.split("\n", 1)[1] for block in page.split("```")[1::2] if block.startswith("python\n")]
     result = subprocess.run([sys.executable, "-c", example], capture_output=True, check=True, text=True)
     assert result.stdout.strip() == "True True"

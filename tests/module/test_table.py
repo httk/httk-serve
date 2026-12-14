@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import REPO_ROOT
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
@@ -338,7 +339,7 @@ def test_table_multiple_widgets_assets_and_nested_deployment_relative_urls(tmp_p
     assert "response.status === 409 || response.status === 410" in js.text
     assert "Reload the page to continue." in js.text
     assert css.status_code == 200 and ".httk-serve-table" in css.text
-    assert '"assets/*.js"' in (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"assets/*.js"' in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 
 def test_static_publish_renders_first_page_and_disables_live_pagination(tmp_path: Path) -> None:

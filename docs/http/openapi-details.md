@@ -87,7 +87,7 @@ Response values are schema validated before they are serialized.
 These accessors also let an implementation be tested against its own contract, so
 that facts written in Python — which error document an operation produces, which
 media types it can return — cannot silently drift from the document that declares
-them. `httk.serve.dsp` does this in `tests/test_dsp_contract_agreement.py`.
+them. `httk.serve.dsp` does this in `tests/module/test_dsp_contract_agreement.py`.
 
 ## Binding handler parameters
 

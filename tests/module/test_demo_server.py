@@ -5,13 +5,14 @@ These exercise the real demo adapter (``examples/optimade/demo_server/serve.py``
 they assert actual row inclusion/exclusion rather than just translation trees.
 """
 
-import os
 import sys
+
+from conftest import REPO_ROOT
 
 from httk.serve.optimade.backend import execute_query
 from httk.serve.optimade.filter import parse_optimade_filter
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples/optimade", "demo_server"))
+sys.path.insert(0, str(REPO_ROOT / "examples" / "optimade" / "demo_server"))
 
 import serve
 

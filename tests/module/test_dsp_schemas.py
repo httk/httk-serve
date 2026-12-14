@@ -15,6 +15,7 @@ pytest.importorskip("pyshacl")
 pytest.importorskip("rdflib")
 
 import yaml
+from conftest import REPO_ROOT
 from jsonschema import Draft201909Validator
 from openapi_spec_validator import validate
 from pyshacl import validate as validate_shacl
@@ -25,7 +26,7 @@ from httk.serve.dsp import DspDatasetPublication, DspProvider, DspPublicationRec
 from httk.serve.dsp.validation import dsp_contract
 from httk.serve.http.openapi import OpenAPISchemaError
 
-SCHEMAS = Path(__file__).parents[1] / "src" / "httk" / "serve" / "dsp" / "schemas"
+SCHEMAS = REPO_ROOT / "src" / "httk" / "serve" / "dsp" / "schemas"
 
 
 def _without_external_schema_refs(value):

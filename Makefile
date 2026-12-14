@@ -7,7 +7,7 @@ DIST_DIR ?= dist
 # between httk repositories (read by docs/conf.py via HTTK_DOCS_BASE_URL).
 DOCS_BASE_URL ?= https://docs.httk.org
 
-.PHONY: docs docs-live docs-clean docs-inventories docs-lock docs-lock-check clean dist-clean dist dist-check release-check release-prepare format format-check typecheck typecheck_pyright lint test test-js test-browser test_fastfail test-extended test-extended-fastfail audit validate
+.PHONY: docs docs-live docs-clean docs-inventories docs-lock docs-lock-check clean dist-clean dist dist-check release-check release-prepare format format-check typecheck typecheck_pyright lint test test-js test-browser test_fastfail test-extended test-extended-fastfail test-integration test-all ci-all audit validate
 
 docs: docs-clean
 	HTTK_DOCS_BASE_URL=$(DOCS_BASE_URL) $(PYTHON) -m sphinx -E -a -b html -W --keep-going docs docs/_build/html
@@ -59,6 +59,7 @@ format-check: lint
 	$(PYTHON) -m ruff format --check src examples tests tools
 
 lint:
+	$(PYTHON) tools/check_test_layout.py
 	$(PYTHON) -m ruff check src examples tests tools
 	pydoclint --quiet src
 
@@ -69,7 +70,7 @@ typecheck:
 	$(PYTHON) -m mypy
 
 test:
-	$(PYTHON) -m pytest
+	$(PYTHON) -m pytest tests/module
 
 test-js:
 	$(NODE) --test tests/serve-optimade-table-protocol.test.mjs tests/serve-optimade-table-controller.test.mjs tests/serve-optimade-present.test.mjs
@@ -78,17 +79,28 @@ test-browser:
 	$(NPM) run test-browser
 
 test_fastfail:
-	$(PYTHON) -m pytest -q -x
+	$(PYTHON) -m pytest tests/module -q -x
 
 test-extended:
-	HTTK_TEST_PROFILE=extended $(PYTHON) -m pytest -q -m ""
+	HTTK_TEST_PROFILE=extended $(PYTHON) -m pytest tests/module -q -m ""
 
 test-extended-fastfail:
-	HTTK_TEST_PROFILE=extended $(PYTHON) -m pytest -q -m "" -x
+	HTTK_TEST_PROFILE=extended $(PYTHON) -m pytest tests/module -q -m "" -x
+
+# Tests needing httk distributions beyond those pyproject.toml declares (see tests/README.md);
+# run by ci-all, not by ci. Same command as test-extended-fastfail, on tests/integration;
+# pytest's exit status 5 (no test selected) counts as success.
+test-integration:
+	@if [ ! -d tests/integration ]; then echo "no integration tests"; exit 0; fi; \
+	HTTK_TEST_PROFILE=extended $(PYTHON) -m pytest tests/integration -q -m "" -x || [ $$? -eq 5 ]
+
+test-all: test-extended-fastfail test-js test-integration
 
 check: format-check typecheck typecheck_pyright test
 
 ci: format-check typecheck typecheck_pyright test-extended-fastfail test-js
+
+ci-all: ci test-integration
 
 # Eclipse DSP TCK against the httk.serve.dsp fixture provider; not part of ci.
 # Needs Java and either Docker or network access to the image registry; see tools/tck/README.md.

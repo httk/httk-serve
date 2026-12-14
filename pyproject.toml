@@ -102,6 +102,7 @@ release = [
 default = []
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests/module"]
 addopts = "-m 'not extended'"
 markers = [
   "extended: full-depth test case; selected only by the extended test profile",

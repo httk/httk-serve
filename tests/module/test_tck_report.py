@@ -10,9 +10,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import REPO_ROOT
 from starlette.testclient import TestClient
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = REPO_ROOT
 
 
 def _properties(path: Path) -> dict[str, str]:

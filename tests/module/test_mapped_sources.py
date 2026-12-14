@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httk.atomistic  # noqa: F401  (structure mapping needs it; declared through [dev])
 import httpx2
 import pytest
 
@@ -16,8 +17,6 @@ from httk.serve.optimade import (
     execute_query,
     parse_optimade_filter,
 )
-
-pytest.importorskip("httk.atomistic")
 
 KEYS = {
     "id": "mat_id",
