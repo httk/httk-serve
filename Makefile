@@ -98,7 +98,7 @@ test-all: test-extended-fastfail test-js test-integration
 
 check: format-check typecheck typecheck_pyright test
 
-ci: format-check typecheck typecheck_pyright test-extended-fastfail test-js
+ci: format-check typecheck typecheck_pyright test_fastfail test-js
 
 ci-all: ci test-integration
 
