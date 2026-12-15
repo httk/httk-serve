@@ -60,6 +60,7 @@ come from installed distributions, such as those written by
 | `--record-class MODULE:CLASS` | Record class the store was written with that no installed distribution registers; repeatable. |
 | `--data-path PATH` or `NAME=PATH` | Filesystem location of the stored files (`PATH/<workspace name>`, or workspace `NAME` at `PATH`; `NAME=PATH` is repeatable). The service serves the bytes of registered files itself at `/data/...`. Exclusive with `--data-url` (see {doc}`serving_stores`). |
 | `--data-url URL` | External file server replacing the leading `data` of `files` entry URLs, e.g. `https://example.org/files` (absolute http(s), or a root-relative `/...`); stored entries are unchanged. |
+| `-w WORKSPACE`, `--run SELECTOR` | Serve a workspace's files and print the OPTIMADE URL of a job's stored run, as for `httk serve STORE` ({doc}`../combined/index`). |
 | `--public-url URL` | Public base URL of the API. Without it, links are derived from each request's host, scheme, and ASGI root path. |
 | `--allowed-host HOST[:PORT]` | Without `--public-url`, a host the `Host` header of a request may name; repeatable, replaces `allowed_hosts` of the configuration file. `*` admits any host. See below. |
 | `--host HOST`, `--port PORT` | TCP interface and port to bind (default `127.0.0.1:8080`). |
@@ -69,7 +70,7 @@ come from installed distributions, such as those written by
 | `--no-access-log` | Disable uvicorn's per-request access log, e.g. when the proxy already logs requests. |
 
 `--check` takes only `STORE` and the `--optimade-config`, `--record-class`,
-`--data-path`, `--data-url`, and `--allowed-host` options.
+`--data-path`, `--data-url`, `--allowed-host`, `-w` and `--run` options.
 
 With `--data-path`, served `files` URLs are `<request origin>[<root path>]/data/<name>/<path>`; behind a reverse proxy, `--public-url` decides them instead (`<public URL>/data/...`), so route `/data/` to the service.
 

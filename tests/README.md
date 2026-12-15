@@ -5,7 +5,7 @@ tests/
   conftest.py, *_fixtures.py, *_support.py, browser_fixtures/, clickhouse/, *.mjs
                  shared support (TESTS_DIR, REPO_ROOT) and the JavaScript/browser tests
   module/        tests needing only the httk distributions this repository declares
-  integration/   tests needing further httk-* distributions (none at present)
+  integration/   tests needing further httk-* distributions (httk serve with httk-workflow workspaces)
 ```
 
 Tests may depend only on the httk distributions this repository declares, directly or

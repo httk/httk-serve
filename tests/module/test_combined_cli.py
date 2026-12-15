@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +75,23 @@ def test_parser_mutual_exclusions(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "public_base_url" in capsys.readouterr().err
     assert _run(["--check", str(tmp_path / "missing.sqlite")], tmp_path) == 2
     assert "does not exist" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["-w", "ws"], ["--run", "silicon"], ["--no-site", "--run", "silicon"]])
+def test_workspace_options_need_httk_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    store = str(_store(tmp_path))
+    # The working directory looks like a workspace, but without httk-workflow it is not one.
+    (tmp_path / ".httk-workspace").mkdir()
+    (tmp_path / ".httk-workspace" / "format.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "httk.workflow.serving", None)
+    assert _run(["--check", store, *argv], tmp_path) == 2
+    assert "needs httk-workflow (install httk2)" in capsys.readouterr().err
+    # Without them, nothing changes.
+    assert _run(["--check", store, "--data-path", str(tmp_path / "files")], tmp_path) == 0
+    captured = capsys.readouterr()
+    assert "/optimade/v1/files" in captured.out.split() and "Files:" not in captured.out and not captured.err
 
 
 def test_check_with_data_path_and_custom_site(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

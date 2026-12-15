@@ -29,6 +29,7 @@ from httk.core import FileRecord
 from httk.core.report import configure_reporting
 from uvicorn.config import STARTUP_FAILURE
 
+from httk.serve import _workspace
 from httk.serve.http import ServeApp
 
 from .model.config import OptimadeConfig
@@ -527,6 +528,12 @@ def _serve(arguments: argparse.Namespace) -> int:
         print(f"httk serve: warning: {warning}", file=sys.stderr)
     location = f"unix:{arguments.uds}" if arguments.uds is not None else f"http://{arguments.host}:{arguments.port}"
     print(f"Serving {store_path} ({', '.join(api.state.schema.all_entries)}) at {location}", flush=True)
+    if arguments.baseurl is not None:
+        base = arguments.baseurl.rstrip("/")
+    else:
+        root = _normalized_root_path(arguments.root_path)
+        base = location + ("/" + root if root else "")
+    _workspace.print_lines(arguments, entry_base=None, optimade_base=base)
     options: dict[str, Any] = {
         "root_path": arguments.root_path,
         "access_log": not arguments.no_access_log,
@@ -591,4 +598,5 @@ def _check(arguments: argparse.Namespace) -> int:
         return 1
     for entry in api.state.schema.all_entries:
         print(entry)
+    _workspace.print_lines(arguments, entry_base=None, optimade_base="")
     return 0

@@ -160,3 +160,9 @@ disable_error_code = ["import-untyped"]
 # httk-store is type-checked in its own repository.
 module = ["httk.store", "httk.store.*", "httk.registry.entries.store"]
 follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+# httk-workflow is not a dependency: httk.serve._workspace imports its serving seam lazily.
+module = ["httk.workflow", "httk.workflow.*"]
+follow_imports = "silent"
+ignore_missing_imports = true

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Protocol
 
+from . import _workspace
 from .combined import cli as combined_cli
 from .optimade import cli as optimade_cli
 from .web import cli as web_cli
@@ -44,6 +45,8 @@ _FLAGS = {
     "data_url": "--data-url",
     "public_url": "--public-url",
     "allowed_hosts": "--allowed-host",
+    "workspace": "-w/--workspace",
+    "run": "--run",
     "compatibility_mode": "--compatibility-mode",
     "config_name": "--site-config",
     "host": "--host",
@@ -56,7 +59,7 @@ _FLAGS = {
 }
 # Restricted options default to None so an explicit value is detectable; these fill in afterwards.
 _DEFAULTS = {"host": "127.0.0.1", "port": 8080, "root_path": "", "workers": 1, "config_name": "config"}
-_STORE = {"config", "records", "data_path", "data_url", "public_url", "allowed_hosts"}
+_STORE = {"config", "records", "data_path", "data_url", "public_url", "allowed_hosts", "workspace", "run"}
 _BIND = {"host", "port", "uds", "root_path", "workers", "no_access_log"}
 _SITE = {"site", "compatibility_mode", "config_name"}
 # Each mode's allowed options and its handler, looked up by name in its module at dispatch.
@@ -127,6 +130,21 @@ def build_parser(program: str) -> argparse.ArgumentParser:
             "serve file-entry URLs that start with data/ under the external URL instead, "
             "e.g. https://example.org/files (stored entries are unchanged)"
         ),
+    )
+    store.add_argument(
+        "-w",
+        "--workspace",
+        metavar="WORKSPACE",
+        help=(
+            "workspace (registered name or directory) whose stored files to serve and in which --run selects jobs "
+            "(default: the workspace the working directory is in, or with --run an existing default workspace)"
+        ),
+    )
+    store.add_argument(
+        "--run",
+        metavar="SELECTOR",
+        action="append",
+        help="print the URL of the stored run of each job SELECTOR names (needs httk-workflow); repeatable",
     )
     store.add_argument(
         "--public-url",
@@ -206,8 +224,17 @@ def command(argv: Sequence[str], context: CLIContextLike) -> int:
     try:
         arguments = parser.parse_args(list(argv))
         handler = _handler(parser, arguments)
+        workspace, sources = (
+            (None, []) if arguments.store is None else _workspace.resolve(parser, arguments, context.cwd)
+        )
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 1
+    if arguments.store is not None:
+        try:
+            _workspace.prepare(arguments, workspace, sources)
+        except optimade_cli._OPEN_ERRORS as exc:
+            print(f"httk serve: {exc}", file=sys.stderr)
+            return 2
     return handler(arguments)
 
 

@@ -127,6 +127,8 @@ def test_missing_target_is_a_parser_error(tmp_path: Path, capsys: pytest.Capture
         (["db.sqlite", "--no-site", "--site", "site"], "--site"),
         (["db.sqlite", "--no-site", "--check", "--public-url", "https://x.example"], "--public-url"),
         (["db.sqlite", "--list-widgets"], "--list-widgets"),
+        (["--site", "site", "-w", "ws"], "-w/--workspace"),
+        (["--site", "site", "--check", "--run", "silicon"], "--run"),
     ],
 )
 def test_options_foreign_to_the_mode_are_parser_errors(

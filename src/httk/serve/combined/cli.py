@@ -21,6 +21,7 @@ import uvicorn
 from httk.store import EntryStore
 from uvicorn.config import STARTUP_FAILURE
 
+from httk.serve import _workspace
 from httk.serve.http import ServeApp
 from httk.serve.optimade.cli import (
     _OPEN_ERRORS,
@@ -162,6 +163,9 @@ def _serve(arguments: argparse.Namespace) -> int:
         site = location + ("/" + root if root else "")
     entries = ", ".join(app.state.optimade_app.state.schema.all_entries)
     print(f"Serving {settings['store']} ({entries})\nSite: {site}/\nOPTIMADE: {site}/optimade/", flush=True)
+    _workspace.print_lines(
+        arguments, entry_base=site if arguments.site is None else None, optimade_base=f"{site}/optimade"
+    )
     options: dict[str, Any] = {
         "root_path": arguments.root_path,
         "access_log": not arguments.no_access_log,
@@ -205,4 +209,9 @@ def _check(arguments: argparse.Namespace) -> int:
         return 1
     for entry in app.state.optimade_app.state.schema.all_entries:
         print(f"/optimade/v1/{entry}")
+    root = _normalized_root_path(arguments.root_path)
+    base = arguments.public_base_url.rstrip("/") if arguments.public_base_url else "/" + root if root else ""
+    _workspace.print_lines(
+        arguments, entry_base=base if arguments.site is None else None, optimade_base=f"{base}/optimade"
+    )
     return 0
