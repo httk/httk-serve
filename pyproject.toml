@@ -139,7 +139,7 @@ include = ["src", "examples"]
 # It is not part of the distribution and cannot resolve against httk-serve's deps.
 exclude = ["examples/legacy/search_app/src/functions"]
 extraPaths = ["src", "../httk-store/src"]
-venvPath = ".."
+venvPath = "../.."
 venv = ".venv"
 reportMissingImports = true
 
