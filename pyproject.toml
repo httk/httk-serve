@@ -138,9 +138,7 @@ include = ["src", "examples"]
 # full stack (httk.db, httk.atomistic.Compound), APIs with no httk₂ equivalent.
 # It is not part of the distribution and cannot resolve against httk-serve's deps.
 exclude = ["examples/legacy/search_app/src/functions"]
-extraPaths = ["src", "../httk-store/src"]
-venvPath = "../.."
-venv = ".venv"
+extraPaths = ["src"]
 reportMissingImports = true
 
 [tool.mypy]
