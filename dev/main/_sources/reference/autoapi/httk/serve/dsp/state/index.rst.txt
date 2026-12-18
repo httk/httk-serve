@@ -1,0 +1,462 @@
+httk.serve.dsp.state
+====================
+
+.. py:module:: httk.serve.dsp.state
+
+.. autoapi-nested-parse::
+
+   Locked, non-durable state repository for DSP negotiations and transfers.
+
+
+
+Exceptions
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.state.TransitionRejected
+   httk.serve.dsp.state.ProcessLimitReached
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.state.DspState
+
+
+Module Contents
+---------------
+
+.. py:exception:: TransitionRejected
+
+   Bases: :py:obj:`RuntimeError`
+
+
+   Report that a process is not in a state that admits the requested transition.
+
+   The process may have a callback pending, be out of sync, or be in a state
+   outside the transition's expected states.
+
+
+.. py:exception:: ProcessLimitReached
+
+   Bases: :py:obj:`RuntimeError`
+
+
+   Report that storing a new process would exceed a process limit; nothing was stored.
+
+
+.. py:class:: DspState(*, processes_per_party = None, processes = None)
+
+   Own immutable DSP process snapshots behind one asynchronous lock.
+
+   The repository is deliberately in-memory only. Callback transitions are
+   reserved with a unique pending token while holding the lock, sent by the
+   provider outside the lock, then committed only when the reservation still
+   belongs to that callback.
+
+   A process entering a terminal state (``FINALIZED`` or ``TERMINATED`` for a
+   negotiation, ``COMPLETED`` or ``TERMINATED`` for a transfer) records the
+   ``now`` its settlement is given as its ``terminal_at``; the repository
+   reads no clock. Records stay until :meth:`evict` or one of the bulk
+   evictions removes them, together with every index entry pointing at them.
+
+   :param processes_per_party: Most records (negotiations and transfers, in
+       any state) one party may hold, or ``None`` for no bound.
+   :param processes: Most records in total, or ``None`` for no bound.
+
+
+   .. py:method:: create_negotiation(record, *, admit = None)
+      :async:
+
+
+      Store a new negotiation process.
+
+      :param record: Initial negotiation record to store.
+      :param admit: Optional check run under the lock once the record is known
+          to fit, just before it is stored; any exception it raises
+          propagates and nothing is stored. It must be brief and perform no I/O.
+      :return: Stored immutable snapshot.
+      :raises ValueError: If its provider process identifier already exists.
+      :raises ProcessLimitReached: If the party, or the repository, already
+          holds its limit of records.
+
+
+
+   .. py:method:: get_or_create_transfer_for_consumer(consumer, consumer_pid, create, *, admit = None)
+      :async:
+
+
+      Atomically recover or construct one transfer for a party's consumer process ID.
+
+      This is the only way a transfer is stored. Recovery is scoped to the
+      party: two parties using the same consumer process identifier never see
+      each other's transfer. ``create`` runs only when no existing process is
+      found and is called while the lock is held. It must perform no I/O; this
+      lets callers defer ID allocation until an idempotent retry is known to be
+      new.
+
+      :param consumer: Authenticated party identifier owning the transfer.
+      :param consumer_pid: Consumer transfer-process identifier to recover.
+      :param create: Zero-argument constructor for a new immutable record.
+      :param admit: Optional check run under the lock only for a new record,
+          once it is known to fit, just before it is stored; any exception it
+          raises propagates and nothing is stored. It must be brief and
+          perform no I/O.
+      :return: ``(record, True)`` when stored, otherwise the existing record
+          and ``False``.
+      :raises ValueError: If the constructed record conflicts or uses a different
+          party or consumer PID.
+      :raises ProcessLimitReached: If a new record is needed and the party, or
+          the repository, already holds its limit of records; an existing
+          record is recovered whatever the limits.
+
+
+
+   .. py:method:: transfer_for_consumer(consumer, consumer_pid)
+      :async:
+
+
+      Return a party's transfer identified by its consumer process ID.
+
+      :param consumer: Authenticated party identifier owning the transfer.
+      :param consumer_pid: Consumer transfer-process identifier.
+      :return: Current immutable snapshot, or ``None`` when the party has none.
+
+
+
+   .. py:method:: negotiation(provider_pid)
+      :async:
+
+
+      Return one negotiation snapshot.
+
+      :param provider_pid: Provider process identifier to resolve.
+      :return: Immutable negotiation snapshot.
+      :raises KeyError: If no such process exists.
+
+
+
+   .. py:method:: transfer(provider_pid)
+      :async:
+
+
+      Return one transfer snapshot.
+
+      :param provider_pid: Provider transfer-process identifier to resolve.
+      :return: Immutable transfer snapshot.
+      :raises KeyError: If no such process exists.
+
+
+
+   .. py:method:: agreement(consumer, agreement_id)
+      :async:
+
+
+      Return a party's acknowledged agreement and its negotiation state.
+
+      Agreements are indexed by the party that negotiated them, so another
+      party's agreement is indistinguishable from an unknown one.
+
+      :param consumer: Authenticated party identifier the agreement was made with.
+      :param agreement_id: Agreement identifier to resolve.
+      :return: Agreement record paired with its negotiation's current state, or
+          ``None`` when the party has no such agreement.
+
+
+
+   .. py:method:: expired(now)
+      :async:
+
+
+      Return the open processes whose consumer can no longer authenticate.
+
+      A process is open when its state is not terminal; one with a callback in
+      flight is left out until that callback settles.
+
+      :param now: Aware current time; a consumer expiring at or before it has expired.
+      :return: Provider process identifiers of such negotiations, then of such transfers.
+
+
+
+   .. py:method:: reserve_expired(now, *, admit = None)
+      :async:
+
+
+      Reserve the termination of the open processes whose consumer can no longer authenticate.
+
+      Of the processes :meth:`expired` reports, transfers first, each one that
+      ``admit`` accepts is reserved, in one hold of the lock, with a unique
+      ``termination`` token, so that it can make no other transition until
+      the reservation settles.
+
+      :param now: Aware current time; a consumer expiring at or before it has expired.
+      :param admit: Optional check run under the lock with a process's party
+          just before the process is reserved; a process it refuses is left
+          as it is. It must be brief and perform no I/O.
+      :return: Pre-reservation snapshots and tokens of such negotiations, then of such transfers.
+
+
+
+   .. py:method:: evict(record)
+      :async:
+
+
+      Remove a process and every index entry pointing at it.
+
+      For a negotiation these are its agreement's entry; for a transfer its
+      party's consumer process identifier entry (its idempotency key) and the
+      digests of its current and pending data credentials. The process is
+      looked up by its provider process identifier, so any snapshot of it
+      will do. Afterwards the process, its agreement and its credentials are
+      unknown, as if they had never existed.
+
+      :param record: Snapshot of the negotiation or transfer to remove.
+      :return: Whether the process existed and was removed.
+
+
+
+   .. py:method:: evict_expired(cutoff, *, busy = None)
+      :async:
+
+
+      Remove every process, in any state, whose consumer expired at or before ``cutoff``, as :meth:`evict` does.
+
+      Finding and removing the processes take one hold of the lock. A process
+      that ``busy`` reports is kept and returned instead, so that the caller
+      can settle what keeps it busy and call again.
+
+      :param cutoff: Aware time.
+      :param busy: Optional check, run under the lock with a process's kind
+          and provider process identifier, of whether something outside the
+          repository still uses the process. It must be brief and perform no I/O.
+      :return: Number of processes removed, and the ``(kind, providerPid)``
+          keys of the processes kept because they are busy.
+
+
+
+   .. py:method:: evict_retained(now, *, terminal_retention, agreement_retention, busy = None)
+      :async:
+
+
+      Remove the terminal processes that their retention no longer keeps, as :meth:`evict` does.
+
+      Removed, in one hold of the lock:
+
+      - a ``TERMINATED`` negotiation, and a ``COMPLETED`` or ``TERMINATED``
+        transfer, terminal for at least ``terminal_retention``;
+      - a ``FINALIZED`` negotiation, with its agreement, once its consumer
+        has expired (at or before ``now``), or, for a consumer that never
+        expires, finalized for at least ``agreement_retention``.
+
+      A process with a callback reservation, or that ``busy`` reports, is
+      never removed, nor a negotiation whose agreement a transfer that is not
+      terminal still uses. A terminal process whose settlement had no time
+      to record (``terminal_at`` is ``None``) gets ``now`` as its
+      ``terminal_at`` instead, so its retention runs from then.
+
+      :param now: Aware current time.
+      :param terminal_retention: How long terminated and completed processes are retained.
+      :param agreement_retention: How long a finalized negotiation of a
+          consumer that never expires is retained.
+      :param busy: Optional check, run under the lock with a process's kind
+          and provider process identifier, of whether something outside the
+          repository still uses the process. It must be brief and perform no I/O.
+      :return: Number of processes removed.
+
+
+
+   .. py:method:: reserve_negotiation(provider_pid, *, expected_states, transition)
+      :async:
+
+
+      Reserve an outbound negotiation transition without holding the lock for I/O.
+
+      :param provider_pid: Provider process identifier to transition.
+      :param expected_states: States from which the transition is valid.
+      :param transition: Descriptive local transition name.
+      :return: Pre-transition snapshot and unique reservation token.
+      :raises KeyError: If no such process exists.
+      :raises TransitionRejected: If another callback is pending or the state is invalid.
+
+
+
+   .. py:method:: reserve_transfer(provider_pid, *, expected_states, transition, data_credential_sha256 = None)
+      :async:
+
+
+      Reserve an outbound transfer transition without holding the lock for I/O.
+
+      This is the only place a data credential is recorded.
+
+      :param provider_pid: Provider transfer-process identifier to transition.
+      :param expected_states: States from which the transition is valid.
+      :param transition: Descriptive local transition name.
+      :param data_credential_sha256: Digest of a data credential this
+          transition carries, bound to this reservation as the pending
+          credential. The transfer's previous credential keeps resolving
+          until :meth:`commit_transfer` replaces it; :meth:`fail_transfer`
+          and :meth:`release_transfer` drop the pending one instead.
+      :return: Pre-transition snapshot and unique reservation token.
+      :raises KeyError: If no such process exists.
+      :raises TransitionRejected: If another callback is pending or the state is invalid.
+
+
+
+   .. py:method:: data_credential_transfer(data_credential_sha256)
+      :async:
+
+
+      Return the transfer one of whose data credentials has this digest.
+
+      :param data_credential_sha256: SHA-256 hex digest of a presented credential.
+      :return: Snapshot of that transfer, paired with whether the digest is
+          that of the credential of a start still being delivered rather than
+          the acknowledged one; ``None`` when no credential has it.
+
+
+
+   .. py:method:: release_transfer(provider_pid, token)
+      :async:
+
+
+      End an outbound transfer reservation that changes nothing, as if it was never made.
+
+      For a callback that is not a transition (a repeated start): the state and
+      delivery health are kept, and a pending data credential is dropped.
+
+      :param provider_pid: Provider transfer-process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_transfer`.
+      :return: Whether this reservation was still current and was released.
+
+
+
+   .. py:method:: release_negotiation(provider_pid, token)
+      :async:
+
+
+      End an outbound negotiation reservation that changes nothing, as if it was never made.
+
+      For a callback that was never attempted: the state and delivery health are kept.
+
+      :param provider_pid: Provider process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_negotiation`.
+      :return: Whether this reservation was still current and was released.
+
+
+
+   .. py:method:: commit_negotiation(provider_pid, token, *, state, agreement, now = None)
+      :async:
+
+
+      Commit an acknowledged negotiation callback when its token still matches.
+
+      :param provider_pid: Provider process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_negotiation`.
+      :param state: Newly acknowledged DSP state.
+      :param agreement: Agreement to store, if an agreement was acknowledged.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Whether this reservation was still current and was committed.
+
+
+
+   .. py:method:: commit_transfer(provider_pid, token, *, state, now = None)
+      :async:
+
+
+      Commit an acknowledged transfer callback when its token still matches.
+
+      A data credential the callback carried replaces the transfer's previous one.
+
+      :param provider_pid: Provider transfer-process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_transfer`.
+      :param state: Newly acknowledged DSP state.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Whether this reservation was still current and was committed.
+
+
+
+   .. py:method:: fail_negotiation(provider_pid, token, *, detail, retries, state = None, now = None)
+      :async:
+
+
+      Record an unacknowledged negotiation callback failure.
+
+      :param provider_pid: Provider process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_negotiation`.
+      :param detail: Safe callback failure detail.
+      :param retries: Delivery attempts used for the failed callback.
+      :param state: State to enter regardless, for a transition the provider
+          makes without the peer's acknowledgement; by default the state is kept.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Whether this reservation was still current and was updated.
+
+
+
+   .. py:method:: fail_transfer(provider_pid, token, *, detail, retries, state = None, now = None)
+      :async:
+
+
+      Record an unacknowledged transfer callback failure.
+
+      A data credential the callback carried is dropped.
+
+      :param provider_pid: Provider transfer-process identifier to update.
+      :param token: Reservation token returned by :meth:`reserve_transfer`.
+      :param detail: Safe callback failure detail.
+      :param retries: Delivery attempts used for the failed callback.
+      :param state: State to enter regardless, for a transition the provider
+          makes without the peer's acknowledgement; by default the state is kept.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Whether this reservation was still current and was updated.
+
+
+
+   .. py:method:: receive_negotiation(provider_pid, *, expected_states, state, check = None, now = None)
+      :async:
+
+
+      Commit an inbound negotiation transition atomically.
+
+      :param provider_pid: Provider process identifier to update.
+      :param expected_states: States from which the inbound transition is valid.
+      :param state: Newly received DSP state.
+      :param check: Optional validation of the current snapshot, run under the
+          lock after the transition is known to be valid; any exception it raises
+          propagates and leaves the process unchanged. It blocks every other
+          state operation while it runs, so it must be brief.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Updated immutable process snapshot.
+      :raises KeyError: If no such process exists.
+      :raises TransitionRejected: If another callback is pending or the state is invalid.
+
+
+
+   .. py:method:: receive_transfer(provider_pid, *, expected_states, state, check = None, now = None)
+      :async:
+
+
+      Commit an inbound transfer transition atomically.
+
+      :param provider_pid: Provider transfer-process identifier to update.
+      :param expected_states: States from which the inbound transition is valid.
+      :param state: Newly received DSP state.
+      :param check: Optional validation of the current snapshot, run under the
+          lock after the transition is known to be valid; any exception it raises
+          propagates and leaves the process unchanged. It blocks every other
+          state operation while it runs, so it must be brief.
+      :param now: Aware time of the settlement, recorded as ``terminal_at``
+          when the process enters a terminal state; ``None`` leaves it unset.
+      :return: Updated immutable process snapshot.
+      :raises KeyError: If no such process exists.
+      :raises TransitionRejected: If another callback is pending or the state is invalid.
+
+
+
