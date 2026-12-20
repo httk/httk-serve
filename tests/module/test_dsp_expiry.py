@@ -238,7 +238,7 @@ def test_an_expired_process_with_a_callback_in_flight_waits_for_a_later_run() ->
         pid = await _negotiation(provider)
         state = provider._state
         _record, token = await state.reserve_negotiation(
-            pid, expected_states=frozenset({"REQUESTED"}), transition="offer"
+            pid, expected_states=frozenset({"REQUESTED"}), transition="offer", token="offer"
         )
         clock.now = EXPIRY
         assert await provider.terminate_expired() == 0
@@ -270,7 +270,7 @@ def test_expired_processes_stop_at_once_and_terminations_hold_at_most_half_the_c
         for _round in range(50):
             await asyncio.sleep(0)
         assert (sender.active, len(sender.calls)) == (4, 4)
-        records = provider._state._negotiations
+        records = provider._state._core._negotiations
         assert all(records[pid].pending_transition is not None for pid in pids)
         assert await provider._state.expired(clock.now) == ((), ())
         waiting = next(pid for pid in pids if pid not in {document["providerPid"] for _url, document in sender.calls})
@@ -306,7 +306,7 @@ def test_terminations_cancelled_while_waiting_for_a_slot_still_terminate() -> No
             await asyncio.sleep(0)
         assert sender.active == 4
         await provider.cancel_automatic()
-        records = provider._state._negotiations
+        records = provider._state._core._negotiations
         for pid in pids:
             record = records[pid]
             assert (record.state, record.pending_transition) == ("TERMINATED", None)
@@ -352,7 +352,7 @@ def test_one_provider_terminates_expired_processes_from_successive_event_loops()
         return pids
 
     pids = asyncio.run(expire_six("a")) + asyncio.run(expire_six("b"))
-    records = provider._state._negotiations
+    records = provider._state._core._negotiations
     for pid in pids:
         record = records[pid]
         assert (record.state, record.pending_transition, record.delivery.out_of_sync) == ("TERMINATED", None, False)
@@ -494,3 +494,79 @@ def test_the_sweep_interval_and_the_clock_are_validated() -> None:
             await provider.terminate_expired()
 
     asyncio.run(exercise())
+
+
+def test_a_reserved_expiry_termination_that_finds_no_background_capacity_is_released(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Background capacity taken between reserving and admitting: that reservation is released and logged."""
+
+    async def exercise() -> str:
+        sender, clock = Sender(), Clock()
+        provider = _provider(sender, clock, limits={"pending_callbacks_per_party": 1})
+        first = await _negotiation(provider, "c1")
+        second = await _negotiation(provider, "c2", consumer=BOB)
+        clock.now = EXPIRY
+        scheduler = provider._scheduler()
+        state = provider._state
+        reserve = state.reserve_expired
+        tokens: list[str] = []
+
+        async def contended(*args: object, **kwargs: object) -> object:
+            reserved = await reserve(*args, **kwargs)  # type: ignore[arg-type]
+            tokens.extend(token for _record, token in reserved[0])
+            assert scheduler.admit(BOB, background=True)  # BOB's only background slot goes elsewhere meanwhile
+            return reserved
+
+        state.reserve_expired = contended  # type: ignore[method-assign]
+        assert await provider.terminate_expired() == 1
+        assert [token.split(":")[2:] for token in tokens] == [["expiry", "1"], ["expiry", "2"]]
+        scheduler.withdraw(BOB, background=True)
+        assert (await state.negotiation(second)).pending_transition is None
+        state.reserve_expired = reserve  # type: ignore[method-assign]
+        await provider.drain_automatic()
+        assert await provider.terminate_expired() == 1
+        await provider.drain_automatic()
+        assert sorted(document["providerPid"] for _url, document in sender.terminations()) == sorted([first, second])
+        return second
+
+    with caplog.at_level(logging.WARNING, logger="httk.serve.dsp.provider"):
+        second = asyncio.run(exercise())
+    assert [record.getMessage() for record in caplog.records] == [
+        (
+            "expired DSP negotiation process found no background callback capacity; its termination was released "
+            f"for a later run: providerPid={second!r}"
+        )
+    ]
+
+
+@pytest.mark.parametrize("scope", ["party", "total"])
+def test_a_run_while_earlier_expiry_terminations_are_pending_counts_them(
+    scope: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Background deliveries still pending count against the next run: it reserves nothing it cannot admit."""
+
+    async def exercise() -> None:
+        sender, clock = Sender(), Clock()
+        sender.hold = asyncio.Event()
+        limits = {"pending_callbacks_per_party": 1} if scope == "party" else {"pending_callbacks": 1}
+        provider = _provider(sender, clock, limits=limits)
+        pids = [
+            await _negotiation(provider, "c1"),
+            await _negotiation(provider, "c2", BOB if scope == "total" else ALICE),
+        ]
+        clock.now = EXPIRY
+        assert await provider.terminate_expired() == 1
+        await asyncio.sleep(0)
+        assert await provider.terminate_expired() == 0
+        waiting = [pid for pid in pids if (await provider._state.negotiation(pid)).pending_transition is None]
+        assert len(waiting) == 1
+        sender.hold.set()
+        await provider.drain_automatic()
+        assert await provider.terminate_expired() == 1
+        await provider.drain_automatic()
+        assert sorted(document["providerPid"] for _url, document in sender.terminations()) == sorted(pids)
+
+    with caplog.at_level(logging.WARNING, logger="httk.serve.dsp.provider"):
+        asyncio.run(exercise())
+    assert caplog.records == []

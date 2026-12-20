@@ -255,7 +255,7 @@ def test_a_configured_body_limit_applies_to_every_dsp_area() -> None:
     assert refused.status_code == 413
     document = _validated_error(refused)
     assert (document["@type"], document["providerPid"], document["consumerPid"]) == ("ContractNegotiationError", "", "")
-    assert provider._state._negotiations == {}
+    assert provider._state._core._negotiations == {}
 
 
 def _nested(depth: int) -> JsonValue:
@@ -303,7 +303,7 @@ def test_consumer_pids_must_be_bounded_visible_ascii(name: str, caplog: pytest.L
     with Harness() as harness, caplog.at_level(logging.DEBUG):
         token = harness.token()
         _pid, agreement = harness.finalize(token)
-        negotiations, transfers, callbacks = len(harness.provider._state._negotiations), 0, len(harness.callbacks)
+        negotiations, transfers, callbacks = len(harness.provider._state._core._negotiations), 0, len(harness.callbacks)
         refused = harness.client.post(
             "/dsp/2025-1/negotiations/request",
             json=_message("ContractRequestMessage", consumerPid=value, callbackAddress=CALLBACK, offer=OFFER),
@@ -321,8 +321,8 @@ def test_consumer_pids_must_be_bounded_visible_ascii(name: str, caplog: pytest.L
             )
             _assert_identifier_refusal(refused, "TransferError", field_name, value)
         harness.drain()
-        assert len(harness.provider._state._negotiations) == negotiations
-        assert len(harness.provider._state._transfers) == transfers
+        assert len(harness.provider._state._core._negotiations) == negotiations
+        assert len(harness.provider._state._core._transfers) == transfers
         assert len(harness.callbacks) == callbacks
     # Nothing about the refused requests is logged, let alone their raw control characters.
     assert not any(value and value in record.getMessage() for record in caplog.records)
@@ -349,7 +349,7 @@ def test_identifiers_of_exactly_the_limit_are_accepted_and_the_limit_is_configur
         token = harness.token()
         longest = "!" + "~" * 1022 + "!"
         pid = harness.negotiate(token, longest)
-        assert harness.provider._state._negotiations[pid].consumer_pid == longest
+        assert harness.provider._state._core._negotiations[pid].consumer_pid == longest
     provider = _provider(
         authenticator=_FixedParty("urn:example:party:a"),
         callback_sender=_RecordingSender(),
@@ -429,7 +429,7 @@ def test_a_party_that_is_not_an_identifier_is_an_internal_error(party: str, capl
         assert (document["providerPid"], document["consumerPid"]) == ("", "")
         assert response.headers["cache-control"] == "no-store"
         assert party[:16] not in response.text
-    assert provider._state._negotiations == {}
+    assert provider._state._core._negotiations == {}
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert len(errors) == len(responses)
     for record in errors:
@@ -515,7 +515,7 @@ def test_callback_addresses_are_refused_at_admission_without_creating_anything(n
     with Harness() as harness:
         token = harness.token()
         _pid, agreement = harness.finalize(token)
-        negotiations, callbacks = len(harness.provider._state._negotiations), len(harness.callbacks)
+        negotiations, callbacks = len(harness.provider._state._core._negotiations), len(harness.callbacks)
         for path, type_name, members in (
             ("negotiations/request", "ContractNegotiationError", {"@type": "ContractRequestMessage", "offer": OFFER}),
             (
@@ -538,8 +538,8 @@ def test_callback_addresses_are_refused_at_admission_without_creating_anything(n
             if value:
                 assert value not in response.text
         harness.drain()
-        assert len(harness.provider._state._negotiations) == negotiations
-        assert harness.provider._state._transfers == {}
+        assert len(harness.provider._state._core._negotiations) == negotiations
+        assert harness.provider._state._core._transfers == {}
         assert len(harness.callbacks) == callbacks
 
 
@@ -650,7 +650,7 @@ def test_a_deep_python_offer_is_a_bad_request_not_a_recursion_error(offer: JsonV
         asyncio.run(provider.request_negotiation(request, consumer="urn:example:party:a"))
     assert refusal.value.status_code == 400
     assert refusal.value.code == (code or "invalid-target")
-    assert provider._state._negotiations == {}
+    assert provider._state._core._negotiations == {}
 
 
 def _reordered(value: JsonValue) -> JsonValue:
@@ -682,7 +682,7 @@ def test_the_stored_and_sent_offer_is_the_servers_serialization() -> None:
         pid = created["providerPid"]
         assert isinstance(pid, str)
         # The stored policy holds the server's members in the server's order, key for key.
-        stored = thaw_json(provider._state._negotiations[pid].policy)
+        stored = thaw_json(provider._state._core._negotiations[pid].policy)
         assert json.dumps(stored) == json.dumps(expected)
         await provider.send_offer(pid)
 

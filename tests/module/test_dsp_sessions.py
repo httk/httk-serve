@@ -286,9 +286,9 @@ def test_full_http_flow_with_a_session_token_binds_the_agreement_to_the_session(
         # The gate hands the session's expiry to the creation operations, which record it.
         expires_at = harness.sessions.authenticate(f"Bearer {token}").expires_at  # type: ignore[union-attr]
         state = harness.provider._state
-        assert state._negotiations[pid].consumer == harness.identity(token)
-        assert state._negotiations[pid].consumer_expires_at == expires_at
-        assert state._transfers[transfer].consumer_expires_at == expires_at
+        assert state._core._negotiations[pid].consumer == harness.identity(token)
+        assert state._core._negotiations[pid].consumer_expires_at == expires_at
+        assert state._core._transfers[transfer].consumer_expires_at == expires_at
 
 
 _NEGOTIATION_EVENT = _message(
@@ -717,7 +717,7 @@ def test_scope_rejects_unauthenticated_process_requests_without_the_gate() -> No
     assert request.status_code == 500
     assert _validated_error(request) == _internal_error("ContractNegotiationError", process=True)
     assert request.headers["cache-control"] == "no-store"
-    assert list(harness.provider._state._negotiations) == [pid]
+    assert list(harness.provider._state._core._negotiations) == [pid]
 
 
 def test_verification_refuses_an_agreement_whose_dataset_left_the_catalogue() -> None:
@@ -775,7 +775,7 @@ def test_a_negotiation_request_with_no_published_dataset_is_an_invalid_offer() -
         )
         assert response.status_code == 400, response.text
         assert _validated_error(response)["code"] == "invalid-offer"
-        assert harness.provider._state._negotiations == {}
+        assert harness.provider._state._core._negotiations == {}
 
 
 def test_a_transfer_with_no_published_dataset_is_an_invalid_agreement() -> None:
@@ -790,7 +790,7 @@ def test_a_transfer_with_no_published_dataset_is_an_invalid_agreement() -> None:
         response = harness.transfer(token, agreement, "t2")
         assert response.status_code == 400, response.text
         assert _validated_error(response)["code"] == "invalid-agreement"
-        assert list(harness.provider._state._transfers) == [transfer]
+        assert list(harness.provider._state._core._transfers) == [transfer]
         provider = harness.provider
         with pytest.raises(DspProtocolError) as refusal:
             harness.call(lambda: provider.start_transfer(transfer))
@@ -930,7 +930,7 @@ def test_provider_identifiers_must_be_single_path_segments(identifier: str) -> N
         _pid, agreement = harness.finalize(token)
         provider = harness.provider
         provider._uuid_factory = lambda: identifier
-        negotiations = dict(provider._state._negotiations)
+        negotiations = dict(provider._state._core._negotiations)
         request: dict[str, object] = {
             **_message("ContractRequestMessage", consumerPid="c2", callbackAddress=CALLBACK, offer=OFFER)
         }
@@ -947,9 +947,9 @@ def test_provider_identifiers_must_be_single_path_segments(identifier: str) -> N
         }
         with pytest.raises(RuntimeError, match="single path segment"):
             harness.call(lambda: provider.request_transfer(transfer, consumer=harness.identity(token)))
-        assert provider._state._negotiations == negotiations
-        assert provider._state._transfers == {}
-        assert provider._state._transfers_by_consumer == {}
+        assert provider._state._core._negotiations == negotiations
+        assert provider._state._core._transfers == {}
+        assert provider._state._core._transfers_by_consumer == {}
 
 
 @pytest.mark.parametrize("area", ["negotiations", "transfers"])
@@ -991,7 +991,7 @@ def test_control_characters_in_process_paths_get_the_uniform_404() -> None:
         token = harness.token()
         pid = harness.negotiate(token)
     with TestClient(harness.dsp_app, base_url=BASE) as client:
-        negotiations = len(harness.provider._state._negotiations)
+        negotiations = len(harness.provider._state._core._negotiations)
         request = _message("ContractRequestMessage", consumerPid="c9", callbackAddress=CALLBACK, offer=OFFER)
         checks = [
             ("GET", f"/2025-1/negotiations/{pid}%0A", None, "ContractNegotiationError"),
@@ -1007,7 +1007,7 @@ def test_control_characters_in_process_paths_get_the_uniform_404() -> None:
             assert document["code"] == "not-found"
             assert document["consumerPid"] == ""
             assert response.headers["cache-control"] == "no-store"
-        assert len(harness.provider._state._negotiations) == negotiations
+        assert len(harness.provider._state._core._negotiations) == negotiations
 
 
 @dataclass(frozen=True)
@@ -1061,7 +1061,7 @@ def _internal_errors(authenticator: _Misbehaving) -> None:
         # The body reveals nothing of the request, not even the route's provider process segment.
         assert _validated_error(response) == _internal_error("ContractNegotiationError", process=True)
         assert response.headers["cache-control"] == "no-store"
-    assert list(provider._state._negotiations) == [pid]
+    assert list(provider._state._core._negotiations) == [pid]
 
 
 @pytest.mark.parametrize(

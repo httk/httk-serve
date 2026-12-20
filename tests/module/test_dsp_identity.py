@@ -169,8 +169,8 @@ def test_process_creation_requires_a_party_and_an_aware_expiry(consumer: object)
                 consumer=ALICE,
                 consumer_expires_at="2026-12-02T00:00:00Z",  # type: ignore[arg-type]
             )
-        assert provider._state._negotiations == {}
-        assert provider._state._transfers == {}
+        assert provider._state._core._negotiations == {}
+        assert provider._state._core._transfers == {}
 
     asyncio.run(exercise())
 
@@ -334,7 +334,7 @@ def test_a_catalogue_only_provider_refuses_every_process_method() -> None:
         for call in calls:
             with pytest.raises(RuntimeError, match="require a provider created with an authenticator"):
                 await call
-        assert provider._state._negotiations == {}
+        assert provider._state._core._negotiations == {}
 
     asyncio.run(exercise())
 

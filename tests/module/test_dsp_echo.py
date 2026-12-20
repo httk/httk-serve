@@ -257,7 +257,7 @@ def test_process_responses_never_echo_the_request_but_the_owners_own_consumer_pi
         own_shown=True,
     )
     assert not _echoed(seen, callback_host)
-    (pid,) = harness.provider._state._negotiations
+    (pid,) = harness.provider._state._core._negotiations
     harness.drain()
     _expect(
         c,
@@ -382,7 +382,7 @@ def test_process_responses_never_echo_the_request_but_the_owners_own_consumer_pi
         own_shown=True,
     )
     harness.drain()
-    (transfer_pid,) = harness.provider._state._transfers
+    (transfer_pid,) = harness.provider._state._core._transfers
     assert not _echoed(seen, callback_host)
     # A conflicting replay is refused on the creation path, before any own process is resolved.
     _expect(
@@ -443,7 +443,7 @@ def test_process_responses_never_echo_the_request_but_the_owners_own_consumer_pi
         json=_message(
             "ContractNegotiationTerminationMessage",
             providerPid=second,
-            consumerPid=harness.provider._state._negotiations[second].consumer_pid,
+            consumerPid=harness.provider._state._core._negotiations[second].consumer_pid,
             code=m("code"),
             reason=[m("reason")],
         ),

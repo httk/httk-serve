@@ -123,7 +123,7 @@ class DataHarness(Harness):
             if (
                 self.refuse_repeated_starts
                 and message["@type"] == "TransferStartMessage"
-                and self.provider._state._transfers[str(message["providerPid"])].state == "STARTED"
+                and self.provider._state._core._transfers[str(message["providerPid"])].state == "STARTED"
             ):
                 return 400
             return 503 if self.fail_callbacks else 204
@@ -204,7 +204,7 @@ class DataHarness(Harness):
         return self.client.portal.call(self.provider._state.transfer, transfer)  # type: ignore[union-attr]
 
     def record_for(self, consumer_pid: str):
-        records = self.provider._state._transfers.values()
+        records = self.provider._state._core._transfers.values()
         return next(item for item in records if item.consumer_pid == consumer_pid)
 
     def credential(self, consumer_pid: str = "p1") -> str:
@@ -391,7 +391,7 @@ def test_a_protected_transfer_starts_with_a_bearer_credential_of_which_only_the_
     record = harness.record(transfer)
     assert record.data_credential_sha256 == hashlib.sha256(credential.encode()).hexdigest()
     assert credential not in repr(record)
-    assert credential not in repr(harness.provider._state.__dict__)
+    assert credential not in repr(harness.provider._state._core.__dict__)
     state = harness.client.get(f"/dsp/2025-1/transfers/{transfer}", headers=_bearer(token))
     assert state.status_code == 200 and credential not in state.text
     # A data credential is not a session token, nor a session token a data credential.
@@ -501,7 +501,7 @@ def test_a_consumer_resume_restores_and_a_provider_resume_replaces_the_credentia
     renewed = harness.credential()
     assert renewed != credential
     assert not harness.granted(credential) and harness.granted(renewed)
-    assert list(harness.provider._state._data_credentials.values()) == [transfer]
+    assert list(harness.provider._state._core._data_credentials.values()) == [transfer]
 
 
 def test_a_pending_start_grants_only_its_own_credential_and_a_failed_one_grants_nothing(harness: DataHarness) -> None:
@@ -581,7 +581,7 @@ def test_a_replayed_request_for_a_started_transfer_resends_the_start_with_a_repl
     new = harness.credential()
     assert new != old
     assert not harness.granted(old) and harness.granted(new)
-    assert list(harness.provider._state._data_credentials.values()) == [transfer]
+    assert list(harness.provider._state._core._data_credentials.values()) == [transfer]
     assert harness.record(transfer).state == "STARTED"
     # Without automatic progression a replay only answers.
     assert harness.request_transfer(token, agreement, "p1", automatic=False).status_code == 201
@@ -612,7 +612,7 @@ def test_an_undelivered_repeated_start_changes_nothing(
     record = harness.record(transfer)
     assert record.state == "STARTED" and not record.delivery.out_of_sync and record.pending_transition is None
     assert harness.granted(old) and not harness.granted(new)
-    assert list(harness.provider._state._data_credentials.values()) == [transfer]
+    assert list(harness.provider._state._core._data_credentials.values()) == [transfer]
     assert old not in caplog.text and new not in caplog.text
 
 
@@ -641,7 +641,7 @@ def test_a_cancelled_repeated_start_changes_nothing(harness: DataHarness) -> Non
     record = harness.record(transfer)
     assert record.state == "STARTED" and not record.delivery.out_of_sync and record.pending_transition is None
     assert harness.granted(old) and not harness.granted(new)
-    assert list(harness.provider._state._data_credentials.values()) == [transfer]
+    assert list(harness.provider._state._core._data_credentials.values()) == [transfer]
 
 
 def test_a_repeated_start_racing_a_provider_suspension_is_not_sent(harness: DataHarness) -> None:
@@ -667,7 +667,7 @@ def test_a_repeated_start_racing_a_provider_suspension_is_not_sent(harness: Data
     suspension.result(timeout=10)
     assert harness.record(transfer).state == "SUSPENDED"
     assert not harness.granted(old)
-    assert list(harness.provider._state._data_credentials.values()) == [transfer]
+    assert list(harness.provider._state._core._data_credentials.values()) == [transfer]
 
 
 def test_the_expiry_sweep_ends_a_protected_transfers_access(harness: DataHarness) -> None:
@@ -761,7 +761,7 @@ def test_a_replayed_request_during_a_pending_start_mints_one_credential(harness:
     harness.client.portal.call(harness.gate.set)  # type: ignore[union-attr]
     harness.drain()
     assert sum(message["@type"] == "TransferStartMessage" for _url, message in harness.callbacks) == 1
-    assert list(harness.provider._state._data_credentials.values()) == [first.json()["providerPid"]]
+    assert list(harness.provider._state._core._data_credentials.values()) == [first.json()["providerPid"]]
     assert harness.granted(harness.credential())
 
 

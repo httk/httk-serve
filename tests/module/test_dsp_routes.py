@@ -129,8 +129,8 @@ def test_control_characters_answer_the_dsp_404_before_routing(mode: str, charact
         pid = harness.negotiate(token)
         _pid, agreement = harness.finalize(token, "c2")
         transfer = harness.transfer(token, agreement, automatic=False).json()["providerPid"]
-        negotiations = dict(harness.provider._state._negotiations)
-        transfers = dict(harness.provider._state._transfers)
+        negotiations = dict(harness.provider._state._core._negotiations)
+        transfers = dict(harness.provider._state._core._transfers)
         callbacks = len(harness.callbacks)
         with _client(harness, mode) as (client, prefix):
             c = character
@@ -171,8 +171,8 @@ def test_control_characters_answer_the_dsp_404_before_routing(mode: str, charact
                         assert document["providerPid"] == ""
                     assert "www-authenticate" not in response.headers
                     assert "access_token" not in response.text
-        assert harness.provider._state._negotiations == negotiations
-        assert harness.provider._state._transfers == transfers
+        assert harness.provider._state._core._negotiations == negotiations
+        assert harness.provider._state._core._transfers == transfers
         assert len(harness.callbacks) == callbacks
 
 
@@ -228,7 +228,7 @@ def test_an_oversized_declared_body_answers_the_dsp_413(caplog: pytest.LogCaptur
                 "invalid-message",
                 ["request body exceeds the size limit"],
             )
-        assert harness.provider._state._negotiations == {}
+        assert harness.provider._state._core._negotiations == {}
     assert not [record for record in caplog.records if record.exc_info is not None]
     assert "Traceback" not in caplog.text
 

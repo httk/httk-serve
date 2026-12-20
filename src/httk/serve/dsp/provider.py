@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -62,7 +63,7 @@ from .serializers import (
     serialize_transfer,
     version_document,
 )
-from .state import DspState, ProcessLimitReached, TransitionRejected
+from .state import DspState, ProcessLimitReached, TransitionRejected, assert_transition
 
 type UuidFactory = Callable[[], UUID | str]
 type UtcClock = Callable[[], datetime]
@@ -320,8 +321,8 @@ class DspProvider:
         decide which consumers have expired and which records are evicted.
     :param expiry_sweep_interval: Positive time between two runs of
         :meth:`evict_records` and :meth:`terminate_expired` in
-        :meth:`sweep_expired`. Each run walks every process record under the
-        state lock, so very short intervals cost CPU.
+        :meth:`sweep_expired`. Each run walks every process record in one
+        state step, so very short intervals cost CPU.
     :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
         keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
     :param allow_private_callback_addresses: Admit callback addresses whose
@@ -398,10 +399,10 @@ class DspProvider:
         self._store = store
         self._inline_publications = inline
         self._limits = resolved_limits
-        self._state = DspState(
-            processes_per_party=resolved_limits["processes_per_party"],
-            processes=resolved_limits["processes"],
-        )
+        self._state = DspState()
+        # Reservation tokens are minted here, unique to this provider object.
+        self._worker = secrets.token_hex(8)
+        self._tokens = itertools.count(1)
         self._allow_private_callback_addresses = allow_private_callback_addresses
         self._default_sender: PinnedHttpsJsonPoster | None = None
         if callback_sender is None:
@@ -527,6 +528,10 @@ class DspProvider:
         if not _path_segment(provider_pid):
             raise RuntimeError("provider process identifiers must be a single path segment without control characters")
         return provider_pid
+
+    def _token(self, purpose: str) -> str:
+        """Mint a reservation token unique to this provider: ``worker:counter:purpose``."""
+        return f"{self._worker}:{next(self._tokens)}:{purpose}"
 
     @property
     def authenticator(self) -> ConsumerAuthenticator | None:
@@ -687,14 +692,32 @@ class DspProvider:
         self._require_authenticator()
         now = self._now()
         scheduler = self._scheduler()
+        limits = self._limits
         negotiations, transfers = await self._state.reserve_expired(
-            now, admit=lambda party: scheduler.admit(party, background=True)
+            now,
+            token_prefix=f"{self._token('expiry')}:",
+            limit=limits["pending_callbacks"] - scheduler.background_total,
+            per_party_limit=limits["pending_callbacks_per_party"],
+            pending=scheduler.background_pending(),
         )
-        for transfer, token in transfers:
-            scheduler.submit(self._expiry_delivery("transfer", transfer, token), admitted=True)
-        for negotiation, token in negotiations:
-            scheduler.submit(self._expiry_delivery("negotiation", negotiation, token), admitted=True)
-        return len(negotiations) + len(transfers)
+        started = 0
+        reservations: tuple[tuple[ProcessKind, NegotiationRecord | TransferRecord, str], ...] = (
+            *(("transfer", transfer, token) for transfer, token in transfers),
+            *(("negotiation", negotiation, token) for negotiation, token in negotiations),
+        )
+        for kind, record, token in reservations:
+            if not scheduler.admit(record.consumer, background=True):
+                await self._release_reservation(kind, record.provider_pid, token)
+                _LOGGER.warning(
+                    "expired DSP %s process found no background callback capacity; its termination was "
+                    "released for a later run: providerPid=%r",
+                    kind,
+                    record.provider_pid,
+                )
+                continue
+            scheduler.submit(self._expiry_delivery(kind, record, token), admitted=True)
+            started += 1
+        return started
 
     def _expiry_delivery(self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, token: str) -> Delivery:
         """Build the scheduled termination of an expired consumer's process whose termination is reserved."""
@@ -810,8 +833,11 @@ class DspProvider:
         limits = self._limits
         cutoff = now - timedelta(seconds=limits["expired_party_grace_seconds"])
         scheduler = self._current_scheduler()
-        busy = None if scheduler is None else scheduler.busy
-        evicted, kept = await self._state.evict_expired(cutoff, busy=busy)
+
+        def busy() -> frozenset[tuple[ProcessKind, str]]:
+            return frozenset() if scheduler is None else scheduler.processes()
+
+        evicted, kept = await self._state.evict_expired(cutoff, keep=busy())
         while kept:
             assert scheduler is not None
             # A process busy only with a delivery held for its response has nothing to
@@ -819,13 +845,13 @@ class DspProvider:
             # response's hook release it.
             if not await scheduler.abandon(kept):
                 break
-            removed, kept = await self._state.evict_expired(cutoff, busy=busy)
+            removed, kept = await self._state.evict_expired(cutoff, keep=busy())
             evicted += removed
         evicted += await self._state.evict_retained(
             now,
             terminal_retention=timedelta(seconds=limits["terminal_retention_seconds"]),
             agreement_retention=timedelta(seconds=limits["agreement_retention_seconds"]),
-            busy=busy,
+            keep=busy(),
         )
         return evicted
 
@@ -1154,26 +1180,33 @@ class DspProvider:
         )
         admission = self._admission("negotiation", consumer)
         try:
-            await self._state.create_negotiation(record, admit=None if admission is None else admission.take)
-        except ValueError as error:
-            raise DspProtocolError(
-                "negotiation", 400, "the process identifier is already in use", code="duplicate-process"
-            ) from error
-        except ProcessLimitReached as error:
-            raise self._too_many_processes("negotiation") from error
-        except BaseException:
+            if admission is not None:
+                admission.take()
+            try:
+                await self._state.create_negotiation(
+                    record,
+                    processes_per_party=self._limits["processes_per_party"],
+                    processes=self._limits["processes"],
+                )
+            except ValueError as error:
+                raise DspProtocolError(
+                    "negotiation", 400, "the process identifier is already in use", code="duplicate-process"
+                ) from error
+            except ProcessLimitReached as error:
+                raise self._too_many_processes("negotiation") from error
+            if admission is not None:
+                self._schedule(
+                    _automatic_batch,
+                    admission,
+                    "negotiation",
+                    record.provider_pid,
+                    record.callback_address,
+                    lambda: self.send_agreement(record.provider_pid),
+                )
+        finally:
+            # Gives the admission back on every exit before _schedule took it over.
             if admission is not None:
                 admission.withdraw()
-            raise
-        if admission is not None:
-            self._schedule(
-                _automatic_batch,
-                admission,
-                "negotiation",
-                record.provider_pid,
-                record.callback_address,
-                lambda: self.send_agreement(record.provider_pid),
-            )
         return serialize_negotiation(record)
 
     async def counter_request(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
@@ -1233,11 +1266,11 @@ class DspProvider:
         """Receive consumer verification of an acknowledged agreement.
 
         Once the transition from ``AGREED`` is known to be valid, the agreement
-        is validated under the state lock before the process moves to
-        ``VERIFIED``: its target must be a dataset that the live catalogue still
-        offers (its ``assignee`` is ``consumer``, the process owner, by
-        construction). Otherwise the process is left unchanged, no finalization
-        is scheduled and the error is ``invalid-agreement``. With automatic
+        is validated before the process moves to ``VERIFIED``: its target
+        must be a dataset that the live catalogue still offers (its
+        ``assignee`` is ``consumer``, the process owner, by construction).
+        Otherwise the process is left unchanged, no finalization is scheduled
+        and the error is ``invalid-agreement``. With automatic
         progression, a verification whose finalization callback cannot be
         admitted (see :meth:`request_negotiation`) is refused with ``429
         too-many-callbacks`` and leaves the process unchanged.
@@ -1255,45 +1288,43 @@ class DspProvider:
         verification = _message_object(message, "negotiation")
         _validate_common_message(verification, "ContractAgreementVerificationMessage", "negotiation")
         self._assert_process_pids(record.provider_pid, record.consumer_pid, provider_pid, verification, "negotiation")
-
-        def valid_agreement(snapshot: NegotiationRecord) -> None:
-            # Runs under the state lock once the transition is known to be valid, so
-            # a wrong-state verification is an invalid transition whatever the
-            # catalogue holds. Only AGREED is accepted, which always carries the
-            # agreement this party negotiated; the ``None`` test only narrows the type.
-            agreement = snapshot.agreement
-            if agreement is None or self._served_dataset(agreement.target) is None:
-                raise DspProtocolError(
-                    "negotiation",
-                    400,
-                    "the agreement cannot be validated",
-                    code="invalid-agreement",
-                    provider_pid=snapshot.provider_pid,
-                    consumer_pid=snapshot.consumer_pid,
-                )
-
-        admission = self._admission("negotiation", consumer)
-
-        def admitted_agreement(snapshot: NegotiationRecord) -> None:
-            valid_agreement(snapshot)
-            if admission is not None:
-                admission.take(snapshot.provider_pid, snapshot.consumer_pid)
-
+        expected = frozenset({"AGREED"})
+        # The transition is validated first, so that a wrong-state verification is an
+        # invalid transition whatever the catalogue holds; the atomic receive below
+        # validates it again. ``record`` is fresh: nothing was awaited since it was read.
         try:
-            await self._receive_negotiation(provider_pid, frozenset({"AGREED"}), "VERIFIED", check=admitted_agreement)
-        except BaseException:
+            assert_transition(record, expected, allow_out_of_sync=False)
+        except TransitionRejected as error:
+            raise self._transition_error("negotiation", provider_pid, error) from error
+        # Only AGREED is accepted, which always carries the agreement this party
+        # negotiated, and keeps it; the ``None`` test only narrows the type.
+        agreement = record.agreement
+        if agreement is None or self._served_dataset(agreement.target) is None:
+            raise DspProtocolError(
+                "negotiation",
+                400,
+                "the agreement cannot be validated",
+                code="invalid-agreement",
+                provider_pid=record.provider_pid,
+                consumer_pid=record.consumer_pid,
+            )
+        admission = self._admission("negotiation", consumer)
+        try:
+            if admission is not None:
+                admission.take(record.provider_pid, record.consumer_pid)
+            await self._receive_negotiation(provider_pid, expected, "VERIFIED")
+            if admission is not None:
+                self._schedule(
+                    _automatic_batch,
+                    admission,
+                    "negotiation",
+                    provider_pid,
+                    record.callback_address,
+                    lambda: self.finalize_negotiation(provider_pid),
+                )
+        finally:
             if admission is not None:
                 admission.withdraw()
-            raise
-        if admission is not None:
-            self._schedule(
-                _automatic_batch,
-                admission,
-                "negotiation",
-                provider_pid,
-                record.callback_address,
-                lambda: self.finalize_negotiation(provider_pid),
-            )
 
     async def receive_negotiation_termination(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -1419,43 +1450,48 @@ class DspProvider:
             transfer_format = publication.distribution.format
             if requested_format != transfer_format:
                 raise DspProtocolError("transfer", 400, "transfer format is not supported", code="unsupported-format")
+            # A candidate that turns out to be a repetition leaves its provider process identifier unused.
+            candidate = TransferRecord(
+                provider_pid=self._new_provider_pid(),
+                consumer_pid=consumer_pid,
+                callback_address=callback,
+                agreement_id=agreement_id,
+                format=transfer_format,
+                state="REQUESTED",
+                consumer=consumer,
+                consumer_expires_at=consumer_expires_at,
+            )
             admission = self._admission("transfer", consumer)
             try:
-                stored, created = await self._state.get_or_create_transfer_for_consumer(
-                    consumer,
-                    consumer_pid,
-                    lambda: TransferRecord(
-                        provider_pid=self._new_provider_pid(),
-                        consumer_pid=consumer_pid,
-                        callback_address=callback,
-                        agreement_id=agreement_id,
-                        format=transfer_format,
-                        state="REQUESTED",
-                        consumer=consumer,
-                        consumer_expires_at=consumer_expires_at,
-                    ),
-                    admit=None if admission is None else admission.take,
-                )
-            except ValueError as error:
-                raise DspProtocolError(
-                    "transfer", 400, "the process identifier is already in use", code="duplicate-process"
-                ) from error
-            except ProcessLimitReached as error:
-                raise self._too_many_processes("transfer") from error
-            except BaseException:
                 if admission is not None:
-                    admission.withdraw()
-                raise
-            if created:
-                if admission is not None:
+                    admission.take()
+                try:
+                    stored, created = await self._state.get_or_create_transfer_for_consumer(
+                        candidate,
+                        processes_per_party=self._limits["processes_per_party"],
+                        processes=self._limits["processes"],
+                    )
+                except ValueError as error:
+                    raise DspProtocolError(
+                        "transfer", 400, "the process identifier is already in use", code="duplicate-process"
+                    ) from error
+                except ProcessLimitReached as error:
+                    raise self._too_many_processes("transfer") from error
+                if created and admission is not None:
+                    new = stored.provider_pid
                     self._schedule(
                         _automatic_batch,
                         admission,
                         "transfer",
-                        stored.provider_pid,
+                        new,
                         stored.callback_address,
-                        lambda: self.start_transfer(stored.provider_pid),
+                        lambda: self.start_transfer(new),
                     )
+            finally:
+                # An existing transfer found meanwhile is answered below, as a repeated request.
+                if admission is not None:
+                    admission.withdraw()
+            if created:
                 return serialize_transfer(stored)
         if (
             stored.callback_address != callback
@@ -1512,12 +1548,17 @@ class DspProvider:
         agreement_with_state = await self._state.agreement(record.consumer, record.agreement_id)
         if agreement_with_state is None:
             raise process_not_found("transfer")
-
-        def live_transfer(snapshot: TransferRecord) -> None:
-            # Runs under the state lock once the transition is known to be valid.
-            self._live_publication(*agreement_with_state, snapshot)
-
-        await self._receive_transfer(provider_pid, frozenset({"SUSPENDED"}), "STARTED", check=live_transfer)
+        expected = frozenset({"SUSPENDED"})
+        # The transition is validated first, so that a resume in a wrong state is an
+        # invalid transition whatever the catalogue holds; the atomic receive below
+        # validates it again.
+        snapshot = await self._transfer(provider_pid)
+        try:
+            assert_transition(snapshot, expected, allow_out_of_sync=False)
+        except TransitionRejected as error:
+            raise self._transition_error("transfer", provider_pid, error) from error
+        self._live_publication(*agreement_with_state, snapshot)
+        await self._receive_transfer(provider_pid, expected, "STARTED")
 
     async def receive_transfer_suspension(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -1795,7 +1836,7 @@ class DspProvider:
             expected_states=frozenset({"STARTED"}) if repeat else frozenset({"REQUESTED", "SUSPENDED"}),
             target_state="STARTED",
             path_part="start",
-            transition="start",
+            transition="repeat-start" if repeat else "start",
             data_credential_sha256=credential_sha256,
             repeat=repeat,
             build=lambda record: {
@@ -1943,16 +1984,22 @@ class DspProvider:
         if reserved is not None:
             record, token = reserved
         else:
+            token = self._token(transition)
             try:
                 record, token = await self._state.reserve_negotiation(
                     provider_pid,
                     expected_states=expected_states,
                     transition=transition,
+                    token=token,
                 )
             except KeyError as error:
                 raise process_not_found("negotiation") from error
             except TransitionRejected as error:
                 raise self._transition_error("negotiation", provider_pid, error) from error
+            except BaseException:
+                # Cancelled, say, once the reservation may have been made: nothing was sent.
+                await self._state.release_negotiation(provider_pid, token)
+                raise
         try:
             await deliver_with_retries(
                 self._sender,
@@ -2020,7 +2067,7 @@ class DspProvider:
                 now=self._settled_at("negotiation", target_state),
             )
         except BaseException as error:
-            # Cancelled, say, while waiting for the state lock: the commit did not happen.
+            # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
             await self._state.fail_negotiation(
                 provider_pid,
                 token,
@@ -2082,17 +2129,23 @@ class DspProvider:
         if reserved is not None:
             record, token = reserved
         else:
+            token = self._token(transition)
             try:
                 record, token = await self._state.reserve_transfer(
                     provider_pid,
                     expected_states=expected_states,
                     transition=transition,
+                    token=token,
                     data_credential_sha256=data_credential_sha256,
                 )
             except KeyError as error:
                 raise process_not_found("transfer") from error
             except TransitionRejected as error:
                 raise self._transition_error("transfer", provider_pid, error) from error
+            except BaseException:
+                # Cancelled, say, once the reservation may have been made: nothing was sent.
+                await self._state.release_transfer(provider_pid, token)
+                raise
         try:
             await deliver_with_retries(
                 self._sender,
@@ -2133,7 +2186,7 @@ class DspProvider:
                 provider_pid, token, state=target_state, now=self._settled_at("transfer", target_state)
             )
         except BaseException as error:
-            # Cancelled, say, while waiting for the state lock: the commit did not happen.
+            # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
             await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
             raise
         if not committed:
@@ -2337,8 +2390,6 @@ class DspProvider:
         provider_pid: str,
         expected_states: frozenset[str],
         state: str,
-        *,
-        check: Callable[[NegotiationRecord], None] | None = None,
     ) -> None:
         """Atomically accept an inbound negotiation transition."""
         try:
@@ -2346,7 +2397,6 @@ class DspProvider:
                 provider_pid,
                 expected_states=expected_states,
                 state=state,
-                check=check,
                 now=self._settled_at("negotiation", state),
             )
         except KeyError as error:
@@ -2359,8 +2409,6 @@ class DspProvider:
         provider_pid: str,
         expected_states: frozenset[str],
         state: str,
-        *,
-        check: Callable[[TransferRecord], None] | None = None,
     ) -> None:
         """Atomically accept an inbound transfer transition."""
         try:
@@ -2368,7 +2416,6 @@ class DspProvider:
                 provider_pid,
                 expected_states=expected_states,
                 state=state,
-                check=check,
                 now=self._settled_at("transfer", state),
             )
         except KeyError as error:

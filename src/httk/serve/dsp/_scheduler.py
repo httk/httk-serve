@@ -151,6 +151,10 @@ class CallbackScheduler:
         """Pending background deliveries: admitted and not yet submitted, queued, and running."""
         return self._background.total
 
+    def background_pending(self) -> dict[str, int]:
+        """Return a copy of the pending background deliveries per party, omitting parties with none."""
+        return dict(self._background.by_party)
+
     def pending(self, party: str, *, background: bool = False) -> int:
         """Return the pending deliveries of one kind of one party.
 
