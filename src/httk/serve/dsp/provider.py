@@ -1,6 +1,7 @@
 """In-memory business implementation of the constrained DSP provider."""
 
 import asyncio
+import contextvars
 import hashlib
 import itertools
 import json
@@ -175,8 +176,14 @@ class _Admission:
 
 
 async def _in_thread[T](call: Callable[[], T]) -> T:
-    """Run a blocking store call through :func:`asyncio.to_thread`; once started, it completes even if cancelled."""
-    return await _complete(asyncio.ensure_future(asyncio.to_thread(call)))
+    """Run a blocking store call on the loop's default executor; once started, it completes even if cancelled.
+
+    A plain future of :meth:`~asyncio.loop.run_in_executor`, as
+    :func:`asyncio.to_thread` makes, but not wrapped in a task, which the
+    teardown of :func:`asyncio.run` would cancel before the call completes.
+    """
+    loop = asyncio.get_running_loop()
+    return await _complete(loop.run_in_executor(None, contextvars.copy_context().run, call))
 
 
 def _at_shutdown() -> bool:

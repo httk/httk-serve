@@ -20,6 +20,9 @@ from multiprocessing.managers import BaseProxy, RemoteError
 from types import TracebackType
 from typing import Any, Self
 
+import anyio
+import anyio.lowlevel
+
 from ._state_manager import _StateManager
 from .errors import ProcessKind
 from .models import AgreementRecord, NegotiationRecord, TransferRecord
@@ -234,18 +237,23 @@ async def _complete[T](future: Future[T] | asyncio.Future[T]) -> T:
     Design S1 (cancellation): if the awaiting task is cancelled meanwhile, keep
     waiting until the call is done and then re-raise the cancellation, so that a
     caller knows the call either did not happen or happened with an unknown result.
+    The wait is shielded from anyio cancel scopes, whose cancellation is delivered
+    once the call is done; a native :meth:`asyncio.Task.cancel` passes the shield,
+    so each one wakes the wait once, and the first is raised once the call is done.
     """
     waiting = asyncio.wrap_future(future)
     cancellation: asyncio.CancelledError | None = None
-    while not waiting.done():
-        try:
-            await asyncio.wait((waiting,))
-        except asyncio.CancelledError as error:
-            cancellation = cancellation or error  # anyio delivers it again at every await: keep waiting
+    with anyio.CancelScope(shield=True):
+        while not waiting.done():
+            try:
+                await asyncio.wait((waiting,))  # unlike awaiting it, this never cancels ``waiting``
+            except asyncio.CancelledError as error:
+                cancellation = cancellation or error
+    if not waiting.cancelled():
+        waiting.exception()  # retrieved, so that asyncio does not log it when a cancellation is raised instead
     if cancellation is not None:
-        if not waiting.cancelled():
-            waiting.exception()  # retrieved, so that asyncio does not log it: the cancellation is what is raised
         raise cancellation
+    await anyio.lowlevel.checkpoint_if_cancelled()  # the cancellation of an anyio cancel scope, held meanwhile
     return waiting.result()
 
 

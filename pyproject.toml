@@ -21,6 +21,7 @@ dependencies = [
   "markdown>=3.5",
   "PyYAML>=6.0",
   "docutils>=0.20",
+  "anyio>=3.4",
   "starlette>=0.37",
   "uvicorn>=0.50",
   "python-multipart>=0.0.9"

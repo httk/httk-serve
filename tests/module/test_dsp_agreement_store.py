@@ -527,6 +527,31 @@ def test_a_cancelled_finalization_completes_its_started_save_first(
     asyncio.run(exercise())
 
 
+def test_a_started_store_call_completes_before_the_teardown_of_asyncio_run_cancels_it() -> None:
+    """``asyncio.run`` cancels the tasks left at its end: a started store call still completes before that is raised."""
+    started, outcome = threading.Event(), []
+
+    def save() -> None:
+        started.set()
+        time.sleep(0.2)
+        outcome.append("saved")
+
+    async def saving() -> None:
+        try:
+            await dsp_provider._in_thread(save)
+        except asyncio.CancelledError:
+            outcome.append("cancelled")
+            raise
+
+    async def leave_it() -> None:
+        asyncio.ensure_future(saving())
+        while not started.is_set():
+            await asyncio.sleep(0.001)
+
+    asyncio.run(leave_it())
+    assert outcome == ["saved", "cancelled"]
+
+
 def test_the_agreement_store_must_hold_the_agreement_family_of_an_authenticated_provider(tmp_path: Path) -> None:
     publications = (DspPublicationRecord(dataset=SECRET),)
     store = _store(tmp_path / "agreements.sqlite")

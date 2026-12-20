@@ -18,7 +18,9 @@ from contextlib import suppress
 from dataclasses import replace
 from multiprocessing.managers import RemoteError
 from types import MappingProxyType
+from typing import Any
 
+import anyio
 import pytest
 from test_dsp_state import NO_LIMITS, NOW, SERVICE, negotiation, transfer
 
@@ -298,6 +300,46 @@ def test_a_cancelled_call_completes_before_the_cancellation_is_raised(
         os.kill(server, signal.SIGCONT)
     gc.collect()
     assert "never retrieved" not in caplog.text  # the KeyError given way to the cancellation is not logged
+
+
+def test_a_call_cancelled_by_an_anyio_scope_completes_without_spinning(
+    manager: DspStateManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An anyio cancel scope, as Starlette's on a disconnect, waits for a started call idle, then cancels."""
+    handler = _opened(manager)
+    server = _server_pid(manager)
+    wait = asyncio.wait
+    waits = 0
+
+    async def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal waits
+        waits += 1
+        return await wait(*args, **kwargs)
+
+    async def exercise() -> tuple[bool, float]:
+        _stop(server)
+        resume = threading.Timer(0.3, os.kill, (server, signal.SIGCONT))
+        start = time.monotonic()
+        resume.start()
+        try:
+            with monkeypatch.context() as patch, anyio.move_on_after(0.02) as scope:
+                patch.setattr(multiprocess.asyncio, "wait", counted)
+                await handler.create_negotiation(negotiation(), **NO_LIMITS)
+                pytest.fail("the cancellation was not raised once the call completed")
+        finally:
+            resume.cancel()
+            resume.join()
+        elapsed = time.monotonic() - start
+        assert (await handler.negotiation("provider")).state == "REQUESTED"  # it happened
+        return scope.cancel_called, elapsed
+
+    try:
+        cancelled, elapsed = asyncio.run(exercise())
+    finally:
+        os.kill(server, signal.SIGCONT)
+    assert cancelled
+    assert elapsed >= 0.25  # it waited for the call
+    assert waits == 1, f"the wait spun: it woke {waits} times"
 
 
 def test_exceptions_and_records_cross_unchanged(manager: DspStateManager) -> None:
