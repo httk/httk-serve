@@ -278,7 +278,7 @@ def test_agreements_resolve_only_for_the_party_that_negotiated_them(handler: Dsp
         agreement = AgreementRecord("urn:uuid:agreement", record.policy, "dataset", "provider", ALICE, "2026")
         assert await handler.agreement(ALICE, agreement.id) is None
         assert await handler.commit_negotiation("provider", token, state="AGREED", agreement=agreement)
-        assert await handler.agreement(ALICE, agreement.id) == (agreement, "AGREED")
+        assert await handler.agreement(ALICE, agreement.id) == (agreement, False)
         assert await handler.agreement(BOB, agreement.id) is None
         assert await handler.agreement(ALICE, "urn:uuid:other") is None
 
@@ -899,6 +899,111 @@ def test_eviction_never_removes_a_reserved_or_claimed_process(handler: DspStateH
         assert await handler.evict_retained(NOW, **retention) == 0
         assert await handler.release_negotiation("provider", "b:4:x")
         assert await handler.evict_retained(NOW, **retention) == 1
+
+    asyncio.run(exercise())
+
+
+# Finalization attempts and the voids of agreements a provider may have stored.
+
+AGREEMENT = AgreementRecord("urn:uuid:agreement", negotiation().policy, "dataset", "provider", ALICE, "2026")
+RETENTION = {"terminal_retention": timedelta(hours=1), "agreement_retention": timedelta(hours=1)}
+
+
+async def _verified(handler: DspStateHandler, provider_pid: str = "provider", **changes: object) -> None:
+    """Store a negotiation, agree it with :data:`AGREEMENT` and receive its verification."""
+    await handler.create_negotiation(replace(negotiation(), provider_pid=provider_pid, **changes), **NO_LIMITS)
+    _snapshot, token = await handler.reserve_negotiation(
+        provider_pid, expected_states=frozenset({"REQUESTED"}), transition="agreement", token=f"w:{provider_pid}"
+    )
+    assert await handler.commit_negotiation(provider_pid, token, state="AGREED", agreement=AGREEMENT)
+    await handler.receive_negotiation(provider_pid, expected_states=frozenset({"AGREED"}), state="VERIFIED")
+
+
+async def _finalization(handler: DspStateHandler, provider_pid: str = "provider", *, durable: bool) -> str:
+    """Reserve the finalization of a verified negotiation; return the reservation token."""
+    _snapshot, token = await handler.reserve_negotiation(
+        provider_pid,
+        expected_states=frozenset({"VERIFIED"}),
+        transition="finalized",
+        token=f"w:{provider_pid}:finalized",
+        durable=durable,
+    )
+    return token
+
+
+def test_an_agreement_is_valid_from_its_finalization_attempt_until_its_negotiation_is_terminated(
+    handler: DspStateHandler,
+) -> None:
+    async def exercise() -> None:
+        await _verified(handler)
+        assert await handler.agreement(ALICE, AGREEMENT.id) == (AGREEMENT, False)
+        token = await _finalization(handler, durable=True)
+        record = await handler.negotiation("provider")
+        assert (record.finalization_attempted, record.agreement_durable, record.void_due) == (True, True, False)
+        assert await handler.agreement(ALICE, AGREEMENT.id) == (AGREEMENT, True)
+        # A deferred finalization releases its reservation: the attempt binds the provider all the same.
+        assert await handler.release_negotiation("provider", token)
+        assert await handler.agreement(ALICE, AGREEMENT.id) == (AGREEMENT, True)
+        assert await handler.voids_due() == ()
+        await handler.receive_negotiation(
+            "provider", expected_states=frozenset({"VERIFIED"}), state="TERMINATED", now=NOW - timedelta(days=1)
+        )
+        assert await handler.agreement(ALICE, AGREEMENT.id) == (AGREEMENT, False)
+        (due,) = await handler.voids_due()
+        assert (due.provider_pid, due.state, due.void_due) == ("provider", "TERMINATED", True)
+        # Neither eviction removes a negotiation whose void is due.
+        assert await handler.evict_retained(NOW, **RETENTION) == 0
+        assert await handler.evict_expired(NOW) == (0, frozenset())
+        assert await handler.void_done("provider")
+        assert not await handler.void_done("provider")
+        assert not await handler.void_done("missing")
+        assert await handler.voids_due() == ()
+        assert await handler.evict_retained(NOW, **RETENTION) == 1
+
+    asyncio.run(exercise())
+
+
+def test_every_termination_of_a_possibly_stored_agreement_owes_its_void(handler: DspStateHandler) -> None:
+    """A provider's failed or acknowledged termination and a failed finalization abandoned as terminated set ``void_due``."""
+
+    async def exercise() -> None:
+        for pid in ("committed", "failed", "abandoned"):
+            await _verified(handler, pid, consumer_pid=pid)
+            token = await _finalization(handler, pid, durable=True)
+            assert await handler.release_negotiation(pid, token)
+        _snapshot, token = await handler.reserve_negotiation(
+            "committed", expected_states=frozenset({"VERIFIED"}), transition="termination", token="w:1:termination"
+        )
+        assert await handler.commit_negotiation("committed", token, state="TERMINATED", agreement=None)
+        _snapshot, token = await handler.reserve_negotiation(
+            "failed", expected_states=frozenset({"VERIFIED"}), transition="termination", token="w:2:termination"
+        )
+        assert await handler.fail_negotiation("failed", token, detail="lost", retries=2, state="TERMINATED")
+        token = await _finalization(handler, "abandoned", durable=True)
+        assert await handler.fail_negotiation("abandoned", token, detail="lost", retries=2, state="TERMINATED")
+        assert {record.provider_pid for record in await handler.voids_due()} == {"committed", "failed", "abandoned"}
+
+    asyncio.run(exercise())
+
+
+def test_no_void_is_owed_for_an_agreement_never_stored_or_finalized(handler: DspStateHandler) -> None:
+    """Without ``durable``, for a party that expires, without a finalization attempt, or once finalized."""
+
+    async def exercise() -> None:
+        await _verified(handler, "not-durable", consumer_pid="a")
+        await _verified(handler, "expiring", consumer_pid="b", consumer_expires_at=NOW + timedelta(days=1))
+        await _verified(handler, "never-attempted", consumer_pid="c")
+        await _verified(handler, "finalized", consumer_pid="d")
+        for pid, durable in (("not-durable", False), ("expiring", True)):
+            assert await handler.release_negotiation(pid, await _finalization(handler, pid, durable=durable))
+            assert (await handler.negotiation(pid)).finalization_attempted
+            assert not (await handler.negotiation(pid)).agreement_durable
+        token = await _finalization(handler, "finalized", durable=True)
+        assert await handler.commit_negotiation("finalized", token, state="FINALIZED", agreement=None, now=NOW)
+        assert (await handler.negotiation("finalized")).agreement_durable
+        for pid in ("not-durable", "expiring", "never-attempted"):
+            await handler.receive_negotiation(pid, expected_states=frozenset({"VERIFIED"}), state="TERMINATED")
+        assert await handler.voids_due() == ()
 
     asyncio.run(exercise())
 

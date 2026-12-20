@@ -257,6 +257,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
         '413': {$ref: '#/components/responses/TransferTooLarge'}
+        '429': {$ref: '#/components/responses/TransferTooManyRequests'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/suspension:

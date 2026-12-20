@@ -197,7 +197,14 @@ def test_gate_failures_answer_the_json_500(caplog: pytest.LogCaptureFixture) -> 
     assert _validated_error(response) == _internal_error("TransferError", process=True)
     assert response.headers["cache-control"] == "no-store"
     assert "malformed" not in response.text
-    assert [record for record in caplog.records if record.name.startswith("httk.serve.dsp")] == []
+    logged = [record for record in caplog.records if record.name.startswith("httk.serve.dsp")]
+    # Only the startup warning of a provider without an agreement store.
+    assert [record.getMessage() for record in logged] == [
+        (
+            "the DSP provider has no agreement_store: the finalized agreements of parties that never expire are "
+            "lost at a restart"
+        )
+    ]
 
 
 def test_handler_failures_in_the_catalogue_answer_the_json_500() -> None:

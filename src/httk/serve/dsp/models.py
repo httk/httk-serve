@@ -213,6 +213,15 @@ class NegotiationRecord:
         became ``FINALIZED`` or ``TERMINATED``; ``None`` while it is not terminal.
     :param claim: Claim token of the provider worker that owes the
         negotiation's next automatic step, if one does; never set while terminal.
+    :param finalization_attempted: Whether a ``FINALIZED`` callback was ever
+        reserved: from then on the agreement binds the provider until the
+        negotiation is terminated.
+    :param agreement_durable: Whether the agreement may have been written to
+        the provider's agreement store: set with ``finalization_attempted``
+        when the provider stores agreements and ``consumer`` never expires.
+    :param void_due: Whether the negotiation was terminated with
+        ``agreement_durable`` set and the void of its stored agreement is not
+        yet written.
     """
 
     provider_pid: str
@@ -227,6 +236,9 @@ class NegotiationRecord:
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
     terminal_at: datetime | None = None
     claim: str | None = None
+    finalization_attempted: bool = False
+    agreement_durable: bool = False
+    void_due: bool = False
 
     def __reduce__(self) -> tuple[object, ...]:
         """Pickle with the policy thawed; unpickling freezes it again."""

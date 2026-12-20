@@ -56,7 +56,7 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 56  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 57  # non-trivial and exact: pins the contract's declared error-status count too
 
     # version_discovery declares NO error response at all, so the loop above contributes
     # zero assertions for it. _error_kind classifies it with the catalogue operations,
@@ -317,11 +317,13 @@ def test_exactly_the_operations_that_store_or_schedule_declare_429_with_retry_af
 
     These are the two creation operations (process limits and the first automatic
     callback) and the agreement verification (the finalization callback). No other
-    operation schedules an automatic callback, so none other may answer 429.
+    operation schedules an automatic callback. A transfer request and a consumer's
+    resume (``transfer_start``) also answer 429 when the agreement store cannot be
+    read; no other operation reads it, so none other may answer 429.
     """
     contract = dsp_contract()
     declaring = {operation.operation_id for operation in contract.operations if operation.response_contracts(429)}
-    assert declaring == {"negotiation_request", "agreement_verification", "transfer_request"}
+    assert declaring == {"negotiation_request", "agreement_verification", "transfer_request", "transfer_start"}
     for operation_id in declaring:
         operation = contract.operation(operation_id)
         kind = _error_kind(operation_id)

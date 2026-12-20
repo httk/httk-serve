@@ -65,7 +65,9 @@ class DspLimits(HttpLimits, total=False):
     ``agreement_retention_seconds``
         Seconds a finalized negotiation and its agreement are retained after
         finalization for a party that never expires; for a party that expires,
-        they are retained until it has expired.
+        they are retained until it has expired. With an ``agreement_store``,
+        the agreement of a party that never expires stays valid from the store
+        once its negotiation is evicted.
     ``expired_party_grace_seconds``
         Seconds every record of an expired party is retained after its expiry.
 

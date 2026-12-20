@@ -226,8 +226,10 @@ def _default_on_lost() -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-async def _complete[T](future: Future[T]) -> T:
-    """Await a call already submitted to a handler's thread; once started, it completes even if cancelled.
+async def _complete[T](future: Future[T] | asyncio.Future[T]) -> T:
+    """Await a call already submitted to a thread; once started, it completes even if cancelled.
+
+    The call runs on a handler's thread, or in a task of :func:`asyncio.to_thread`.
 
     Design S1 (cancellation): if the awaiting task is cancelled meanwhile, keep
     waiting until the call is done and then re-raise the cancellation, so that a
@@ -470,8 +472,8 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
         """Return one transfer snapshot."""
         return await self._call("transfer", provider_pid)
 
-    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
-        """Return a party's acknowledged agreement and its negotiation state."""
+    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, bool] | None:
+        """Return a party's acknowledged agreement and whether it is valid."""
         return await self._call("agreement", consumer, agreement_id)
 
     async def reserve_expired(
@@ -518,6 +520,7 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
         transition: str,
         token: str,
         claim: str | None = None,
+        durable: bool = False,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition until it is settled."""
         return await self._call(
@@ -527,6 +530,7 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
             transition=transition,
             token=token,
             claim=claim,
+            durable=durable,
         )
 
     async def reserve_transfer(
@@ -651,6 +655,14 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
     async def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
         """Clear a process's claim if it is still ``claim``."""
         return await self._call("disown", kind, provider_pid, claim)
+
+    async def voids_due(self) -> tuple[NegotiationRecord, ...]:
+        """Return the negotiations whose stored agreement's void is due."""
+        return await self._call("voids_due")
+
+    async def void_done(self, provider_pid: str) -> bool:
+        """Record that the void of a negotiation's stored agreement is written, clearing ``void_due``."""
+        return await self._call("void_done", provider_pid)
 
     async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership."""

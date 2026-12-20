@@ -122,6 +122,9 @@ nitpick_ignore = [
     ("py:class", "typing.Optional"),
     ("py:class", "typing.Union"),
     ("py:class", "Ellipsis"),
+    # AutoAPI renders the Indexed storage marker of an Annotated record field
+    # unqualified; the class is documented in httk-core.
+    ("py:class", "Indexed"),
     # These contracts are new in the sibling httk-core/httk-store workspaces.
     # The checked-in intersphinx inventories intentionally describe released
     # versions, so they cannot resolve the symbols until those releases exist.

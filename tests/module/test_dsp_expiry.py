@@ -152,7 +152,7 @@ def test_expired_open_processes_are_terminated_and_the_consumer_is_told() -> Non
         kept = await state.negotiation(finalized)
         assert kept.state == "FINALIZED"
         assert kept.agreement is not None and kept.agreement.id == agreement
-        assert await state.agreement(ALICE, agreement) == (kept.agreement, "FINALIZED")
+        assert await state.agreement(ALICE, agreement) == (kept.agreement, True)
         assert (await state.negotiation(unexpired)).state == "REQUESTED"
         assert (await state.negotiation(never)).state == "REQUESTED"
 

@@ -12,6 +12,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -29,6 +31,13 @@ from httk.serve.http.webhook import (
 )
 
 from ._scheduler import CallbackScheduler, DeferredDelivery, Delivery, running_delivery
+from .agreements import (
+    DspAgreementEntry,
+    DspAgreementRecord,
+    _agreement_row,
+    _agreement_rows,
+    _stored_agreement,
+)
 from .authentication import ConsumerAuthenticator
 from .callbacks import CallbackSender, CallbackTransportError, DefaultCallbackSender, callback_url
 from .catalogue import (
@@ -59,7 +68,7 @@ from .models import (
     freeze_json,
     thaw_json,
 )
-from .multiprocess import DSP_STATE_MANAGER_VARIABLE, MultiprocessMemoryStateHandler
+from .multiprocess import DSP_STATE_MANAGER_VARIABLE, MultiprocessMemoryStateHandler, _complete
 from .serializers import (
     serialize_agreement,
     serialize_negotiation,
@@ -88,6 +97,11 @@ _CALLBACKS_REASON = "too many callbacks are pending; retry later"
 _CAPACITY_REASON = "callback delivery capacity is exhausted"
 _UNAVAILABLE_REASON = "the provider is restarting its callback worker; retry the request"
 _LOST_REASON = "callback delivery was lost with the provider worker sending it"
+_STORE_REASON = "the agreement store is unavailable; retry later"
+_STORE_CODE = "agreement-store-unavailable"
+
+_AGREEMENT_STORE_DELAYS = (10.0, 20.0)
+"""Seconds waited before the second and the third try to store a finalized agreement."""
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -158,6 +172,11 @@ class _Admission:
         if self.held:
             self.held = False
             self.scheduler.withdraw(self.party)
+
+
+async def _in_thread[T](call: Callable[[], T]) -> T:
+    """Run a blocking store call through :func:`asyncio.to_thread`; once started, it completes even if cancelled."""
+    return await _complete(asyncio.ensure_future(asyncio.to_thread(call)))
 
 
 def _at_shutdown() -> bool:
@@ -277,8 +296,12 @@ class DspProvider:
     data plane of :func:`~httk.serve.dsp.data_plane.create_data_plane_app`
     accepts through :meth:`authorize_data_access`.
 
-    All process state is in memory and is lost on restart; agreements are not
-    durable either. Callback transitions are never committed until a peer
+    Process state is held by the state handler, in memory, and is lost at a
+    full restart. With ``agreement_store`` the agreements of parties that never
+    expire are durable: each is written to the store before its finalization
+    is announced, and voided there once its negotiation is terminated, so
+    that after a restart, or an eviction, the store decides whether it is
+    still valid. Callback transitions are never committed until a peer
     acknowledges a 2xx response, except the termination of an expired
     consumer's process.
 
@@ -375,6 +398,18 @@ class DspProvider:
         lifespan startup. Serve each authenticated provider from a server of
         its own, with its own
         :class:`~httk.serve.dsp.multiprocess.DspStateManager`.
+    :param agreement_store: Writable entry store holding the
+        :class:`~httk.serve.dsp.agreements.DspAgreementEntry` family, in which
+        the provider keeps the finalized agreements of parties that never
+        expire (``consumer_expires_at`` is ``None``); an expiring party's
+        agreements are never stored, and a request presenting an expiring
+        credential never reads the store. Construct the store (or upgrade it)
+        in the parent process before the server's workers start, which
+        creates its metadata; each worker then constructs it on the existing
+        file, and its record table is created at the first save. Without one,
+        an authenticated provider warns at startup and at its first
+        finalization of such an agreement that its agreements are lost at a
+        restart.
     :param allow_private_callback_addresses: Admit callback addresses whose
         host is a private, loopback or other rejected address literal,
         ``localhost`` or a numeric IPv4 shorthand, and let the default callback
@@ -382,7 +417,8 @@ class DspProvider:
     :raises TypeError: If an argument has the wrong type, ``authenticator``
         lacks the authenticator interface, or a limit is not an ``int``.
     :raises ValueError: If not exactly one publication source is configured,
-        ``store`` lacks the publication family, ``expiry_sweep_interval`` is
+        ``store`` lacks the publication family, ``agreement_store`` lacks the
+        agreement family or is given without ``authenticator``, ``expiry_sweep_interval`` is
         not positive, ``shutdown_drain`` is negative, or ``limits`` names an
         unknown limit or a non-positive value.
     """
@@ -403,6 +439,7 @@ class DspProvider:
         shutdown_drain: timedelta = timedelta(seconds=45),
         limits: DspLimits | None = None,
         state: DspStateHandler | None = None,
+        agreement_store: EntryStore | None = None,
         allow_private_callback_addresses: bool = False,
     ) -> None:
         if not isinstance(config, DspProviderConfig):
@@ -444,6 +481,18 @@ class DspProvider:
                 raise ValueError("store is not configured with DspPublicationEntry")
             if layout.records != (DspPublicationRecord,):
                 raise ValueError("DspPublicationEntry must be mapped solely to DspPublicationRecord in this store")
+        if agreement_store is not None:
+            if not isinstance(agreement_store, EntryStore) or not callable(getattr(agreement_store, "save", None)):
+                raise TypeError("agreement_store must be a writable EntryStore")
+            if authenticator is None:
+                raise ValueError(
+                    "agreement_store requires an authenticator: a catalogue-only provider has no agreements"
+                )
+            layout = next((item for item in agreement_store.entry_layout if item.family is DspAgreementEntry), None)
+            if layout is None:
+                raise ValueError("agreement_store is not configured with DspAgreementEntry")
+            if layout.records != (DspAgreementRecord,):
+                raise ValueError("DspAgreementEntry must be mapped solely to DspAgreementRecord in this store")
         if publications is not None:
             try:
                 inline = tuple(DspPublicationRecord.from_obj(item) for item in publications)
@@ -456,6 +505,10 @@ class DspProvider:
         self.automatic_progression = automatic_progression
         self.catalogue_policy = MinimalDspCataloguePolicy() if catalogue_policy is None else catalogue_policy
         self._store = store
+        self._agreement_store = agreement_store
+        # Each warning of agreements not stored is logged once per provider.
+        self._warned_no_agreement_store = False
+        self._warned_unstored_agreement = False
         self._inline_publications = inline
         self._limits = resolved_limits
         self._owns_state = state is None
@@ -551,6 +604,12 @@ class DspProvider:
                     else "give each provider a state handler of its own"
                 )
                 raise RuntimeError(f"cannot register this DSP provider: {error}; {remedy}") from error
+            if self._agreement_store is None and not self._warned_no_agreement_store:
+                self._warned_no_agreement_store = True
+                _LOGGER.warning(
+                    "the DSP provider has no agreement_store: the finalized agreements of parties that never "
+                    "expire are lost at a restart"
+                )
 
     def _application_stopping(self) -> bool:
         """Count one more serving application beginning to stop; return whether it is the last still running."""
@@ -891,7 +950,8 @@ class DspProvider:
         """End this worker's lifetime at the shutdown of the provider's last running application.
 
         The automatic callbacks of the running event loop are given up to
-        ``shutdown_drain`` to be delivered. Those left are then cancelled as by
+        ``shutdown_drain`` to be delivered, and within the same bound the
+        voids due are written to the ``agreement_store``, before and after. Those left are then cancelled as by
         :meth:`cancel_automatic`, except that they settle nothing: each leaves
         its claim, and a reservation it made, as they are. The lifetime is
         then retired, also when this is cancelled (its callbacks are then
@@ -904,10 +964,24 @@ class DspProvider:
         lifetime retires is settled the same way.
         """
         scheduler = self._current_scheduler()
+
+        async def write_voids() -> None:
+            try:
+                await self._write_voids()
+            except Exception:
+                _LOGGER.exception("writing the voids of terminated DSP agreements at shutdown failed")
+
+        async def drain() -> None:
+            # Before the drain too, which one unreachable callback may use up.
+            await write_voids()
+            if scheduler is not None:
+                await scheduler.drain()
+            await write_voids()
+
         try:
-            if scheduler is not None and self._shutdown_drain_seconds:
+            if self._shutdown_drain_seconds:
                 with suppress(TimeoutError):
-                    await asyncio.wait_for(scheduler.drain(), self._shutdown_drain_seconds)
+                    await asyncio.wait_for(drain(), self._shutdown_drain_seconds)
         finally:
             try:
                 if scheduler is not None and await scheduler.cancel(shutdown=True):
@@ -1199,10 +1273,13 @@ class DspProvider:
 
         The last two never evict a process with a callback reserved, queued or
         running, nor a negotiation whose agreement a transfer that is not
-        terminal still uses. A terminal process whose terminal time could not
+        terminal still uses, nor one whose agreement's void is due in the
+        ``agreement_store``. A terminal process whose terminal time could not
         be read (the clock failed when it settled) is given ``now`` as its
         terminal time, and retained from then. An evicted process, its
-        agreement and its data credentials are unknown afterwards; so is the
+        agreement and its data credentials are unknown afterwards, except an
+        agreement kept in the ``agreement_store``, which the store keeps valid
+        or void, beyond ``agreement_retention_seconds``; so is the
         consumer process identifier of an evicted transfer, so that a repeated
         request for it is a new request. Before its grace period ends, the
         processes of an expired consumer that are not terminal are kept, so
@@ -1247,14 +1324,17 @@ class DspProvider:
 
         Each run first settles what lost provider workers sharing the state
         handler left owed, taking over the automatic steps they owed, so that
-        eviction then finds their processes settled. A failing run of any
-        step is logged and the next run still takes place.
+        eviction then finds their processes settled. It then writes to the
+        ``agreement_store`` the voids of the agreements whose negotiations
+        were terminated, so that eviction may remove those negotiations. A
+        failing run of any step is logged and the next run still takes place.
 
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
         steps: tuple[tuple[Callable[[], Awaitable[int]], str], ...] = (
             (self._recover_orphans, "recovering the automatic DSP steps of lost workers failed"),
+            (self._write_voids, "writing the voids of terminated DSP agreements failed"),
             (self.evict_records, "evicting retained DSP process records failed"),
             (self.terminate_expired, "terminating the processes of expired consumers failed"),
         )
@@ -1420,7 +1500,8 @@ class DspProvider:
         - the transfer is not out of sync after an undelivered callback;
         - the consumer's authentication has not expired by the provider's clock
           (the clock is before ``consumer_expires_at``);
-        - the transfer's agreement is ``FINALIZED`` and its target is ``dataset_id``;
+        - the transfer's agreement is valid (its finalization was attempted and
+          its negotiation is not terminated) and its target is ``dataset_id``;
         - that dataset is still served here, in the transfer's format, and still
           protected (without a download URL).
 
@@ -1456,10 +1537,8 @@ class DspProvider:
             return None
         if transfer.consumer_expires_at is not None and not now < transfer.consumer_expires_at:
             return None
-        agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
-        if agreement_with_state is None or agreement_with_state[1] != "FINALIZED":
-            return None
-        if agreement_with_state[0].target != dataset_id:
+        agreement = await self._agreement(transfer.consumer, transfer.agreement_id, transfer.consumer_expires_at)
+        if agreement is None or not agreement[1] or agreement[0].target != dataset_id:
             return None
         publication = self._served_dataset(dataset_id)
         if (
@@ -1775,8 +1854,12 @@ class DspProvider:
         catalogue has changed since; a reuse with a different agreement,
         callback, or format is rejected as ``duplicate-process``. Only a new
         transfer is checked against the live catalogue: the agreement must be
-        finalized and its target a catalogue dataset offered in the requested
-        format. Other parties' consumer process IDs are never considered.
+        valid (its finalization was attempted and its negotiation is not
+        terminated; see ``agreement_store``) and its target a catalogue
+        dataset offered in the requested format. Other parties' consumer
+        process IDs are never considered. When the agreement store cannot be
+        read, the request is refused with the retryable ``429
+        service-unavailable``.
 
         With automatic progression, an identical repeated request also gets the
         provider's start, which the consumer may have lost: a transfer still
@@ -1824,10 +1907,10 @@ class DspProvider:
         request = _message_object(message, "transfer")
         _validate_common_message(request, "TransferRequestMessage", "transfer")
         agreement_id = self._identifier(request, "agreementId", "transfer")
-        agreement_with_state = await self._state.agreement(consumer, agreement_id)
-        if agreement_with_state is None:
+        found = await self._agreement(consumer, agreement_id, consumer_expires_at, unavailable=self._store_refusal)
+        if found is None:
             raise process_not_found("transfer")
-        agreement, agreement_state = agreement_with_state
+        agreement, valid = found
         consumer_pid = self._identifier(request, "consumerPid", "transfer")
         callback = self._callback_address(request.get("callbackAddress"), "transfer")
         if "dataAddress" in request:
@@ -1838,7 +1921,7 @@ class DspProvider:
         stored = await self._state.transfer_for_consumer(consumer, consumer_pid)
         if stored is None:
             publication = self._served_dataset(agreement.target)
-            if agreement_state != "FINALIZED" or publication is None:
+            if not valid or publication is None:
                 raise DspProtocolError(
                     "transfer",
                     400,
@@ -1982,8 +2065,10 @@ class DspProvider:
             raise DspProtocolError(
                 "transfer", 400, "consumer dataAddress is not accepted for HttpData-PULL", code="invalid-data-address"
             )
-        agreement_with_state = await self._state.agreement(record.consumer, record.agreement_id)
-        if agreement_with_state is None:
+        agreement = await self._agreement(
+            record.consumer, record.agreement_id, record.consumer_expires_at, unavailable=self._store_refusal
+        )
+        if agreement is None:
             raise process_not_found("transfer")
         expected = frozenset({"SUSPENDED"})
         # The transition is validated first, so that a resume in a wrong state is an
@@ -1994,7 +2079,7 @@ class DspProvider:
             assert_transition(snapshot, expected, allow_out_of_sync=False)
         except TransitionRejected as error:
             raise self._transition_error("transfer", provider_pid, error) from error
-        self._live_publication(*agreement_with_state, snapshot)
+        self._live_publication(*agreement, snapshot)
         await self._receive_transfer(provider_pid, expected, "STARTED")
 
     async def receive_transfer_suspension(
@@ -2272,10 +2357,24 @@ class DspProvider:
         ``REQUESTED`` only.
         """
         transfer = await self._transfer(provider_pid)
-        agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
-        if agreement_with_state is None:
+        # A store that cannot be read defers the start, which is queued again.
+        agreement = await self._agreement(
+            transfer.consumer,
+            transfer.agreement_id,
+            transfer.consumer_expires_at,
+            unavailable=lambda: DeferredDelivery(
+                "transfer",
+                503,
+                _STORE_REASON,
+                code=_STORE_CODE,
+                provider_pid=transfer.provider_pid,
+                consumer_pid=transfer.consumer_pid,
+            ),
+            retry=True,
+        )
+        if agreement is None:
             raise process_not_found("transfer")
-        publication = self._live_publication(*agreement_with_state, transfer)
+        publication = self._live_publication(*agreement, transfer)
         data_address = thaw_json(publication.data_address)
         if not isinstance(data_address, dict):
             raise TypeError("configured data_address must be a JSON object")
@@ -2445,7 +2544,9 @@ class DspProvider:
         nothing, releasing a reservation it made itself and keeping one
         ``reserved`` by the caller (a snapshot and token of
         :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_negotiation` or
-        :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_expired`).
+        :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_expired`). A
+        finalization first stores its agreement (see :meth:`_store_agreement`),
+        and is deferred the same way when the store fails.
         A non-termination callback that fails is followed by the provider's
         termination of the process (see :meth:`_terminate_after_failure`).
 
@@ -2470,6 +2571,7 @@ class DspProvider:
                         transition=transition,
                         token=token,
                         claim=claim,
+                        durable=self._agreement_store is not None,
                     )
                 except KeyError as error:
                     raise process_not_found("negotiation") from error
@@ -2484,6 +2586,27 @@ class DspProvider:
                     # Cancelled, say, once the reservation may have been made: nothing was sent.
                     await self._state.release_negotiation(provider_pid, token)
                     raise
+            if transition == "finalized":
+                try:
+                    stored = await self._store_agreement(record)
+                except BaseException:
+                    # Cancelled, say, once a started save has completed: nothing was sent, so the
+                    # reservation is released even at shutdown, and recovery finalizes under the claim.
+                    if reserved is None:
+                        await self._state.release_negotiation(provider_pid, token)
+                    raise
+                if not stored:
+                    # A store failure is never the consumer's: the finalization is deferred, as for no capacity.
+                    if reserved is None:
+                        await self._state.release_negotiation(provider_pid, token)
+                    raise DeferredDelivery(
+                        "negotiation",
+                        503,
+                        _STORE_REASON,
+                        code=_STORE_CODE,
+                        provider_pid=record.provider_pid,
+                        consumer_pid=record.consumer_pid,
+                    )
             try:
                 await deliver_with_retries(
                     self._sender,
@@ -2718,6 +2841,123 @@ class DspProvider:
         if not committed:
             raise DspTransitionSuperseded("callback transition was superseded")
 
+    async def _store_agreement(self, record: NegotiationRecord) -> bool:
+        """Store the agreement of a negotiation whose finalization is reserved, before the finalization is sent.
+
+        Only an agreement of a party that never expires is stored; saving it
+        again stores nothing new, by the store's content deduplication. A
+        failing store is tried three times in all, ``_AGREEMENT_STORE_DELAYS``
+        apart. A started save completes before a cancellation propagates.
+
+        :param record: Snapshot of the verified negotiation.
+        :return: Whether the finalization may be sent: ``False`` when every
+            try failed, which is logged at ``ERROR``.
+        """
+        if record.consumer_expires_at is not None:
+            return True
+        store: Any = self._agreement_store  # an EntryStore found writable at construction
+        if store is None:
+            if not self._warned_unstored_agreement:
+                self._warned_unstored_agreement = True
+                _LOGGER.warning(
+                    "a DSP agreement of a party that never expires was finalized without an agreement_store: "
+                    "it is lost at a restart"
+                )
+            return True
+        agreement = record.agreement
+        assert agreement is not None, "a verified negotiation carries its agreement"
+        save = partial(store.save, _agreement_row(agreement, record, void=False))
+        delays = iter(_AGREEMENT_STORE_DELAYS)
+        while True:
+            try:
+                await _in_thread(save)
+            except Exception:
+                delay = next(delays, None)
+                if delay is None:
+                    _LOGGER.exception(
+                        "storing a finalized DSP agreement failed; its finalization is deferred: providerPid=%r",
+                        record.provider_pid,
+                    )
+                    return False
+                _LOGGER.warning("storing a finalized DSP agreement failed; it is tried again", exc_info=True)
+            else:
+                return True
+            await asyncio.sleep(delay)
+
+    async def _write_voids(self) -> int:
+        """Write the void of every stored agreement whose negotiation was terminated, then clear its ``void_due``.
+
+        A void row is written even when no row of the agreement was stored,
+        and writing it again changes nothing. The first void that fails ends
+        the run, logged once at ``ERROR``; a later sweep writes the voids
+        left, and until then their negotiations are not evicted.
+
+        :return: Number of voids written.
+        """
+        store: Any = self._agreement_store  # an EntryStore found writable at construction
+        if store is None:
+            return 0
+        written = 0
+        for record in await self._state.voids_due():
+            agreement = record.agreement
+            if agreement is not None:  # always: its finalization was attempted
+                try:
+                    await _in_thread(partial(store.save, _agreement_row(agreement, record, void=True)))
+                except Exception:
+                    _LOGGER.exception(
+                        "writing the void of a terminated DSP agreement failed; a later sweep writes the voids "
+                        "due: providerPid=%r",
+                        record.provider_pid,
+                    )
+                    break
+            await self._state.void_done(record.provider_pid)
+            written += 1
+        return written
+
+    async def _agreement(
+        self,
+        consumer: str,
+        agreement_id: str,
+        consumer_expires_at: datetime | None,
+        *,
+        unavailable: Callable[[], DspProtocolError] | None = None,
+        retry: bool = False,
+    ) -> tuple[AgreementRecord, bool] | None:
+        """Return a party's agreement and whether it is valid, or ``None`` when the party has no such agreement.
+
+        An agreement is valid when its finalization was attempted and its
+        negotiation is not terminated. A live negotiation decides; without
+        one, for a party that never expires, the agreement store does: valid
+        while a row of the agreement exists and none is void. A party that
+        expires is never looked up in the store, which holds none of its
+        agreements. With ``retry`` a failing store read is tried three times
+        in all, ``_AGREEMENT_STORE_DELAYS`` apart; a read that still fails
+        raises ``unavailable()``, or its own exception without it. The read
+        has no side effect, so a cancellation abandons it.
+        """
+        found = await self._state.agreement(consumer, agreement_id)
+        store = self._agreement_store
+        if found is not None or store is None or consumer_expires_at is not None:
+            return found
+        delays = iter(_AGREEMENT_STORE_DELAYS if retry else ())
+        while True:
+            try:
+                stored = await asyncio.to_thread(_agreement_rows, store, agreement_id)
+                break
+            except Exception as error:
+                delay = next(delays, None)
+                if delay is None:
+                    if unavailable is None:
+                        raise
+                    _LOGGER.exception("reading the DSP agreement store failed")
+                    raise unavailable() from error
+                _LOGGER.warning("reading the DSP agreement store failed; it is tried again", exc_info=True)
+            await asyncio.sleep(delay)
+        rows = [row for row in stored if row.assignee == consumer]
+        if not rows:
+            return None
+        return _stored_agreement(rows[0]), not any(row.void for row in rows)
+
     def _follow_up_claim(self, claim: str | None) -> str | None:
         """Mint and hold the claim of the termination that follows a failed automatic step, when it is queued.
 
@@ -2850,7 +3090,18 @@ class DspProvider:
 
     @staticmethod
     def _log_undelivered(deferred: DeferredDelivery) -> None:
-        """Log a callback given up for lack of delivery capacity."""
+        """Log a callback given up for lack of delivery capacity, or because the agreement store failed."""
+        if deferred.code == _STORE_CODE:
+            _LOGGER.error(
+                "automatic DSP finalization was not delivered: its agreement could not be stored; "
+                "providerPid=%r consumerPid=%r"
+                if deferred.kind == "negotiation"
+                else "automatic DSP transfer start was not delivered: its agreement could not be read from the "
+                "agreement store; providerPid=%r consumerPid=%r",
+                deferred.provider_pid,
+                deferred.consumer_pid,
+            )
+            return
         _LOGGER.warning(
             "automatic DSP callback was not delivered: the callback sender had no capacity; "
             "kind=%s providerPid=%r consumerPid=%r",
@@ -2880,6 +3131,11 @@ class DspProvider:
         if token is None or self._current_lifetime(token):
             return None
         return DspProtocolError(kind, 429, _UNAVAILABLE_REASON, code="service-unavailable")
+
+    @staticmethod
+    def _store_refusal() -> DspProtocolError:
+        """Return the retryable ``429`` refusal of a transfer request the agreement store could not answer."""
+        return DspProtocolError("transfer", 429, _STORE_REASON, code="service-unavailable")
 
     @staticmethod
     def _too_many_processes(kind: ErrorKind) -> DspProtocolError:
@@ -2941,20 +3197,18 @@ class DspProvider:
             raise process_not_found("transfer")
         return record
 
-    def _live_publication(
-        self, agreement: AgreementRecord, agreement_state: str, transfer: TransferRecord
-    ) -> DatasetProfile:
+    def _live_publication(self, agreement: AgreementRecord, valid: bool, transfer: TransferRecord) -> DatasetProfile:
         """Return the served dataset a transfer may still pull, read from the live catalogue.
 
         :param agreement: Agreement authorizing the transfer.
-        :param agreement_state: Current state of the agreement's negotiation.
+        :param valid: Whether the agreement is valid.
         :param transfer: Transfer to be started or resumed.
         :return: The live dataset publication of the agreement's target.
         :raises httk.serve.dsp.models.DspProtocolError: ``invalid-agreement`` unless
-            the agreement is finalized and its dataset is served here in the transfer's format.
+            the agreement is valid and its dataset is served here in the transfer's format.
         """
         publication = self._served_dataset(agreement.target)
-        if agreement_state != "FINALIZED" or publication is None or publication.distribution.format != transfer.format:
+        if not valid or publication is None or publication.distribution.format != transfer.format:
             raise DspProtocolError(
                 "transfer",
                 400,

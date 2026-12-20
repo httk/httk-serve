@@ -1121,7 +1121,8 @@ def test_a_callback_finding_no_capacity_is_given_up_in_sync_without_termination(
 
     with caplog.at_level(logging.WARNING, logger="httk.serve.dsp.provider"):
         pid = asyncio.run(exercise())
-    (warning,) = caplog.records
+    # Besides the warning of a provider without an agreement store, at its first finalization.
+    (warning,) = (record for record in caplog.records if "agreement_store" not in record.getMessage())
     assert warning.levelno == logging.WARNING
     assert warning.getMessage().startswith(
         "automatic DSP callback was not delivered: the callback sender had no capacity"

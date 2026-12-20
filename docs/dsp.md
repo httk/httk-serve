@@ -283,6 +283,58 @@ if __name__ == "__main__":
 - A hung manager hangs the DSP calls of every worker: only the manager's exit
   is detected, which stops the server.
 
+### Agreements in a store
+
+The manager's state is lost when the server stops. To keep finalized
+agreements across restarts, pass a writable *httk-store* store holding the
+`DspAgreementEntry` family as `agreement_store`. Construct (or upgrade) it in
+the parent process before the workers start, which creates its metadata; each
+worker then constructs it on the existing file, and the record table is
+created at the first save:
+
+```python
+from httk.serve.dsp import DspAgreementEntry, DspAgreementRecord
+from httk.store import Backend, SqlStore
+
+AGREEMENTS = {DspAgreementEntry: DspAgreementRecord}
+
+if __name__ == "__main__":
+    SqlStore(Backend.sqlite("agreements.sqlite"), entry_records=AGREEMENTS)  # creates it
+    with DspStateManager():
+        uvicorn.run("my.app:create_app", factory=True, workers=4)
+
+# in create_app, in every worker:
+#     DspProvider(..., agreement_store=SqlStore(Backend.sqlite("agreements.sqlite"), entry_records=AGREEMENTS))
+```
+
+- Only the agreements of parties that never expire (`consumer_expires_at` is
+  `None`) are stored; an anonymous session's agreements are lost with it, and
+  a request presenting an expiring credential never reads the store.
+  Without `agreement_store`, an authenticated provider logs a warning at
+  startup and at its first finalization of an agreement it would have stored.
+- An agreement is stored before its finalization is sent. When the store fails
+  (three tries, about 30 s apart in all), the finalization is deferred as for
+  a callback sender without capacity, and finally given up: the negotiation
+  stays `VERIFIED`, the failure is logged as an error, and the consumer is
+  never failed for it.
+- An agreement is valid once its finalization was attempted and until its
+  negotiation is terminated. The live negotiation decides; once it is gone,
+  after a restart or an eviction, the store does: the agreement is valid while
+  a row of it exists and none is void. The consumer then requests a new
+  transfer under the stored agreement, which works as before the restart. A
+  store that cannot be read refuses a transfer request or a consumer's resume
+  with the retryable `429 service-unavailable` and `Retry-After: 30`. An
+  automatic start tries the read three times, 10 and 20 seconds apart, before
+  it is deferred like a finalization.
+- When a negotiation whose agreement may have been stored is terminated, each
+  sweep writes a void row for it, and the negotiation is not evicted until the
+  void is written. Until then, after a restart, the terminated agreement is
+  still honoured; a failing void is logged as an error and written again by
+  every sweep. A graceful shutdown also writes the voids due, before and
+  after it drains the callbacks, within `shutdown_drain`. A finalized agreement is never voided.
+- A hung store delays finalizations and voids, and a worker's shutdown waits
+  for a store write already started; reads are abandoned when their request is.
+
 ## Untrusted input: limits, identifiers and no echo
 
 Every DSP request, every session request and every data-plane request is
@@ -310,7 +362,7 @@ than ten levels):
 | `pending_callbacks_per_party` | 16 | automatic callbacks of one party admitted and not yet delivered (waiting or being delivered); a request that would schedule one more answers `429`. Expiry terminations of one party are bounded by the same number, counted separately |
 | `pending_callbacks` | 1024 | automatic callbacks admitted and not yet delivered in total; a request that would schedule one more answers `429`. Expiry terminations are bounded by the same number, counted separately |
 | `terminal_retention_seconds` | 604 800 (7 days) | how long a terminated or completed process is retained after it became terminal |
-| `agreement_retention_seconds` | 2 592 000 (30 days) | how long a finalized negotiation and its agreement are retained after finalization, for a party that never expires |
+| `agreement_retention_seconds` | 2 592 000 (30 days) | how long a finalized negotiation and its agreement are retained after finalization, for a party that never expires; with an agreement store, the agreement itself stays valid from the store afterwards |
 | `expired_party_grace_seconds` | 3600 (1 hour) | how long the records of an expired party are retained after its expiry |
 
 ```python
@@ -528,8 +580,8 @@ the client's address.
 
 ### Retention and eviction
 
-Process state is in memory only: a restart loses every process and agreement,
-and agreements are not durable. Each run of the expiry sweep (see
+Process state is in memory only: a restart loses every process, and every
+agreement not kept in an [agreement store](#agreements-in-a-store). Each run of the expiry sweep (see
 [Expired consumers](#expired-consumers)) also calls
 `DspProvider.evict_records()`, which evicts, by the provider's `utc_clock`:
 
@@ -542,11 +594,15 @@ and agreements are not durable. Each run of the expiry sweep (see
 3. a finalized negotiation and its agreement as soon as its consumer has
    expired, or, for a consumer that never expires, finalized for at least
    `agreement_retention_seconds`. A finalized negotiation of a consumer that
-   has not expired yet is kept.
+   has not expired yet is kept. With an agreement store, an evicted agreement
+   of a consumer that never expires stays valid from the store, so this rule
+   and `agreement_retention_seconds` bound only its negotiation's record, not
+   the agreement's life.
 
 Rules 2 and 3 never evict a process with a callback reserved, waiting or being
 delivered, nor a finalized negotiation whose agreement a transfer that is not
-terminal still uses. Before the grace period of rule 1 ends, an expired
+terminal still uses, nor a terminated negotiation whose agreement's void is
+still due in the agreement store. Before the grace period of rule 1 ends, an expired
 party's open processes are kept, so that their terminations can be sent.
 Eviction removes a
 process together with every index entry pointing at it: its agreement, its

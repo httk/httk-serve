@@ -1,5 +1,6 @@
 """Serve the DSP 2025-1 minimal public-catalogue profile."""
 
+from .agreements import DspAgreementEntry, DspAgreementRecord
 from .api import create_dsp_app
 from .authentication import AuthenticatedParty, AuthenticationChallenge, ConsumerAuthenticator
 from .callbacks import CallbackSender, CallbackTransportError, DefaultCallbackSender, callback_url
@@ -91,6 +92,8 @@ __all__ = [
     "DefaultCallbackSender",
     "DeliveryStatus",
     "DistributionProfile",
+    "DspAgreementEntry",
+    "DspAgreementRecord",
     "DspCataloguePolicy",
     "DspCatalogueRepresentation",
     "DspDatasetPublication",

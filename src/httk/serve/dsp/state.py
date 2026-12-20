@@ -102,6 +102,21 @@ def _check_claim(record: NegotiationRecord | TransferRecord, claim: str | None) 
         raise TransitionRejected("the automatic step no longer holds its claim on the process")
 
 
+def _void_due(record: NegotiationRecord, state: str) -> bool:
+    """Return ``void_due`` for ``record`` entering ``state``: set on entry to ``TERMINATED`` of a possibly stored agreement."""
+    return record.void_due or (
+        state == "TERMINATED"
+        and record.state != "TERMINATED"
+        and record.finalization_attempted
+        and record.agreement_durable
+    )
+
+
+def _valid(record: NegotiationRecord) -> bool:
+    """Return whether a negotiation's agreement binds the provider: finalized, or verified once finalization was attempted."""
+    return record.state == "FINALIZED" or (record.state == "VERIFIED" and record.finalization_attempted)
+
+
 def _terminal_at(
     record: NegotiationRecord | TransferRecord, state: str, terminal: frozenset[str], now: datetime | None
 ) -> datetime | None:
@@ -277,8 +292,8 @@ class _MemoryStateCore:
         with self._lock:
             return self._transfers[provider_pid]
 
-    def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
-        """Return a party's acknowledged agreement and its negotiation state."""
+    def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, bool] | None:
+        """Return a party's acknowledged agreement and whether it is valid."""
         with self._lock:
             provider_pid = self._agreements.get((consumer, agreement_id))
             if provider_pid is None:
@@ -286,7 +301,7 @@ class _MemoryStateCore:
             record = self._negotiations[provider_pid]
             if record.agreement is None or record.agreement.id != agreement_id:
                 return None
-            return record.agreement, record.state
+            return record.agreement, _valid(record)
 
     def expired(self, now: datetime) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Return the open processes whose consumer can no longer authenticate."""
@@ -357,9 +372,12 @@ class _MemoryStateCore:
         return True
 
     def _busy(self, kind: ProcessKind, provider_pid: str) -> bool:
-        """Return whether a process has a reservation or a claim, under the lock."""
-        record = self._negotiations[provider_pid] if kind == "negotiation" else self._transfers[provider_pid]
-        return record.pending_transition is not None or record.claim is not None
+        """Return whether a process has a reservation, a claim or a void due, under the lock."""
+        if kind == "negotiation":
+            negotiation = self._negotiations[provider_pid]
+            return negotiation.pending_transition is not None or negotiation.claim is not None or negotiation.void_due
+        transfer = self._transfers[provider_pid]
+        return transfer.pending_transition is not None or transfer.claim is not None
 
     def evict(self, record: NegotiationRecord | TransferRecord) -> bool:
         """Remove a process and every index entry pointing at it."""
@@ -443,6 +461,7 @@ class _MemoryStateCore:
         transition: str,
         token: str,
         claim: str | None = None,
+        durable: bool = False,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition under the caller's token."""
         with self._lock:
@@ -450,7 +469,14 @@ class _MemoryStateCore:
             record = self._negotiations[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=transition == "termination")
             _check_claim(record, claim)
-            self._negotiations[provider_pid] = replace(record, pending_transition=token)
+            reserved = replace(record, pending_transition=token)
+            if transition == "finalized":
+                reserved = replace(
+                    reserved,
+                    finalization_attempted=True,
+                    agreement_durable=record.agreement_durable or (durable and record.consumer_expires_at is None),
+                )
+            self._negotiations[provider_pid] = reserved
             return record, token
 
     def reserve_transfer(
@@ -556,6 +582,7 @@ class _MemoryStateCore:
                 claim=None,
                 delivery=DeliveryStatus(),
                 terminal_at=_terminal_at(record, state, _NEGOTIATION_TERMINAL, now),
+                void_due=_void_due(record, state),
             )
             if agreement is not None:
                 self._agreements[(record.consumer, agreement.id)] = provider_pid
@@ -604,6 +631,7 @@ class _MemoryStateCore:
                 claim=_claim_after(new_state, _NEGOTIATION_TERMINAL, kept),
                 delivery=DeliveryStatus(last_error=detail, retry_count=retries, out_of_sync=True),
                 terminal_at=_terminal_at(record, new_state, _NEGOTIATION_TERMINAL, now),
+                void_due=_void_due(record, new_state),
             )
             return True
 
@@ -658,6 +686,7 @@ class _MemoryStateCore:
                 claim=_claim_after(state, _NEGOTIATION_TERMINAL, claim if record.claim is None else record.claim),
                 delivery=DeliveryStatus() if state == "TERMINATED" else record.delivery,
                 terminal_at=_terminal_at(record, state, _NEGOTIATION_TERMINAL, now),
+                void_due=_void_due(record, state),
             )
             self._negotiations[provider_pid] = updated
             return updated
@@ -718,6 +747,20 @@ class _MemoryStateCore:
             if transfer is None or transfer.claim != claim:
                 return False
             self._transfers[provider_pid] = replace(transfer, claim=None)
+            return True
+
+    def voids_due(self) -> tuple[NegotiationRecord, ...]:
+        """Return the negotiations whose stored agreement's void is due."""
+        with self._lock:
+            return tuple(record for record in self._negotiations.values() if record.void_due)
+
+    def void_done(self, provider_pid: str) -> bool:
+        """Record that the void of a negotiation's stored agreement is written."""
+        with self._lock:
+            record = self._negotiations.get(provider_pid)
+            if record is None or not record.void_due:
+                return False
+            self._negotiations[provider_pid] = replace(record, void_due=False)
             return True
 
     def recover(
@@ -864,6 +907,13 @@ class DspStateHandler(ABC):
     ``now`` its settlement is given as its ``terminal_at``. Records stay until
     :meth:`evict_expired` or :meth:`evict_retained` removes them, together
     with every index entry pointing at them.
+
+    A negotiation's agreement is valid once a ``finalized`` reservation was
+    made (``finalization_attempted``) and until the negotiation is
+    terminated. One reserved with ``durable`` by a provider storing
+    agreements, for a party that never expires, may have been stored: its
+    entry to ``TERMINATED``, by any path, sets ``void_due`` until
+    :meth:`void_done`, and neither eviction removes it meanwhile.
     """
 
     async def open(self) -> None:
@@ -964,16 +1014,18 @@ class DspStateHandler(ABC):
         """
 
     @abstractmethod
-    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
-        """Return a party's acknowledged agreement and its negotiation state.
+    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, bool] | None:
+        """Return a party's acknowledged agreement and whether it is valid.
 
         Agreements are indexed by the party that negotiated them, so another
-        party's agreement is indistinguishable from an unknown one.
+        party's agreement is indistinguishable from an unknown one. An
+        agreement is valid when its negotiation is ``FINALIZED``, or
+        ``VERIFIED`` with its finalization attempted.
 
         :param consumer: Authenticated party identifier the agreement was made with.
         :param agreement_id: Agreement identifier to resolve.
-        :return: Agreement record paired with its negotiation's current state, or
-            ``None`` when the party has no such agreement.
+        :return: Agreement record paired with whether it is valid, or ``None``
+            when the party has no such agreement.
         """
 
     @abstractmethod
@@ -1012,7 +1064,7 @@ class DspStateHandler(ABC):
         Finding and removing the processes is one step. A process in ``keep``
         is kept and returned instead, so that the caller can settle what keeps
         it busy and call again. A process with a reservation or a claim,
-        whoever holds it, is never removed.
+        whoever holds it, or with a void due, is never removed.
 
         A removed process goes with every index entry pointing at it: for a
         negotiation its agreement's entry; for a transfer its party's consumer
@@ -1046,8 +1098,8 @@ class DspStateHandler(ABC):
           has expired (at or before ``now``), or, for a consumer that never
           expires, finalized for at least ``agreement_retention``.
 
-        A process with a callback reservation or a claim, or in ``keep``, is never
-        removed, nor a negotiation whose agreement a transfer that is not
+        A process with a callback reservation, a claim or a void due, or in
+        ``keep``, is never removed, nor a negotiation whose agreement a transfer that is not
         terminal still uses. A terminal process whose settlement had no time
         to record (``terminal_at`` is ``None``) gets ``now`` as its
         ``terminal_at`` instead, so its retention runs from then.
@@ -1076,16 +1128,23 @@ class DspStateHandler(ABC):
         transition: str,
         token: str,
         claim: str | None = None,
+        durable: bool = False,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition until it is settled.
+
+        A ``finalized`` transition sets ``finalization_attempted``, and with
+        ``durable``, for a party that never expires, ``agreement_durable``; a
+        later settlement keeps both.
 
         :param provider_pid: Provider process identifier to transition.
         :param expected_states: States from which the transition is valid.
         :param transition: Descriptive local transition name; ``termination``
-            is admitted out of sync.
+            is admitted out of sync, and ``finalized`` attempts the finalization.
         :param token: Caller-minted reservation token, unique to this reservation.
         :param claim: Claim token of the automatic step reserving, which the
             process must still hold; ``None`` for a manual operation.
+        :param durable: Whether the provider stores agreements, so that a
+            finalized agreement may be stored before it is announced.
         :return: Pre-transition snapshot and the reservation token.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending, the state
@@ -1344,6 +1403,21 @@ class DspStateHandler(ABC):
         """
 
     @abstractmethod
+    async def voids_due(self) -> tuple[NegotiationRecord, ...]:
+        """Return the negotiations whose stored agreement's void is due.
+
+        :return: Snapshots of the negotiations with ``void_due`` set.
+        """
+
+    @abstractmethod
+    async def void_done(self, provider_pid: str) -> bool:
+        """Record that the void of a negotiation's stored agreement is written, clearing ``void_due``.
+
+        :param provider_pid: Provider process identifier.
+        :return: Whether the negotiation had a void due, now cleared.
+        """
+
+    @abstractmethod
     async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership.
 
@@ -1485,8 +1559,8 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         """Return one transfer snapshot."""
         return self._core.transfer(provider_pid)
 
-    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
-        """Return a party's acknowledged agreement and its negotiation state."""
+    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, bool] | None:
+        """Return a party's acknowledged agreement and whether it is valid."""
         return self._core.agreement(consumer, agreement_id)
 
     async def expired(self, now: datetime) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -1546,10 +1620,16 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         transition: str,
         token: str,
         claim: str | None = None,
+        durable: bool = False,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition until it is settled."""
         return self._core.reserve_negotiation(
-            provider_pid, expected_states=expected_states, transition=transition, token=token, claim=claim
+            provider_pid,
+            expected_states=expected_states,
+            transition=transition,
+            token=token,
+            claim=claim,
+            durable=durable,
         )
 
     async def reserve_transfer(
@@ -1671,6 +1751,14 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
     async def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
         """Clear a process's claim if it is still ``claim``."""
         return self._core.disown(kind, provider_pid, claim)
+
+    async def voids_due(self) -> tuple[NegotiationRecord, ...]:
+        """Return the negotiations whose stored agreement's void is due."""
+        return self._core.voids_due()
+
+    async def void_done(self, provider_pid: str) -> bool:
+        """Record that the void of a negotiation's stored agreement is written, clearing ``void_due``."""
+        return self._core.void_done(provider_pid)
 
     async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership."""
