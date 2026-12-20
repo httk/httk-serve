@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 from test_dsp_config import PartyAuthenticator, as_party, config, party
 from test_dsp_identity import ALICE, CALLBACK, ONE, _message, _negotiation_request, _transfer_request
+from test_dsp_state import assert_claims_held
 
 from httk.serve.dsp import DspProtocolError, DspProvider, DspPublicationRecord, JsonValue, create_dsp_app
 
@@ -194,6 +195,7 @@ def test_an_undelivered_expiry_termination_still_terminates_out_of_sync(
         assert await provider.terminate_expired() == 0
         await provider.drain_automatic()
         assert len(sender.calls) == sent
+        assert_claims_held(provider._state, provider, settled=True)
         if failure == "failed":
             (warning,) = [item for item in caplog.records if item.levelno >= logging.WARNING]
             assert warning.levelno == logging.WARNING
@@ -305,7 +307,9 @@ def test_terminations_cancelled_while_waiting_for_a_slot_still_terminate() -> No
         for _round in range(50):
             await asyncio.sleep(0)
         assert sender.active == 4
+        assert_claims_held(provider._state, provider, quiescent=True)
         await provider.cancel_automatic()
+        assert_claims_held(provider._state, provider, settled=True)
         records = provider._state._core._negotiations
         for pid in pids:
             record = records[pid]
@@ -326,6 +330,7 @@ def test_terminations_cancelled_while_waiting_for_a_slot_still_terminate() -> No
         await provider.drain_automatic()
         assert (sender.peak, len(sender.calls)) == (4, 6)
         assert all(records[pid].state == "TERMINATED" and not records[pid].delivery.out_of_sync for pid in later)
+        assert_claims_held(provider._state, provider, settled=True)
 
     asyncio.run(exercise())
 

@@ -64,6 +64,7 @@ from .serializers import (
     version_document,
 )
 from .state import (
+    ClaimUnchanged,
     DspStateHandler,
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
@@ -73,7 +74,7 @@ from .state import (
 
 type UuidFactory = Callable[[], UUID | str]
 type UtcClock = Callable[[], datetime]
-type _AutomaticCallback = Callable[[], Awaitable[None]]
+type _ClaimedCallback = Callable[[str], Awaitable[None]]
 
 _EXPIRED_CODE = "authorization-expired"
 _EXPIRED_REASON = "the consumer's authorization expired"
@@ -115,18 +116,23 @@ class _AutomaticBatch:
 class _Admission:
     """One automatic callback's admission to the scheduler, taken just before the state change it follows.
 
+    It also carries the claim the state change is asked to set, from just
+    before that call until :meth:`DspProvider._schedule` takes both over or
+    :meth:`DspProvider._give_back` settles them.
+
     :param scheduler: Scheduler of the running event loop.
     :param kind: DSP area of the request, for the refusal.
     :param party: Party whose callback it is.
     """
 
-    __slots__ = ("_kind", "held", "party", "scheduler")
+    __slots__ = ("_kind", "claim", "held", "party", "scheduler")
 
     def __init__(self, scheduler: CallbackScheduler, kind: ErrorKind, party: str) -> None:
         self.scheduler = scheduler
         self._kind: ErrorKind = kind
         self.party = party
         self.held = False
+        self.claim: str | None = None
 
     def take(self, provider_pid: str | None = None, consumer_pid: str | None = None) -> None:
         """Count the callback as pending, or refuse with ``429 too-many-callbacks``; synchronous."""
@@ -413,9 +419,15 @@ class DspProvider:
         self._inline_publications = inline
         self._limits = resolved_limits
         self._state: DspStateHandler = SingleProcessMemoryStateHandler() if state is None else state
-        # Reservation tokens are minted here, unique to this provider object.
+        # Reservation and claim tokens are minted here, unique to this provider object.
         self._worker = secrets.token_hex(8)
         self._tokens = itertools.count(1)
+        # What this worker holds in the shared state, exactly: the reservation tokens
+        # and claims it has not settled yet, and the token prefixes of expiry runs
+        # still submitting their reservations.
+        self._held_tokens: set[str] = set()
+        self._held_claims: set[str] = set()
+        self._held_prefixes: set[str] = set()
         self._allow_private_callback_addresses = allow_private_callback_addresses
         self._default_sender: PinnedHttpsJsonPoster | None = None
         if callback_sender is None:
@@ -485,6 +497,15 @@ class DspProvider:
         """
         scheduler = self._current_scheduler()
         if scheduler is None:
+            if self._callback_scheduler is not None:
+                # A new loop ends this worker's registration lifetime: what the old
+                # scheduler still owed stays claimed or reserved under the old worker
+                # id, which is unknown from now on, so recovery (P2b: an unknown
+                # worker is dead) settles it. The new lifetime holds nothing yet.
+                self._worker = secrets.token_hex(8)
+                self._held_tokens = set()
+                self._held_claims = set()
+                self._held_prefixes = set()
             scheduler = self._callback_scheduler = CallbackScheduler(
                 concurrency=self._limits["callback_concurrency"],
                 per_host=self._limits["callback_concurrency_per_host"],
@@ -544,7 +565,32 @@ class DspProvider:
 
     def _token(self, purpose: str) -> str:
         """Mint a reservation token unique to this provider: ``worker:counter:purpose``."""
+        scheduler = self._callback_scheduler
+        if scheduler is not None and scheduler.loop.is_closed():
+            self._scheduler()  # the first use after the serving loop ended starts a new lifetime before minting
         return f"{self._worker}:{next(self._tokens)}:{purpose}"
+
+    def _claim(self, action: str) -> str:
+        """Mint a claim token for an automatic ``action``, as a reservation token, and hold it."""
+        claim = self._token(action)
+        self._held_claims.add(claim)
+        return claim
+
+    async def _settle_claim(self, kind: ProcessKind, provider_pid: str, claim: str) -> None:
+        """Give up a claim this worker holds: disown it in the state, if it is still there, and stop holding it."""
+        try:
+            await self._state.disown(kind, provider_pid, claim)
+        finally:
+            self._held_claims.discard(claim)
+
+    async def _give_back(self, admission: _Admission | None, kind: ProcessKind, provider_pid: str) -> None:
+        """Withdraw an admission :meth:`_schedule` did not take over, and settle the claim it carries."""
+        if admission is None:
+            return
+        admission.withdraw()
+        claim, admission.claim = admission.claim, None
+        if claim is not None:
+            await self._settle_claim(kind, provider_pid, claim)
 
     @property
     def authenticator(self) -> ConsumerAuthenticator | None:
@@ -647,16 +693,21 @@ class DspProvider:
         """Give back the admissions of a response's callbacks that will never be released.
 
         For a response that failed or was never sent; after
-        :meth:`release_automatic` it does nothing.
+        :meth:`release_automatic` it does nothing. Each callback's claim is
+        settled by a task of its scheduler's loop, since this is synchronous;
+        :meth:`drain_automatic` waits for those tasks. A callback of a loop
+        that has ended leaves its claim to recovery.
         """
         deliveries = tuple(batch.deliveries)
         batch.deliveries.clear()
         for scheduler, delivery in deliveries:
             scheduler.withdraw(delivery.party)
             scheduler.release_process(delivery.process)
+        for scheduler, delivery in deliveries:
+            scheduler.settle_unstarted(delivery)
 
     async def drain_automatic(self) -> None:
-        """Wait until no automatic callback of the running event loop is queued or being delivered."""
+        """Wait until no automatic callback of the running event loop is queued, being delivered or being settled."""
         scheduler = self._current_scheduler()
         if scheduler is not None:
             await scheduler.drain()
@@ -666,8 +717,13 @@ class DspProvider:
 
         Queued callbacks are dropped and running ones cancelled; each releases
         its reservation as a failed delivery would, except that an expiry
-        termination that never started is settled as a cancelled one.
+        termination that never started is settled as a cancelled one, and
+        gives up its claim.
         """
+        # P2b: a delivery dropped or cancelled here is to keep its claim for recovery.
+        # Today each settles as when its process is abandoned: one that never started
+        # through its ``cancelled`` coroutine (see _claimed_delivery), a running one
+        # in its ``finally``; both disown their claim.
         scheduler = self._current_scheduler()
         if scheduler is not None:
             await scheduler.cancel()
@@ -676,8 +732,9 @@ class DspProvider:
         """Start terminating, as the provider, the open processes of consumers that have expired.
 
         A consumer has expired once the provider's clock reaches its
-        ``consumer_expires_at``. Each such process that is not terminal and has
-        no callback in flight is terminated with code ``authorization-expired``:
+        ``consumer_expires_at``. Each such process that is not terminal, has no
+        reservation in flight and no claim of an automatic step, this
+        provider's or another's, is terminated with code ``authorization-expired``:
         its termination is reserved, in one step for all the processes this run
         takes, so that the process can make no other transition (a request to
         it answers ``400 invalid-transition``), and then sent through the
@@ -691,7 +748,8 @@ class DspProvider:
         others are left as they are and taken by a later run. When the callback
         fails, or is cancelled at shutdown (also while still queued), the
         process is terminated locally all the same and its delivery is recorded
-        as out of sync. When the callback sender repeatedly finds no capacity,
+        as out of sync; so it is when :meth:`evict_records` abandons the
+        termination of a process it keeps. When the callback sender repeatedly finds no capacity,
         the reservation is released instead, and a later run starts the
         termination again. A process skipped for a callback in flight is
         handled by a later run. Finalized negotiations are not touched. A
@@ -706,77 +764,93 @@ class DspProvider:
         now = self._now()
         scheduler = self._scheduler()
         limits = self._limits
-        negotiations, transfers = await self._state.reserve_expired(
-            now,
-            token_prefix=f"{self._token('expiry')}:",
-            limit=limits["pending_callbacks"] - scheduler.background_total,
-            per_party_limit=limits["pending_callbacks_per_party"],
-            pending=scheduler.background_pending(),
-        )
-        started = 0
-        reservations: tuple[tuple[ProcessKind, NegotiationRecord | TransferRecord, str], ...] = (
-            *(("transfer", transfer, token) for transfer, token in transfers),
-            *(("negotiation", negotiation, token) for negotiation, token in negotiations),
-        )
-        for kind, record, token in reservations:
-            if not scheduler.admit(record.consumer, background=True):
-                await self._release_reservation(kind, record.provider_pid, token)
-                _LOGGER.warning(
-                    "expired DSP %s process found no background callback capacity; its termination was "
-                    "released for a later run: providerPid=%r",
-                    kind,
-                    record.provider_pid,
-                )
-                continue
-            scheduler.submit(self._expiry_delivery(kind, record, token), admitted=True)
-            started += 1
-        return started
+        prefix = f"{self._token('expiry')}:"
+        # The run holds its token prefix until each reservation is submitted, and so held one by one,
+        # or the call ends: what a cancelled call reserved unseen is left for recovery.
+        self._held_prefixes.add(prefix)
+        try:
+            negotiations, transfers = await self._state.reserve_expired(
+                now,
+                token_prefix=prefix,
+                limit=limits["pending_callbacks"] - scheduler.background_total,
+                per_party_limit=limits["pending_callbacks_per_party"],
+                pending=scheduler.background_pending(),
+            )
+            started = 0
+            reservations: tuple[tuple[ProcessKind, NegotiationRecord | TransferRecord, str], ...] = (
+                *(("transfer", transfer, token) for transfer, token in transfers),
+                *(("negotiation", negotiation, token) for negotiation, token in negotiations),
+            )
+            for kind, record, token in reservations:
+                if not scheduler.admit(record.consumer, background=True):
+                    await self._release_reservation(kind, record.provider_pid, token)
+                    _LOGGER.warning(
+                        "expired DSP %s process found no background callback capacity; its termination was "
+                        "released for a later run: providerPid=%r",
+                        kind,
+                        record.provider_pid,
+                    )
+                    continue
+                self._held_tokens.add(token)
+                scheduler.submit(self._expiry_delivery(kind, record, token), admitted=True)
+                started += 1
+            return started
+        finally:
+            self._held_prefixes.discard(prefix)
 
     def _expiry_delivery(self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, token: str) -> Delivery:
-        """Build the scheduled termination of an expired consumer's process whose termination is reserved."""
+        """Build the scheduled termination of an expired consumer's process whose termination is reserved.
+
+        The delivery holds ``token`` until it settles the reservation.
+        """
         provider_pid = record.provider_pid
         if isinstance(record, NegotiationRecord):
             negotiation = (record, token)
 
-            async def run() -> None:
-                await self._run_automatic(
-                    self._terminate_expired_process(
-                        "negotiation",
-                        provider_pid,
-                        self._terminate_negotiation(
-                            provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=negotiation
-                        ),
-                    )
+            def termination() -> Awaitable[None]:
+                return self._terminate_negotiation(
+                    provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=negotiation
                 )
 
         else:
             transfer = (record, token)
 
-            async def run() -> None:
-                await self._run_automatic(
-                    self._terminate_expired_process(
-                        "transfer",
-                        provider_pid,
-                        self._terminate_transfer(
-                            provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=transfer
-                        ),
-                    )
+            def termination() -> Awaitable[None]:
+                return self._terminate_transfer(
+                    provider_pid, code=_EXPIRED_CODE, reason=_EXPIRED_REASON, abandon=True, reserved=transfer
                 )
 
+        async def run() -> None:
+            settled = True
+            try:
+                await self._run_automatic(self._terminate_expired_process(kind, provider_pid, termination()))
+            except DeferredDelivery:
+                settled = False  # queued again, still holding its reservation
+                raise
+            finally:
+                if settled:
+                    self._held_tokens.discard(token)
+
         async def exhausted(deferred: DeferredDelivery) -> None:
-            await self._release_reservation(kind, provider_pid, token)
+            try:
+                await self._release_reservation(kind, provider_pid, token)
+            finally:
+                self._held_tokens.discard(token)
             self._log_undelivered(deferred)
 
         async def cancelled() -> None:
             fail = self._state.fail_negotiation if kind == "negotiation" else self._state.fail_transfer
-            await fail(
-                provider_pid,
-                token,
-                detail="callback delivery was cancelled",
-                retries=0,
-                state="TERMINATED",
-                now=self._settled_at(kind, "TERMINATED"),
-            )
+            try:
+                await fail(
+                    provider_pid,
+                    token,
+                    detail="callback delivery was cancelled",
+                    retries=0,
+                    state="TERMINATED",
+                    now=self._settled_at(kind, "TERMINATED"),
+                )
+            finally:
+                self._held_tokens.discard(token)
 
         return Delivery(
             party=record.consumer,
@@ -819,7 +893,10 @@ class DspProvider:
           in one step, so that none gets a new callback in between. A process
           whose only callback is still held for the response that admitted it
           is kept, and evicted by a later run once the callback was released
-          and abandoned, or given back;
+          and abandoned, or given back. So is a process with a reservation in
+          flight, or with another provider's claim on an automatic step,
+          until that is settled. An abandoned expiry termination settles its
+          process ``TERMINATED``, with its delivery recorded as out of sync;
         - a ``TERMINATED`` negotiation, and a ``COMPLETED`` or ``TERMINATED``
           transfer, terminal for at least ``terminal_retention_seconds``;
         - a ``FINALIZED`` negotiation and its agreement once its consumer has
@@ -846,6 +923,9 @@ class DspProvider:
         limits = self._limits
         cutoff = now - timedelta(seconds=limits["expired_party_grace_seconds"])
         scheduler = self._current_scheduler()
+        if scheduler is not None:
+            # A process keeps the claim of a discarded callback until its settlement has run.
+            await scheduler.wait_settled()
 
         def busy() -> frozenset[tuple[ProcessKind, str]]:
             return frozenset() if scheduler is None else scheduler.processes()
@@ -1195,11 +1275,13 @@ class DspProvider:
         try:
             if admission is not None:
                 admission.take()
+                admission.claim = self._claim("agreement")
             try:
-                await self._state.create_negotiation(
+                stored = await self._state.create_negotiation(
                     record,
                     processes_per_party=self._limits["processes_per_party"],
                     processes=self._limits["processes"],
+                    claim=None if admission is None else admission.claim,
                 )
             except ValueError as error:
                 raise DspProtocolError(
@@ -1207,19 +1289,18 @@ class DspProvider:
                 ) from error
             except ProcessLimitReached as error:
                 raise self._too_many_processes("negotiation") from error
-            if admission is not None:
+            if admission is not None and stored.claim == admission.claim:
                 self._schedule(
                     _automatic_batch,
                     admission,
                     "negotiation",
                     record.provider_pid,
                     record.callback_address,
-                    lambda: self.send_agreement(record.provider_pid),
+                    lambda claim: self._send_agreement(record.provider_pid, claim),
                 )
         finally:
-            # Gives the admission back on every exit before _schedule took it over.
-            if admission is not None:
-                admission.withdraw()
+            # Gives the admission and its claim back on every exit before _schedule took them over.
+            await self._give_back(admission, "negotiation", record.provider_pid)
         return serialize_negotiation(record)
 
     async def counter_request(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
@@ -1325,19 +1406,21 @@ class DspProvider:
         try:
             if admission is not None:
                 admission.take(record.provider_pid, record.consumer_pid)
-            await self._receive_negotiation(provider_pid, expected, "VERIFIED")
-            if admission is not None:
+                admission.claim = self._claim("finalized")
+            verified = await self._receive_negotiation(
+                provider_pid, expected, "VERIFIED", claim=None if admission is None else admission.claim
+            )
+            if admission is not None and verified.claim == admission.claim:
                 self._schedule(
                     _automatic_batch,
                     admission,
                     "negotiation",
                     provider_pid,
                     record.callback_address,
-                    lambda: self.finalize_negotiation(provider_pid),
+                    lambda claim: self._finalize_negotiation(provider_pid, claim),
                 )
         finally:
-            if admission is not None:
-                admission.withdraw()
+            await self._give_back(admission, "negotiation", provider_pid)
 
     async def receive_negotiation_termination(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -1405,8 +1488,10 @@ class DspProvider:
         cannot be reached leaves the transfer ``STARTED``, in sync and with its
         previous credential, and the failure is only logged at ``INFO``. A repeated request for a transfer that
         is out of sync, ``SUSPENDED``, ``COMPLETED`` or ``TERMINATED``, or
-        whose start or repeated start is still queued or being sent, is only
-        answered with the transfer's current state, and nothing more is sent.
+        whose start or repeated start is still owed (queued or being sent, by
+        any provider sharing the state handler), or that has another callback
+        in flight, is only answered with the transfer's current state, and
+        nothing more is sent.
         A transfer that has been evicted is unknown, together with its
         consumer process ID: a repeated request for it creates a new transfer.
 
@@ -1478,11 +1563,13 @@ class DspProvider:
             try:
                 if admission is not None:
                     admission.take()
+                    admission.claim = self._claim("start")
                 try:
                     stored, created = await self._state.get_or_create_transfer_for_consumer(
                         candidate,
                         processes_per_party=self._limits["processes_per_party"],
                         processes=self._limits["processes"],
+                        claim=None if admission is None else admission.claim,
                     )
                 except ValueError as error:
                     raise DspProtocolError(
@@ -1490,7 +1577,7 @@ class DspProvider:
                     ) from error
                 except ProcessLimitReached as error:
                     raise self._too_many_processes("transfer") from error
-                if created and admission is not None:
+                if created and admission is not None and stored.claim == admission.claim:
                     new = stored.provider_pid
                     self._schedule(
                         _automatic_batch,
@@ -1498,12 +1585,11 @@ class DspProvider:
                         "transfer",
                         new,
                         stored.callback_address,
-                        lambda: self.start_transfer(new),
+                        lambda claim: self._start_transfer(new, claim=claim),
                     )
             finally:
                 # An existing transfer found meanwhile is answered below, as a repeated request.
-                if admission is not None:
-                    admission.withdraw()
+                await self._give_back(admission, "transfer", candidate.provider_pid)
             if created:
                 return serialize_transfer(stored)
         if (
@@ -1515,24 +1601,56 @@ class DspProvider:
                 "transfer", 400, "consumerPid is already used by a conflicting transfer", code="duplicate-process"
             )
         admission = self._admission("transfer", consumer)
+        # The snapshot only spares an admission when nothing can be owed; the claim decides.
         if (
             admission is not None
             and not stored.delivery.out_of_sync
             and stored.state in {"REQUESTED", "STARTED"}
-            and not admission.scheduler.busy("transfer", stored.provider_pid)
+            and stored.pending_transition is None
+            and stored.claim is None
         ):
-            admission.take()
             provider_pid = stored.provider_pid
-            action = self.start_transfer if stored.state == "REQUESTED" else self._repeat_start
-            self._schedule(
-                _automatic_batch,
-                admission,
-                "transfer",
-                provider_pid,
-                stored.callback_address,
-                lambda: action(provider_pid),
-            )
+            try:
+                admission.take()
+                replay = await self._claim_replay(provider_pid)
+                if replay is not None:
+                    admission.claim, repeat = replay
+                    self._schedule(
+                        _automatic_batch,
+                        admission,
+                        "transfer",
+                        provider_pid,
+                        stored.callback_address,
+                        lambda claim: (
+                            self._repeat_start(provider_pid, claim)
+                            if repeat
+                            else self._start_transfer(provider_pid, claim=claim)
+                        ),
+                    )
+            finally:
+                await self._give_back(admission, "transfer", provider_pid)
         return serialize_transfer(stored)
+
+    async def _claim_replay(self, provider_pid: str) -> tuple[str, bool] | None:
+        """Claim the start, or repeated start, a repeated transfer request is owed.
+
+        Returns the claim now held and whether it is for a repeated start, or
+        ``None`` when nothing is owed.
+        """
+        claims = (self._claim("start"), self._claim("repeat-start"))
+        try:
+            claimed = await self._state.claim_transfer_replay(
+                provider_pid, start_claim=claims[0], repeat_claim=claims[1]
+            )
+        except BaseException:
+            # Cancelled, say, once either claim may have been set.
+            try:
+                await self._settle_claim("transfer", provider_pid, claims[0])
+            finally:
+                await self._settle_claim("transfer", provider_pid, claims[1])
+            raise
+        self._held_claims.difference_update(claim for claim in claims if claim != claimed)
+        return None if claimed is None else (claimed, claimed == claims[1])
 
     async def resume_transfer(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
         """Receive a consumer start message that resumes a suspended transfer.
@@ -1668,6 +1786,10 @@ class DspProvider:
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
+        await self._send_agreement(provider_pid, None)
+
+    async def _send_agreement(self, provider_pid: str, claim: str | None) -> None:
+        """Send an agreement; with ``claim``, as the automatic step holding it."""
         record = await self._negotiation(provider_pid)
         target = record.policy.get("target")
         if record.state in {"REQUESTED", "ACCEPTED"} and (
@@ -1675,7 +1797,9 @@ class DspProvider:
         ):
             reason = "the offered dataset is no longer offered by this provider"
             try:
-                await self.terminate_negotiation(provider_pid, code="invalid-offer", reason=reason)
+                await self._terminate_negotiation(
+                    provider_pid, code="invalid-offer", reason=reason, abandon=False, claim=claim
+                )
             except (DspProtocolError, DspTransitionSuperseded):
                 pass
             raise DspProtocolError(
@@ -1694,6 +1818,7 @@ class DspProvider:
             path_part="agreement",
             transition="agreement",
             agreement=agreement,
+            claim=claim,
             build=lambda snapshot: {
                 "@context": [DSP_CONTEXT],
                 "@type": "ContractAgreementMessage",
@@ -1712,12 +1837,17 @@ class DspProvider:
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
+        await self._finalize_negotiation(provider_pid, None)
+
+    async def _finalize_negotiation(self, provider_pid: str, claim: str | None) -> None:
+        """Send finalization; with ``claim``, as the automatic step holding it."""
         await self._send_negotiation(
             provider_pid,
             expected_states=frozenset({"VERIFIED"}),
             target_state="FINALIZED",
             path_part="events",
             transition="finalized",
+            claim=claim,
             build=lambda record: {
                 "@context": [DSP_CONTEXT],
                 "@type": "ContractNegotiationEventMessage",
@@ -1754,8 +1884,12 @@ class DspProvider:
         reason: str,
         abandon: bool,
         reserved: tuple[NegotiationRecord, str] | None = None,
+        claim: str | None = None,
     ) -> None:
-        """Send provider termination; with ``abandon``, terminate locally when delivery fails."""
+        """Send provider termination; with ``abandon``, terminate locally when delivery fails.
+
+        With ``claim``, it is the automatic step holding that claim.
+        """
         await self._send_negotiation(
             provider_pid,
             expected_states=frozenset({"REQUESTED", "OFFERED", "ACCEPTED", "AGREED", "VERIFIED"}),
@@ -1773,6 +1907,7 @@ class DspProvider:
             termination=True,
             abandon=abandon,
             reserved=reserved,
+            claim=claim,
         )
 
     async def start_transfer(self, provider_pid: str) -> None:
@@ -1804,13 +1939,13 @@ class DspProvider:
         self._require_authenticator()
         await self._start_transfer(provider_pid)
 
-    async def _repeat_start(self, provider_pid: str) -> None:
+    async def _repeat_start(self, provider_pid: str, claim: str) -> None:
         """Send a started transfer's start again; that it is not sent is an expected outcome, logged at ``INFO``.
 
         A start the sender found no capacity for raises :class:`DeferredDelivery`, so it is queued again.
         """
         try:
-            await self._start_transfer(provider_pid, repeat=True)
+            await self._start_transfer(provider_pid, repeat=True, claim=claim)
         except DeferredDelivery:
             raise
         except DspProtocolError as error:
@@ -1821,12 +1956,14 @@ class DspProvider:
                 error.consumer_pid,
             )
 
-    async def _start_transfer(self, provider_pid: str, *, repeat: bool = False) -> None:
+    async def _start_transfer(self, provider_pid: str, *, repeat: bool = False, claim: str | None = None) -> None:
         """Send a start; with ``repeat``, send a started transfer's start again for a replayed request.
 
         A repeated start is not a transition: when it is not delivered, for
         whatever reason, the transfer stays ``STARTED`` and in sync, and its
-        previous data credential stays valid.
+        previous data credential stays valid. With ``claim`` it is the
+        automatic step holding that claim, and a start then expects
+        ``REQUESTED`` only.
         """
         transfer = await self._transfer(provider_pid)
         agreement_with_state = await self._state.agreement(transfer.consumer, transfer.agreement_id)
@@ -1844,14 +1981,19 @@ class DspProvider:
                 {"@type": "EndpointProperty", "name": "authorization", "value": credential},
                 {"@type": "EndpointProperty", "name": "authType", "value": "bearer"},
             ]
+        if repeat:
+            expected = frozenset({"STARTED"})
+        else:
+            expected = frozenset({"REQUESTED"}) if claim is not None else frozenset({"REQUESTED", "SUSPENDED"})
         await self._send_transfer(
             provider_pid,
-            expected_states=frozenset({"STARTED"}) if repeat else frozenset({"REQUESTED", "SUSPENDED"}),
+            expected_states=expected,
             target_state="STARTED",
             path_part="start",
             transition="repeat-start" if repeat else "start",
             data_credential_sha256=credential_sha256,
             repeat=repeat,
+            claim=claim,
             build=lambda record: {
                 "@context": [DSP_CONTEXT],
                 "@type": "TransferStartMessage",
@@ -1944,8 +2086,12 @@ class DspProvider:
         reason: str,
         abandon: bool,
         reserved: tuple[TransferRecord, str] | None = None,
+        claim: str | None = None,
     ) -> None:
-        """Send provider termination; with ``abandon``, terminate locally when delivery fails."""
+        """Send provider termination; with ``abandon``, terminate locally when delivery fails.
+
+        With ``claim``, it is the automatic step holding that claim.
+        """
         await self._send_transfer(
             provider_pid,
             expected_states=frozenset({"REQUESTED", "STARTED", "SUSPENDED"}),
@@ -1963,6 +2109,7 @@ class DspProvider:
             termination=True,
             abandon=abandon,
             reserved=reserved,
+            claim=claim,
         )
 
     async def _send_negotiation(
@@ -1978,6 +2125,7 @@ class DspProvider:
         termination: bool = False,
         abandon: bool = False,
         reserved: tuple[NegotiationRecord, str] | None = None,
+        claim: str | None = None,
     ) -> None:
         """Reserve, deliver, and conditionally commit one negotiation callback.
 
@@ -1993,104 +2141,127 @@ class DspProvider:
         :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_expired`).
         A non-termination callback that fails is followed by the provider's
         termination of the process (see :meth:`_terminate_after_failure`).
+
+        With ``claim`` it is the automatic step holding that claim: it reserves
+        with it, and a failure clears it or hands it to the follow-up
+        termination; without, it is a manual operation, which leaves the
+        process's claim alone.
         """
         failed_state = target_state if abandon else None
-        if reserved is not None:
-            record, token = reserved
-        else:
-            token = self._token(transition)
+        failed_claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED if claim is None else None
+        token = self._token(transition) if reserved is None else reserved[1]
+        if reserved is None:
+            self._held_tokens.add(token)
+        try:
+            if reserved is not None:
+                record = reserved[0]
+            else:
+                try:
+                    record, token = await self._state.reserve_negotiation(
+                        provider_pid,
+                        expected_states=expected_states,
+                        transition=transition,
+                        token=token,
+                        claim=claim,
+                    )
+                except KeyError as error:
+                    raise process_not_found("negotiation") from error
+                except TransitionRejected as error:
+                    raise self._transition_error("negotiation", provider_pid, error) from error
+                except BaseException:
+                    # Cancelled, say, once the reservation may have been made: nothing was sent.
+                    await self._state.release_negotiation(provider_pid, token)
+                    raise
             try:
-                record, token = await self._state.reserve_negotiation(
-                    provider_pid,
-                    expected_states=expected_states,
-                    transition=transition,
-                    token=token,
+                await deliver_with_retries(
+                    self._sender,
+                    callback_url(
+                        record.callback_address, f"/negotiations/{quote(record.consumer_pid, safe='')}/{path_part}"
+                    ),
+                    build(record),
                 )
-            except KeyError as error:
-                raise process_not_found("negotiation") from error
-            except TransitionRejected as error:
-                raise self._transition_error("negotiation", provider_pid, error) from error
-            except BaseException:
-                # Cancelled, say, once the reservation may have been made: nothing was sent.
-                await self._state.release_negotiation(provider_pid, token)
+            except CallbackCapacityError as error:
+                if reserved is None:
+                    await self._state.release_negotiation(provider_pid, token)
+                raise DeferredDelivery(
+                    "negotiation",
+                    503,
+                    _CAPACITY_REASON,
+                    code="callback-capacity",
+                    provider_pid=record.provider_pid,
+                    consumer_pid=record.consumer_pid,
+                ) from error
+            except asyncio.CancelledError:
+                await self._state.fail_negotiation(
+                    provider_pid,
+                    token,
+                    detail="callback delivery was cancelled",
+                    retries=0,
+                    state=failed_state,
+                    now=self._settled_at("negotiation", failed_state),
+                    claim=failed_claim,
+                )
                 raise
-        try:
-            await deliver_with_retries(
-                self._sender,
-                callback_url(
-                    record.callback_address, f"/negotiations/{quote(record.consumer_pid, safe='')}/{path_part}"
-                ),
-                build(record),
-            )
-        except CallbackCapacityError as error:
+            except CallbackTransportError as error:
+                follow_up = None if termination else self._follow_up_claim(claim)
+                try:
+                    await self._state.fail_negotiation(
+                        provider_pid,
+                        token,
+                        detail=error.detail,
+                        retries=2,
+                        state=failed_state,
+                        now=self._settled_at("negotiation", failed_state),
+                        claim=failed_claim if follow_up is None else follow_up,
+                    )
+                except BaseException:
+                    if follow_up is not None:
+                        await self._settle_claim("negotiation", provider_pid, follow_up)
+                    raise
+                if not termination:
+                    await self._terminate_after_failure("negotiation", record, error.detail, follow_up)
+                raise DspProtocolError(
+                    "negotiation",
+                    502,
+                    "callback delivery failed",
+                    code="callback-failed",
+                    provider_pid=record.provider_pid,
+                    consumer_pid=record.consumer_pid,
+                ) from error
+            except BaseException as error:
+                await self._state.fail_negotiation(
+                    provider_pid,
+                    token,
+                    detail=f"callback failed: {type(error).__name__}",
+                    retries=0,
+                    state=failed_state,
+                    now=self._settled_at("negotiation", failed_state),
+                    claim=failed_claim,
+                )
+                raise
+            try:
+                committed = await self._state.commit_negotiation(
+                    provider_pid,
+                    token,
+                    state=target_state,
+                    agreement=agreement,
+                    now=self._settled_at("negotiation", target_state),
+                )
+            except BaseException as error:
+                # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
+                await self._state.fail_negotiation(
+                    provider_pid,
+                    token,
+                    detail=f"acknowledged callback was not recorded: {type(error).__name__}",
+                    retries=0,
+                    state=failed_state,
+                    now=self._settled_at("negotiation", failed_state),
+                    claim=failed_claim,
+                )
+                raise
+        finally:
             if reserved is None:
-                await self._state.release_negotiation(provider_pid, token)
-            raise DeferredDelivery(
-                "negotiation",
-                503,
-                _CAPACITY_REASON,
-                code="callback-capacity",
-                provider_pid=record.provider_pid,
-                consumer_pid=record.consumer_pid,
-            ) from error
-        except asyncio.CancelledError:
-            await self._state.fail_negotiation(
-                provider_pid,
-                token,
-                detail="callback delivery was cancelled",
-                retries=0,
-                state=failed_state,
-                now=self._settled_at("negotiation", failed_state),
-            )
-            raise
-        except CallbackTransportError as error:
-            await self._state.fail_negotiation(
-                provider_pid,
-                token,
-                detail=error.detail,
-                retries=2,
-                state=failed_state,
-                now=self._settled_at("negotiation", failed_state),
-            )
-            if not termination:
-                await self._terminate_after_failure("negotiation", record, error.detail)
-            raise DspProtocolError(
-                "negotiation",
-                502,
-                "callback delivery failed",
-                code="callback-failed",
-                provider_pid=record.provider_pid,
-                consumer_pid=record.consumer_pid,
-            ) from error
-        except BaseException as error:
-            await self._state.fail_negotiation(
-                provider_pid,
-                token,
-                detail=f"callback failed: {type(error).__name__}",
-                retries=0,
-                state=failed_state,
-                now=self._settled_at("negotiation", failed_state),
-            )
-            raise
-        try:
-            committed = await self._state.commit_negotiation(
-                provider_pid,
-                token,
-                state=target_state,
-                agreement=agreement,
-                now=self._settled_at("negotiation", target_state),
-            )
-        except BaseException as error:
-            # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
-            await self._state.fail_negotiation(
-                provider_pid,
-                token,
-                detail=f"acknowledged callback was not recorded: {type(error).__name__}",
-                retries=0,
-                state=failed_state,
-                now=self._settled_at("negotiation", failed_state),
-            )
-            raise
+                self._held_tokens.discard(token)
         if not committed:
             raise DspTransitionSuperseded("callback transition was superseded")
 
@@ -2108,6 +2279,7 @@ class DspProvider:
         data_credential_sha256: str | None = None,
         repeat: bool = False,
         reserved: tuple[TransferRecord, str] | None = None,
+        claim: str | None = None,
     ) -> None:
         """Reserve, deliver, and conditionally commit one transfer callback.
 
@@ -2123,12 +2295,14 @@ class DspProvider:
         data credential) and keeping one ``reserved`` by the caller. A
         callback that is neither a termination nor a repeat and fails is
         followed by the provider's termination of the transfer (see
-        :meth:`_terminate_after_failure`).
+        :meth:`_terminate_after_failure`). ``claim`` is as for
+        :meth:`_send_negotiation`.
         """
+        failed_claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED if claim is None else None
 
-        async def failed(detail: str, retries: int) -> None:
+        async def failed(detail: str, retries: int, kept: str | None | ClaimUnchanged = failed_claim) -> None:
             if repeat:
-                await self._state.release_transfer(provider_pid, token)
+                await self._state.release_transfer(provider_pid, token, claim=kept)
             else:
                 failed_state = target_state if abandon else None
                 await self._state.fail_transfer(
@@ -2138,120 +2312,136 @@ class DspProvider:
                     retries=retries,
                     state=failed_state,
                     now=self._settled_at("transfer", failed_state),
+                    claim=kept,
                 )
 
-        if reserved is not None:
-            record, token = reserved
-        else:
-            token = self._token(transition)
+        token = self._token(transition) if reserved is None else reserved[1]
+        if reserved is None:
+            self._held_tokens.add(token)
+        try:
+            if reserved is not None:
+                record = reserved[0]
+            else:
+                try:
+                    record, token = await self._state.reserve_transfer(
+                        provider_pid,
+                        expected_states=expected_states,
+                        transition=transition,
+                        token=token,
+                        data_credential_sha256=data_credential_sha256,
+                        claim=claim,
+                    )
+                except KeyError as error:
+                    raise process_not_found("transfer") from error
+                except TransitionRejected as error:
+                    raise self._transition_error("transfer", provider_pid, error) from error
+                except BaseException:
+                    # Cancelled, say, once the reservation may have been made: nothing was sent.
+                    await self._state.release_transfer(provider_pid, token)
+                    raise
             try:
-                record, token = await self._state.reserve_transfer(
-                    provider_pid,
-                    expected_states=expected_states,
-                    transition=transition,
-                    token=token,
-                    data_credential_sha256=data_credential_sha256,
+                await deliver_with_retries(
+                    self._sender,
+                    callback_url(
+                        record.callback_address, f"/transfers/{quote(record.consumer_pid, safe='')}/{path_part}"
+                    ),
+                    build(record),
                 )
-            except KeyError as error:
-                raise process_not_found("transfer") from error
-            except TransitionRejected as error:
-                raise self._transition_error("transfer", provider_pid, error) from error
-            except BaseException:
-                # Cancelled, say, once the reservation may have been made: nothing was sent.
-                await self._state.release_transfer(provider_pid, token)
+            except CallbackCapacityError as error:
+                if reserved is None:
+                    await self._state.release_transfer(provider_pid, token)
+                raise DeferredDelivery(
+                    "transfer",
+                    503,
+                    _CAPACITY_REASON,
+                    code="callback-capacity",
+                    provider_pid=record.provider_pid,
+                    consumer_pid=record.consumer_pid,
+                ) from error
+            except asyncio.CancelledError:
+                await failed("callback delivery was cancelled", 0)
                 raise
-        try:
-            await deliver_with_retries(
-                self._sender,
-                callback_url(record.callback_address, f"/transfers/{quote(record.consumer_pid, safe='')}/{path_part}"),
-                build(record),
-            )
-        except CallbackCapacityError as error:
+            except CallbackTransportError as error:
+                follow_up = None if termination or repeat else self._follow_up_claim(claim)
+                try:
+                    await failed(error.detail, 2, failed_claim if follow_up is None else follow_up)
+                except BaseException:
+                    if follow_up is not None:
+                        await self._settle_claim("transfer", provider_pid, follow_up)
+                    raise
+                if not termination and not repeat:
+                    await self._terminate_after_failure("transfer", record, error.detail, follow_up)
+                raise DspProtocolError(
+                    "transfer",
+                    502,
+                    "callback delivery failed",
+                    code="callback-failed",
+                    provider_pid=record.provider_pid,
+                    consumer_pid=record.consumer_pid,
+                ) from error
+            except BaseException as error:
+                await failed(f"callback failed: {type(error).__name__}", 0)
+                raise
+            try:
+                committed = await self._state.commit_transfer(
+                    provider_pid, token, state=target_state, now=self._settled_at("transfer", target_state)
+                )
+            except BaseException as error:
+                # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
+                await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
+                raise
+        finally:
             if reserved is None:
-                await self._state.release_transfer(provider_pid, token)
-            raise DeferredDelivery(
-                "transfer",
-                503,
-                _CAPACITY_REASON,
-                code="callback-capacity",
-                provider_pid=record.provider_pid,
-                consumer_pid=record.consumer_pid,
-            ) from error
-        except asyncio.CancelledError:
-            await failed("callback delivery was cancelled", 0)
-            raise
-        except CallbackTransportError as error:
-            await failed(error.detail, 2)
-            if not termination and not repeat:
-                await self._terminate_after_failure("transfer", record, error.detail)
-            raise DspProtocolError(
-                "transfer",
-                502,
-                "callback delivery failed",
-                code="callback-failed",
-                provider_pid=record.provider_pid,
-                consumer_pid=record.consumer_pid,
-            ) from error
-        except BaseException as error:
-            await failed(f"callback failed: {type(error).__name__}", 0)
-            raise
-        try:
-            committed = await self._state.commit_transfer(
-                provider_pid, token, state=target_state, now=self._settled_at("transfer", target_state)
-            )
-        except BaseException as error:
-            # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
-            await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
-            raise
+                self._held_tokens.discard(token)
         if not committed:
             raise DspTransitionSuperseded("callback transition was superseded")
 
+    def _follow_up_claim(self, claim: str | None) -> str | None:
+        """Mint and hold the claim of the termination that follows a failed automatic step, when it is queued.
+
+        Only an automatic step (holding ``claim``) inside a scheduled delivery
+        queues its follow-up termination; the claim is set by the failure that
+        records it.
+        """
+        if claim is None or running_delivery() is None or self._current_scheduler() is None:
+            return None
+        return self._claim("termination")
+
     async def _terminate_after_failure(
-        self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, detail: str
+        self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, detail: str, claim: str | None
     ) -> None:
         """Terminate, as the provider, a process whose callback failed, with code ``callback-failed``.
 
-        Inside a scheduled delivery, the termination is queued as a separate
-        background delivery in the same party's queue, never refused, so that
-        the failed delivery's slot is not held for a second callback; called
-        directly, it is sent before this returns. Its own failure leaves the
-        process out of sync, as it was.
+        With ``claim``, the claim :meth:`_follow_up_claim` minted and the
+        failure set, the termination is queued as a separate background
+        delivery holding it, in the same party's queue, never refused, so that
+        the failed delivery's slot is not held for a second callback; without,
+        it is sent before this returns. Its own failure leaves the process out
+        of sync, as it was.
         """
         provider_pid = record.provider_pid
-        terminate = self.terminate_negotiation if kind == "negotiation" else self.terminate_transfer
-        scheduler = self._current_scheduler()
-        if running_delivery() is None or scheduler is None:
+        if claim is None:
+            terminate = self.terminate_negotiation if kind == "negotiation" else self.terminate_transfer
             try:
                 await terminate(provider_pid, code="callback-failed", reason=detail)
             except (DspProtocolError, DspTransitionSuperseded):
                 pass
             return
+        send = self._terminate_negotiation if kind == "negotiation" else self._terminate_transfer
 
-        async def attempt() -> None:
+        async def attempt(held: str) -> None:
             try:
-                await terminate(provider_pid, code="callback-failed", reason=detail)
+                await send(provider_pid, code="callback-failed", reason=detail, abandon=False, claim=held)
             except DeferredDelivery:
                 raise
             except (DspProtocolError, DspTransitionSuperseded):
                 return
 
-        async def run() -> None:
-            await self._run_automatic(attempt())
-
-        async def exhausted(deferred: DeferredDelivery) -> None:
-            self._log_undelivered(deferred)
-
-        scheduler.submit(
-            Delivery(
-                party=record.consumer,
-                process=(kind, provider_pid),
-                host=_callback_host(record.callback_address),
-                run=run,
-                exhausted=exhausted,
-                background=True,
-            ),
-            admitted=False,
+        delivery = self._claimed_delivery(
+            record.consumer, kind, provider_pid, record.callback_address, claim, attempt, background=True
         )
+        # The running loop's scheduler, which _follow_up_claim found.
+        self._scheduler().submit(delivery, admitted=False)
 
     def _schedule(
         self,
@@ -2260,31 +2450,68 @@ class DspProvider:
         kind: ProcessKind,
         provider_pid: str,
         callback: str,
-        action: _AutomaticCallback,
+        action: _ClaimedCallback,
     ) -> None:
-        """Hand an admitted automatic callback to the response's holder, or to the scheduler at once."""
+        """Hand an admitted automatic callback, and its claim, to the response's holder, or to the scheduler at once."""
+        claim = admission.claim
+        assert claim is not None, "an automatic callback is scheduled only under its claim"
+        delivery = self._claimed_delivery(admission.party, kind, provider_pid, callback, claim, action)
+        scheduler = admission.scheduler
+        admission.held = False
+        admission.claim = None
+        if batch is None:
+            scheduler.submit(delivery, admitted=True)
+        else:
+            # The process is busy from now on, so that eviction keeps it for the response's hook.
+            scheduler.hold_process(delivery.process)
+            batch.deliveries.append((scheduler, delivery))
+
+    def _claimed_delivery(
+        self,
+        party: str,
+        kind: ProcessKind,
+        provider_pid: str,
+        callback: str,
+        claim: str,
+        action: _ClaimedCallback,
+        *,
+        background: bool = False,
+    ) -> Delivery:
+        """Build the delivery of an automatic step this worker holds ``claim`` for.
+
+        Once settled, delivered or not, it disowns the claim, and stops
+        holding it; a deferred attempt queued again keeps it.
+        """
 
         async def run() -> None:
-            await self._run_automatic(action())
+            settled = True
+            try:
+                await self._run_automatic(action(claim))
+            except DeferredDelivery:
+                settled = False
+                raise
+            finally:
+                if settled:
+                    await self._settle_claim(kind, provider_pid, claim)
 
         async def exhausted(deferred: DeferredDelivery) -> None:
-            self._log_undelivered(deferred)
+            try:
+                self._log_undelivered(deferred)
+            finally:
+                await self._settle_claim(kind, provider_pid, claim)
 
-        scheduler = admission.scheduler
-        delivery = Delivery(
-            party=admission.party,
+        async def cancelled() -> None:
+            await self._settle_claim(kind, provider_pid, claim)
+
+        return Delivery(
+            party=party,
             process=(kind, provider_pid),
             host=_callback_host(callback),
             run=run,
             exhausted=exhausted,
+            cancelled=cancelled,
+            background=background,
         )
-        admission.held = False
-        if batch is None:
-            scheduler.submit(delivery, admitted=True)
-        else:
-            # The process is busy from now on, so that a repeated request does not schedule it twice.
-            scheduler.hold_process(delivery.process)
-            batch.deliveries.append((scheduler, delivery))
 
     @staticmethod
     def _log_undelivered(deferred: DeferredDelivery) -> None:
@@ -2404,14 +2631,17 @@ class DspProvider:
         provider_pid: str,
         expected_states: frozenset[str],
         state: str,
-    ) -> None:
-        """Atomically accept an inbound negotiation transition."""
+        *,
+        claim: str | None = None,
+    ) -> NegotiationRecord:
+        """Atomically accept an inbound negotiation transition, setting ``claim`` if the process holds none."""
         try:
-            await self._state.receive_negotiation(
+            return await self._state.receive_negotiation(
                 provider_pid,
                 expected_states=expected_states,
                 state=state,
                 now=self._settled_at("negotiation", state),
+                claim=claim,
             )
         except KeyError as error:
             raise process_not_found("negotiation") from error

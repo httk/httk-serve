@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
+from enum import Enum
 
 from .errors import ProcessKind
 from .models import AgreementRecord, DeliveryStatus, NegotiationRecord, TransferRecord
@@ -24,6 +25,17 @@ class TransitionRejected(RuntimeError):
 
 class ProcessLimitReached(RuntimeError):
     """Report that storing a new process would exceed a process limit; nothing was stored."""
+
+
+class ClaimUnchanged(Enum):
+    """Marker for the ``claim`` argument of a failure or release that leaves the process's claim as it is.
+
+    Its only member, :attr:`UNCHANGED`, is the default: a manual operation
+    never touches the claim another step holds.
+    """
+
+    UNCHANGED = "unchanged"
+    """Keep the claim the process holds."""
 
 
 def assert_transition(
@@ -47,6 +59,17 @@ def assert_transition(
         raise TransitionRejected("process is out of sync; termination is required")
     if record.state not in expected_states:
         raise TransitionRejected(f"transition is invalid from state {record.state}")
+
+
+def _claim_after(state: str, terminal: frozenset[str], claim: str | None) -> str | None:
+    """Return ``claim``, or ``None`` for a process in a terminal state, which never holds a claim."""
+    return None if state in terminal else claim
+
+
+def _check_claim(record: NegotiationRecord | TransferRecord, claim: str | None) -> None:
+    """Refuse an automatic step's reservation unless the process still holds the step's claim."""
+    if claim is not None and record.claim != claim:
+        raise TransitionRejected("the automatic step no longer holds its claim on the process")
 
 
 def _terminal_at(
@@ -89,19 +112,31 @@ class _MemoryStateCore:
             self._records_by_party.pop(consumer, None)
 
     def create_negotiation(
-        self, record: NegotiationRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: NegotiationRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Store a new negotiation process."""
         with self._lock:
             if record.provider_pid in self._negotiations:
                 raise ValueError("negotiation providerPid already exists")
             self._check_room(record.consumer, processes_per_party, processes)
+            kept = claim if record.claim is None else record.claim
+            record = replace(record, claim=_claim_after(record.state, _NEGOTIATION_TERMINAL, kept))
             self._negotiations[record.provider_pid] = record
             self._count(record.consumer, 1)
             return record
 
     def get_or_create_transfer_for_consumer(
-        self, record: TransferRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: TransferRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, bool]:
         """Recover a party's transfer for the candidate's consumer process ID, or store the candidate."""
         with self._lock:
@@ -112,6 +147,8 @@ class _MemoryStateCore:
             self._check_room(record.consumer, processes_per_party, processes)
             if record.provider_pid in self._transfers:
                 raise ValueError("transfer providerPid already exists")
+            kept = claim if record.claim is None else record.claim
+            record = replace(record, claim=_claim_after(record.state, _TRANSFER_TERMINAL, kept))
             self._transfers[record.provider_pid] = record
             self._transfers_by_consumer[key] = record.provider_pid
             self._count(record.consumer, 1)
@@ -211,6 +248,11 @@ class _MemoryStateCore:
         self._count(transfer.consumer, -1)
         return True
 
+    def _busy(self, kind: ProcessKind, provider_pid: str) -> bool:
+        """Return whether a process has a reservation or a claim, under the lock."""
+        record = self._negotiations[provider_pid] if kind == "negotiation" else self._transfers[provider_pid]
+        return record.pending_transition is not None or record.claim is not None
+
     def evict(self, record: NegotiationRecord | TransferRecord) -> bool:
         """Remove a process and every index entry pointing at it."""
         kind: ProcessKind = "negotiation" if isinstance(record, NegotiationRecord) else "transfer"
@@ -231,7 +273,7 @@ class _MemoryStateCore:
             ]
             found.extend(("transfer", pid) for pid, record in self._transfers.items() if gone(record))
             kept = frozenset(key for key in found if key in keep)
-            removed = sum(self._evict(*key) for key in found if key not in kept)
+            removed = sum(self._evict(*key) for key in found if key not in kept and not self._busy(*key))
             return removed, kept
 
     def evict_retained(
@@ -261,7 +303,7 @@ class _MemoryStateCore:
             }
             negotiations: list[str] = []
             for pid, record in self._negotiations.items():
-                if record.pending_transition is not None or ("negotiation", pid) in keep:
+                if self._busy("negotiation", pid) or ("negotiation", pid) in keep:
                     continue
                 if record.agreement is not None and (record.consumer, record.agreement.id) in used:
                     continue
@@ -278,7 +320,7 @@ class _MemoryStateCore:
                 pid
                 for pid, transfer in self._transfers.items()
                 if transfer.state in _TRANSFER_TERMINAL
-                and transfer.pending_transition is None
+                and not self._busy("transfer", pid)
                 and ("transfer", pid) not in keep
                 and aged(transfer, terminal_retention)
             ]
@@ -286,12 +328,19 @@ class _MemoryStateCore:
             return removed + sum(self._evict("transfer", pid) for pid in transfers)
 
     def reserve_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], transition: str, token: str
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        transition: str,
+        token: str,
+        claim: str | None = None,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition under the caller's token."""
         with self._lock:
             record = self._negotiations[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=transition == "termination")
+            _check_claim(record, claim)
             self._negotiations[provider_pid] = replace(record, pending_transition=token)
             return record, token
 
@@ -303,11 +352,13 @@ class _MemoryStateCore:
         transition: str,
         token: str,
         data_credential_sha256: str | None = None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, str]:
         """Reserve an outbound transfer transition under the caller's token."""
         with self._lock:
             record = self._transfers[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=transition == "termination")
+            _check_claim(record, claim)
             if data_credential_sha256 is None:
                 self._transfers[provider_pid] = replace(record, pending_transition=token)
                 return record, token
@@ -352,22 +403,30 @@ class _MemoryStateCore:
         self._data_credentials.pop(pending, None)
         return replace(record, pending_data_credential_sha256=None, data_credential_reservation=None)
 
-    def release_transfer(self, provider_pid: str, token: str) -> bool:
+    def release_transfer(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound transfer reservation that changes nothing."""
         with self._lock:
             record = self._transfers.get(provider_pid)
             if record is None or record.pending_transition != token:
                 return False
             record = self._settle_credential(record, token, acknowledged=False)
+            if claim is not ClaimUnchanged.UNCHANGED:
+                record = replace(record, claim=_claim_after(record.state, _TRANSFER_TERMINAL, claim))
             self._transfers[provider_pid] = replace(record, pending_transition=None)
             return True
 
-    def release_negotiation(self, provider_pid: str, token: str) -> bool:
+    def release_negotiation(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound negotiation reservation that changes nothing."""
         with self._lock:
             record = self._negotiations.get(provider_pid)
             if record is None or record.pending_transition != token:
                 return False
+            if claim is not ClaimUnchanged.UNCHANGED:
+                record = replace(record, claim=_claim_after(record.state, _NEGOTIATION_TERMINAL, claim))
             self._negotiations[provider_pid] = replace(record, pending_transition=None)
             return True
 
@@ -384,6 +443,7 @@ class _MemoryStateCore:
                 state=state,
                 agreement=agreement if agreement is not None else record.agreement,
                 pending_transition=None,
+                claim=None,
                 delivery=DeliveryStatus(),
                 terminal_at=_terminal_at(record, state, _NEGOTIATION_TERMINAL, now),
             )
@@ -400,12 +460,25 @@ class _MemoryStateCore:
             terminal_at = _terminal_at(record, state, _TRANSFER_TERMINAL, now)
             record = self._settle_credential(record, token, acknowledged=True)
             self._transfers[provider_pid] = replace(
-                record, state=state, pending_transition=None, delivery=DeliveryStatus(), terminal_at=terminal_at
+                record,
+                state=state,
+                pending_transition=None,
+                claim=None,
+                delivery=DeliveryStatus(),
+                terminal_at=terminal_at,
             )
             return True
 
     def fail_negotiation(
-        self, provider_pid: str, token: str, *, detail: str, retries: int, state: str | None, now: datetime | None
+        self,
+        provider_pid: str,
+        token: str,
+        *,
+        detail: str,
+        retries: int,
+        state: str | None,
+        now: datetime | None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged negotiation callback failure."""
         with self._lock:
@@ -413,17 +486,27 @@ class _MemoryStateCore:
             if record is None or record.pending_transition != token:
                 return False
             new_state = record.state if state is None else state
+            kept = record.claim if claim is ClaimUnchanged.UNCHANGED else claim
             self._negotiations[provider_pid] = replace(
                 record,
                 state=new_state,
                 pending_transition=None,
+                claim=_claim_after(new_state, _NEGOTIATION_TERMINAL, kept),
                 delivery=DeliveryStatus(last_error=detail, retry_count=retries, out_of_sync=True),
                 terminal_at=_terminal_at(record, new_state, _NEGOTIATION_TERMINAL, now),
             )
             return True
 
     def fail_transfer(
-        self, provider_pid: str, token: str, *, detail: str, retries: int, state: str | None, now: datetime | None
+        self,
+        provider_pid: str,
+        token: str,
+        *,
+        detail: str,
+        retries: int,
+        state: str | None,
+        now: datetime | None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged transfer callback failure."""
         with self._lock:
@@ -432,18 +515,26 @@ class _MemoryStateCore:
                 return False
             new_state = record.state if state is None else state
             terminal_at = _terminal_at(record, new_state, _TRANSFER_TERMINAL, now)
+            kept = record.claim if claim is ClaimUnchanged.UNCHANGED else claim
             record = self._settle_credential(record, token, acknowledged=False)
             self._transfers[provider_pid] = replace(
                 record,
                 state=new_state,
                 pending_transition=None,
+                claim=_claim_after(new_state, _TRANSFER_TERMINAL, kept),
                 delivery=DeliveryStatus(last_error=detail, retry_count=retries, out_of_sync=True),
                 terminal_at=terminal_at,
             )
             return True
 
     def receive_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Commit an inbound negotiation transition atomically."""
         with self._lock:
@@ -452,6 +543,7 @@ class _MemoryStateCore:
             updated = replace(
                 record,
                 state=state,
+                claim=_claim_after(state, _NEGOTIATION_TERMINAL, claim if record.claim is None else record.claim),
                 delivery=DeliveryStatus() if state == "TERMINATED" else record.delivery,
                 terminal_at=_terminal_at(record, state, _NEGOTIATION_TERMINAL, now),
             )
@@ -459,7 +551,13 @@ class _MemoryStateCore:
             return updated
 
     def receive_transfer(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None,
+        claim: str | None = None,
     ) -> TransferRecord:
         """Commit an inbound transfer transition atomically."""
         with self._lock:
@@ -468,11 +566,43 @@ class _MemoryStateCore:
             updated = replace(
                 record,
                 state=state,
+                claim=_claim_after(state, _TRANSFER_TERMINAL, claim if record.claim is None else record.claim),
                 delivery=DeliveryStatus() if state == "TERMINATED" else record.delivery,
                 terminal_at=_terminal_at(record, state, _TRANSFER_TERMINAL, now),
             )
             self._transfers[provider_pid] = updated
             return updated
+
+    def claim_transfer_replay(self, provider_pid: str, *, start_claim: str, repeat_claim: str) -> str | None:
+        """Claim the start a repeated transfer request is owed, if it is owed one."""
+        with self._lock:
+            record = self._transfers.get(provider_pid)
+            if (
+                record is None
+                or record.delivery.out_of_sync
+                or record.pending_transition is not None
+                or record.claim is not None
+            ):
+                return None
+            claim = {"REQUESTED": start_claim, "STARTED": repeat_claim}.get(record.state)
+            if claim is not None:
+                self._transfers[provider_pid] = replace(record, claim=claim)
+            return claim
+
+    def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
+        """Clear a process's claim if it is still ``claim``."""
+        with self._lock:
+            if kind == "negotiation":
+                negotiation = self._negotiations.get(provider_pid)
+                if negotiation is None or negotiation.claim != claim:
+                    return False
+                self._negotiations[provider_pid] = replace(negotiation, claim=None)
+                return True
+            transfer = self._transfers.get(provider_pid)
+            if transfer is None or transfer.claim != claim:
+                return False
+            self._transfers[provider_pid] = replace(transfer, claim=None)
+            return True
 
 
 def _due(record: NegotiationRecord | TransferRecord, terminal: frozenset[str], now: datetime) -> bool:
@@ -504,6 +634,17 @@ class DspStateHandler(ABC):
     of a reservation call (it was cancelled, say) can still settle it by its
     token: settling a reservation that never happened changes nothing.
 
+    A process's ``claim`` names the one provider worker that owes its next
+    automatic step, so that workers sharing a handler never schedule one step
+    twice. Claims are caller-minted tokens compared by identity only. The
+    creating and receiving operations, and :meth:`claim_transfer_replay`, set
+    one only on a process that holds none; an automatic step reserves with
+    its claim and is refused once the process holds another or none, while
+    manual operations reserve without one. A commit, and any entry to a
+    terminal state, clears the claim; a failure or release sets the one its
+    caller passes, by default keeping it; :meth:`disown` clears it
+    conditionally.
+
     A process entering a terminal state (``FINALIZED`` or ``TERMINATED`` for a
     negotiation, ``COMPLETED`` or ``TERMINATED`` for a transfer) records the
     ``now`` its settlement is given as its ``terminal_at``. Records stay until
@@ -513,7 +654,12 @@ class DspStateHandler(ABC):
 
     @abstractmethod
     async def create_negotiation(
-        self, record: NegotiationRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: NegotiationRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Store a new negotiation process.
 
@@ -521,6 +667,8 @@ class DspStateHandler(ABC):
         :param processes_per_party: Most records (negotiations and transfers,
             in any state) one party may hold, or ``None`` for no bound.
         :param processes: Most records in total, or ``None`` for no bound.
+        :param claim: Claim token of the caller's automatic step that is to
+            follow, set as the process's claim only if it holds none.
         :return: Stored immutable snapshot.
         :raises ValueError: If its provider process identifier already exists.
         :raises ProcessLimitReached: If the party, or the handler, already
@@ -529,7 +677,12 @@ class DspStateHandler(ABC):
 
     @abstractmethod
     async def get_or_create_transfer_for_consumer(
-        self, record: TransferRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: TransferRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, bool]:
         """Atomically recover or store one transfer for a party's consumer process ID.
 
@@ -544,6 +697,9 @@ class DspStateHandler(ABC):
         :param processes_per_party: Most records (negotiations and transfers,
             in any state) one party may hold, or ``None`` for no bound.
         :param processes: Most records in total, or ``None`` for no bound.
+        :param claim: Claim token of the caller's automatic start, set as the
+            claim of a stored candidate that holds none; an existing record is
+            returned unchanged.
         :return: ``(record, True)`` when stored, otherwise the existing record
             and ``False``.
         :raises ValueError: If the candidate's provider process identifier already exists.
@@ -626,7 +782,8 @@ class DspStateHandler(ABC):
 
         Finding and removing the processes is one step. A process in ``keep``
         is kept and returned instead, so that the caller can settle what keeps
-        it busy and call again.
+        it busy and call again. A process with a reservation or a claim,
+        whoever holds it, is never removed.
 
         A removed process goes with every index entry pointing at it: for a
         negotiation its agreement's entry; for a transfer its party's consumer
@@ -660,7 +817,7 @@ class DspStateHandler(ABC):
           has expired (at or before ``now``), or, for a consumer that never
           expires, finalized for at least ``agreement_retention``.
 
-        A process with a callback reservation, or in ``keep``, is never
+        A process with a callback reservation or a claim, or in ``keep``, is never
         removed, nor a negotiation whose agreement a transfer that is not
         terminal still uses. A terminal process whose settlement had no time
         to record (``terminal_at`` is ``None``) gets ``now`` as its
@@ -683,7 +840,13 @@ class DspStateHandler(ABC):
 
     @abstractmethod
     async def reserve_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], transition: str, token: str
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        transition: str,
+        token: str,
+        claim: str | None = None,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition until it is settled.
 
@@ -692,9 +855,12 @@ class DspStateHandler(ABC):
         :param transition: Descriptive local transition name; ``termination``
             is admitted out of sync.
         :param token: Caller-minted reservation token, unique to this reservation.
+        :param claim: Claim token of the automatic step reserving, which the
+            process must still hold; ``None`` for a manual operation.
         :return: Pre-transition snapshot and the reservation token.
         :raises KeyError: If no such process exists.
-        :raises TransitionRejected: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending, the state
+            is invalid, or the process does not hold ``claim``.
         """
 
     @abstractmethod
@@ -706,6 +872,7 @@ class DspStateHandler(ABC):
         transition: str,
         token: str,
         data_credential_sha256: str | None = None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, str]:
         """Reserve an outbound transfer transition until it is settled.
 
@@ -721,9 +888,12 @@ class DspStateHandler(ABC):
             credential. The transfer's previous credential keeps resolving
             until :meth:`commit_transfer` replaces it; :meth:`fail_transfer`
             and :meth:`release_transfer` drop the pending one instead.
+        :param claim: Claim token of the automatic step reserving, which the
+            process must still hold; ``None`` for a manual operation.
         :return: Pre-transition snapshot and the reservation token.
         :raises KeyError: If no such process exists.
-        :raises TransitionRejected: If another callback is pending or the state is invalid.
+        :raises TransitionRejected: If another callback is pending, the state
+            is invalid, or the process does not hold ``claim``.
         """
 
     @abstractmethod
@@ -737,7 +907,9 @@ class DspStateHandler(ABC):
         """
 
     @abstractmethod
-    async def release_transfer(self, provider_pid: str, token: str) -> bool:
+    async def release_transfer(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound transfer reservation that changes nothing, as if it was never made.
 
         For a callback that is not a transition (a repeated start): the state and
@@ -745,17 +917,23 @@ class DspStateHandler(ABC):
 
         :param provider_pid: Provider transfer-process identifier to update.
         :param token: Reservation token given to :meth:`reserve_transfer`.
+        :param claim: Claim the process holds afterwards, unless it is
+            terminal; :attr:`~httk.serve.dsp.state.ClaimUnchanged.UNCHANGED` keeps the current one.
         :return: Whether this reservation was still current and was released.
         """
 
     @abstractmethod
-    async def release_negotiation(self, provider_pid: str, token: str) -> bool:
+    async def release_negotiation(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound negotiation reservation that changes nothing, as if it was never made.
 
         For a callback that was never attempted: the state and delivery health are kept.
 
         :param provider_pid: Provider process identifier to update.
         :param token: Reservation token given to :meth:`reserve_negotiation`.
+        :param claim: Claim the process holds afterwards, unless it is
+            terminal; :attr:`~httk.serve.dsp.state.ClaimUnchanged.UNCHANGED` keeps the current one.
         :return: Whether this reservation was still current and was released.
         """
 
@@ -771,6 +949,8 @@ class DspStateHandler(ABC):
     ) -> bool:
         """Commit an acknowledged negotiation callback when its token still matches.
 
+        The process's claim is cleared.
+
         :param provider_pid: Provider process identifier to update.
         :param token: Reservation token given to :meth:`reserve_negotiation`.
         :param state: Newly acknowledged DSP state.
@@ -784,7 +964,8 @@ class DspStateHandler(ABC):
     async def commit_transfer(self, provider_pid: str, token: str, *, state: str, now: datetime | None = None) -> bool:
         """Commit an acknowledged transfer callback when its token still matches.
 
-        A data credential the callback carried replaces the transfer's previous one.
+        A data credential the callback carried replaces the transfer's previous
+        one, and the process's claim is cleared.
 
         :param provider_pid: Provider transfer-process identifier to update.
         :param token: Reservation token given to :meth:`reserve_transfer`.
@@ -804,6 +985,7 @@ class DspStateHandler(ABC):
         retries: int,
         state: str | None = None,
         now: datetime | None = None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged negotiation callback failure.
 
@@ -815,6 +997,8 @@ class DspStateHandler(ABC):
             makes without the peer's acknowledgement; by default the state is kept.
         :param now: Aware time of the settlement, recorded as ``terminal_at``
             when the process enters a terminal state; ``None`` leaves it unset.
+        :param claim: Claim the process holds afterwards, unless it is
+            terminal; :attr:`~httk.serve.dsp.state.ClaimUnchanged.UNCHANGED` keeps the current one.
         :return: Whether this reservation was still current and was updated.
         """
 
@@ -828,6 +1012,7 @@ class DspStateHandler(ABC):
         retries: int,
         state: str | None = None,
         now: datetime | None = None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged transfer callback failure.
 
@@ -841,12 +1026,20 @@ class DspStateHandler(ABC):
             makes without the peer's acknowledgement; by default the state is kept.
         :param now: Aware time of the settlement, recorded as ``terminal_at``
             when the process enters a terminal state; ``None`` leaves it unset.
+        :param claim: Claim the process holds afterwards, unless it is
+            terminal; :attr:`~httk.serve.dsp.state.ClaimUnchanged.UNCHANGED` keeps the current one.
         :return: Whether this reservation was still current and was updated.
         """
 
     @abstractmethod
     async def receive_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None = None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Commit an inbound negotiation transition atomically.
 
@@ -855,6 +1048,9 @@ class DspStateHandler(ABC):
         :param state: Newly received DSP state; ``TERMINATED`` is admitted out of sync.
         :param now: Aware time of the settlement, recorded as ``terminal_at``
             when the process enters a terminal state; ``None`` leaves it unset.
+        :param claim: Claim token of the caller's automatic step that is to
+            follow, set as the process's claim only if it holds none.
+            A terminal ``state`` clears the claim instead.
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
@@ -862,7 +1058,13 @@ class DspStateHandler(ABC):
 
     @abstractmethod
     async def receive_transfer(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None = None,
+        claim: str | None = None,
     ) -> TransferRecord:
         """Commit an inbound transfer transition atomically.
 
@@ -871,9 +1073,40 @@ class DspStateHandler(ABC):
         :param state: Newly received DSP state; ``TERMINATED`` is admitted out of sync.
         :param now: Aware time of the settlement, recorded as ``terminal_at``
             when the process enters a terminal state; ``None`` leaves it unset.
+        :param claim: Claim token of the caller's automatic step that is to
+            follow, set as the process's claim only if it holds none.
+            A terminal ``state`` clears the claim instead.
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
+        """
+
+    @abstractmethod
+    async def claim_transfer_replay(self, provider_pid: str, *, start_claim: str, repeat_claim: str) -> str | None:
+        """Claim the start a repeated transfer request is owed, if it is owed one.
+
+        A transfer that is not out of sync and has neither a reservation nor a
+        claim is owed its start when ``REQUESTED`` and a repeated start when
+        ``STARTED``; it then takes the matching claim, in the same step.
+
+        :param provider_pid: Provider transfer-process identifier.
+        :param start_claim: Claim token for a start.
+        :param repeat_claim: Claim token for a repeated start.
+        :return: The claim set, or ``None`` when nothing is owed or no such
+            transfer exists.
+        """
+
+    @abstractmethod
+    async def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
+        """Clear a process's claim if it is still ``claim``.
+
+        An automatic step calls it once it is settled, so that a claim already
+        handed over, or cleared, is left as it is.
+
+        :param kind: Process kind.
+        :param provider_pid: Provider process identifier.
+        :param claim: Claim token to clear.
+        :return: Whether the process held ``claim`` and it was cleared.
         """
 
 
@@ -889,17 +1122,29 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         self._core = _MemoryStateCore()
 
     async def create_negotiation(
-        self, record: NegotiationRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: NegotiationRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Store a new negotiation process."""
-        return self._core.create_negotiation(record, processes_per_party=processes_per_party, processes=processes)
+        return self._core.create_negotiation(
+            record, processes_per_party=processes_per_party, processes=processes, claim=claim
+        )
 
     async def get_or_create_transfer_for_consumer(
-        self, record: TransferRecord, *, processes_per_party: int | None, processes: int | None
+        self,
+        record: TransferRecord,
+        *,
+        processes_per_party: int | None,
+        processes: int | None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, bool]:
         """Atomically recover or store one transfer for a party's consumer process ID."""
         return self._core.get_or_create_transfer_for_consumer(
-            record, processes_per_party=processes_per_party, processes=processes
+            record, processes_per_party=processes_per_party, processes=processes, claim=claim
         )
 
     async def transfer_for_consumer(self, consumer: str, consumer_pid: str) -> TransferRecord | None:
@@ -968,11 +1213,17 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         )
 
     async def reserve_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], transition: str, token: str
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        transition: str,
+        token: str,
+        claim: str | None = None,
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition until it is settled."""
         return self._core.reserve_negotiation(
-            provider_pid, expected_states=expected_states, transition=transition, token=token
+            provider_pid, expected_states=expected_states, transition=transition, token=token, claim=claim
         )
 
     async def reserve_transfer(
@@ -983,6 +1234,7 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         transition: str,
         token: str,
         data_credential_sha256: str | None = None,
+        claim: str | None = None,
     ) -> tuple[TransferRecord, str]:
         """Reserve an outbound transfer transition until it is settled."""
         return self._core.reserve_transfer(
@@ -991,19 +1243,24 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
             transition=transition,
             token=token,
             data_credential_sha256=data_credential_sha256,
+            claim=claim,
         )
 
     async def data_credential_transfer(self, data_credential_sha256: str) -> tuple[TransferRecord, bool] | None:
         """Return the transfer one of whose data credentials has this digest."""
         return self._core.data_credential_transfer(data_credential_sha256)
 
-    async def release_transfer(self, provider_pid: str, token: str) -> bool:
+    async def release_transfer(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound transfer reservation that changes nothing, as if it was never made."""
-        return self._core.release_transfer(provider_pid, token)
+        return self._core.release_transfer(provider_pid, token, claim=claim)
 
-    async def release_negotiation(self, provider_pid: str, token: str) -> bool:
+    async def release_negotiation(
+        self, provider_pid: str, token: str, *, claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED
+    ) -> bool:
         """End an outbound negotiation reservation that changes nothing, as if it was never made."""
-        return self._core.release_negotiation(provider_pid, token)
+        return self._core.release_negotiation(provider_pid, token, claim=claim)
 
     async def commit_negotiation(
         self,
@@ -1030,9 +1287,12 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         retries: int,
         state: str | None = None,
         now: datetime | None = None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged negotiation callback failure."""
-        return self._core.fail_negotiation(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
+        return self._core.fail_negotiation(
+            provider_pid, token, detail=detail, retries=retries, state=state, now=now, claim=claim
+        )
 
     async def fail_transfer(
         self,
@@ -1043,24 +1303,52 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         retries: int,
         state: str | None = None,
         now: datetime | None = None,
+        claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED,
     ) -> bool:
         """Record an unacknowledged transfer callback failure."""
-        return self._core.fail_transfer(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
+        return self._core.fail_transfer(
+            provider_pid, token, detail=detail, retries=retries, state=state, now=now, claim=claim
+        )
 
     async def receive_negotiation(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None = None,
+        claim: str | None = None,
     ) -> NegotiationRecord:
         """Commit an inbound negotiation transition atomically."""
-        return self._core.receive_negotiation(provider_pid, expected_states=expected_states, state=state, now=now)
+        return self._core.receive_negotiation(
+            provider_pid, expected_states=expected_states, state=state, now=now, claim=claim
+        )
 
     async def receive_transfer(
-        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        state: str,
+        now: datetime | None = None,
+        claim: str | None = None,
     ) -> TransferRecord:
         """Commit an inbound transfer transition atomically."""
-        return self._core.receive_transfer(provider_pid, expected_states=expected_states, state=state, now=now)
+        return self._core.receive_transfer(
+            provider_pid, expected_states=expected_states, state=state, now=now, claim=claim
+        )
+
+    async def claim_transfer_replay(self, provider_pid: str, *, start_claim: str, repeat_claim: str) -> str | None:
+        """Claim the start a repeated transfer request is owed, if it is owed one."""
+        return self._core.claim_transfer_replay(provider_pid, start_claim=start_claim, repeat_claim=repeat_claim)
+
+    async def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
+        """Clear a process's claim if it is still ``claim``."""
+        return self._core.disown(kind, provider_pid, claim)
 
 
 __all__ = [
+    "ClaimUnchanged",
     "DspStateHandler",
     "ProcessLimitReached",
     "SingleProcessMemoryStateHandler",

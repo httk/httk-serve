@@ -5,6 +5,7 @@ the public :class:`~httk.serve.dsp.state.DspStateHandler` interface.
 """
 
 import asyncio
+import inspect
 import pickle
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -23,9 +24,11 @@ from httk.serve.dsp import (
     TransferRecord,
     TransitionRejected,
 )
+from httk.serve.dsp._scheduler import Delivery
 from httk.serve.dsp.errors import ProcessKind
 from httk.serve.dsp.models import AgreementRecord, DeliveryStatus, freeze_json
 from httk.serve.dsp.state import (
+    ClaimUnchanged,
     DspStateHandler,
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
@@ -541,6 +544,291 @@ def test_evict_retained_keeps_the_processes_the_caller_names(handler: DspStateHa
     asyncio.run(exercise())
 
 
+# Claims: which worker owes a process's next automatic step.
+
+
+def test_a_claim_is_set_only_on_a_process_that_holds_none(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        stored = await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="a:1:agreement")
+        assert stored.claim == "a:1:agreement" == (await handler.negotiation("provider")).claim
+        claimed = replace(negotiation(), provider_pid="claimed", claim="a:2:agreement")
+        assert (await handler.create_negotiation(claimed, **NO_LIMITS, claim="b:1:agreement")).claim == "a:2:agreement"
+        ended = replace(negotiation(), provider_pid="ended", state="TERMINATED", claim="a:3:agreement")
+        assert (await handler.create_negotiation(ended, **NO_LIMITS, claim="b:2:agreement")).claim is None
+        created, new = await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS, claim="a:4:start")
+        assert new and created.claim == "a:4:start"
+        # A repeated candidate leaves the existing transfer, and its claim, as they are.
+        assert await handler.get_or_create_transfer_for_consumer(transfer("other"), **NO_LIMITS, claim="b:3:start") == (
+            created,
+            False,
+        )
+        # A received transition always applies; it sets a claim only where none is held, and terminal clears it.
+        received = await handler.receive_negotiation(
+            "provider", expected_states=frozenset({"REQUESTED"}), state="ACCEPTED", claim="b:4:agreement"
+        )
+        assert (received.state, received.claim) == ("ACCEPTED", "a:1:agreement")
+        assert await handler.disown("negotiation", "provider", "a:1:agreement")
+        received = await handler.receive_negotiation(
+            "provider", expected_states=frozenset({"ACCEPTED"}), state="ACCEPTED", claim="b:5:agreement"
+        )
+        assert received.claim == "b:5:agreement"
+        received = await handler.receive_negotiation(
+            "provider", expected_states=frozenset({"ACCEPTED"}), state="TERMINATED", claim="b:6:agreement"
+        )
+        assert (received.state, received.claim) == ("TERMINATED", None)
+        started = await handler.receive_transfer(
+            "transfer", expected_states=frozenset({"REQUESTED"}), state="STARTED", claim="b:7:start"
+        )
+        assert started.claim == "a:4:start"
+        completed = await handler.receive_transfer(
+            "transfer", expected_states=frozenset({"STARTED"}), state="COMPLETED"
+        )
+        assert completed.claim is None
+
+    asyncio.run(exercise())
+
+
+def test_settlements_keep_set_or_clear_the_claim_as_their_caller_chooses(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        expected = frozenset({"REQUESTED"})
+        await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="a:1:agreement")
+
+        async def claim_after(settle: Callable[[str], Awaitable[bool]]) -> str | None:
+            token = f"n{len(tokens)}"
+            tokens.append(token)
+            await handler.reserve_negotiation(
+                "provider", expected_states=expected, transition="termination", token=token
+            )
+            assert await settle(token)
+            return (await handler.negotiation("provider")).claim
+
+        tokens: list[str] = []
+        release, fail = handler.release_negotiation, handler.fail_negotiation
+        # A manual operation's settlement, by default, keeps whatever claim is held.
+        assert await claim_after(lambda token: release("provider", token)) == "a:1:agreement"
+        assert await claim_after(lambda token: fail("provider", token, detail="x", retries=0)) == "a:1:agreement"
+        # An automatic step's settlement sets the claim it passes.
+        assert await claim_after(lambda token: release("provider", token, claim="a:2:x")) == "a:2:x"
+        assert await claim_after(lambda token: fail("provider", token, detail="x", retries=1, claim="a:3:x")) == "a:3:x"
+        unchanged = ClaimUnchanged.UNCHANGED
+        assert await claim_after(lambda token: release("provider", token, claim=unchanged)) == "a:3:x"
+        assert await claim_after(lambda token: fail("provider", token, detail="x", retries=1, claim=None)) is None
+        # A failure into a terminal state clears the claim whatever its caller passes.
+        assert (
+            await claim_after(
+                lambda token: fail("provider", token, detail="x", retries=1, state="TERMINATED", claim="a:4:x")
+            )
+            is None
+        )
+        # A commit clears it; so does a commit of a transfer, and transfers settle like negotiations.
+        await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS, claim="a:5:start")
+        _record, token = await handler.reserve_transfer(
+            "transfer", expected_states=expected, transition="start", token="t4", claim="a:5:start"
+        )
+        assert await handler.release_transfer("transfer", token)
+        assert (await handler.transfer("transfer")).claim == "a:5:start"
+        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="t5")
+        assert await handler.fail_transfer("transfer", "t5", detail="x", retries=1, claim="a:6:termination")
+        assert (await handler.transfer("transfer")).claim == "a:6:termination"
+        await handler.reserve_transfer(
+            "transfer", expected_states=expected, transition="termination", token="t6", claim="a:6:termination"
+        )
+        assert await handler.commit_transfer("transfer", "t6", state="REQUESTED")
+        assert (await handler.transfer("transfer")).claim is None
+        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="t7")
+        assert await handler.release_transfer("transfer", "t7", claim="a:7:start")
+        assert (await handler.transfer("transfer")).claim == "a:7:start"
+        await handler.reserve_transfer(
+            "transfer", expected_states=expected, transition="start", token="t8", claim="a:7:start"
+        )
+        assert await handler.fail_transfer(
+            "transfer", "t8", detail="x", retries=1, state="TERMINATED", claim="a:8:termination"
+        )
+        assert (await handler.transfer("transfer")).claim is None
+
+    asyncio.run(exercise())
+
+
+def test_disown_clears_only_the_claim_it_names(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="a:1:agreement")
+        await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS, claim="a:2:start")
+        assert not await handler.disown("negotiation", "provider", "b:1:agreement")
+        assert not await handler.disown("negotiation", "missing", "a:1:agreement")
+        assert not await handler.disown("transfer", "provider", "a:1:agreement")
+        assert (await handler.negotiation("provider")).claim == "a:1:agreement"
+        assert await handler.disown("negotiation", "provider", "a:1:agreement")
+        assert await handler.disown("transfer", "transfer", "a:2:start")
+        assert not await handler.disown("transfer", "transfer", "a:2:start")
+        assert ((await handler.negotiation("provider")).claim, (await handler.transfer("transfer")).claim) == (
+            None,
+            None,
+        )
+
+    asyncio.run(exercise())
+
+
+def test_an_automatic_reservation_is_refused_without_its_claim_and_changes_nothing(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        expected = frozenset({"REQUESTED"})
+        await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="a:1:agreement")
+        await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
+        before = (await handler.negotiation("provider"), await handler.transfer("transfer"))
+        with pytest.raises(TransitionRejected, match="claim"):
+            await handler.reserve_negotiation(
+                "provider", expected_states=expected, transition="agreement", token="t1", claim="b:1:agreement"
+            )
+        with pytest.raises(TransitionRejected, match="claim"):
+            await handler.reserve_transfer(
+                "transfer",
+                expected_states=expected,
+                transition="start",
+                token="t2",
+                data_credential_sha256="a" * 64,
+                claim="b:2:start",
+            )
+        assert (await handler.negotiation("provider"), await handler.transfer("transfer")) == before
+        assert await handler.data_credential_transfer("a" * 64) is None
+        # A state the step does not expect is reported first, as before claims existed.
+        with pytest.raises(TransitionRejected, match="invalid from state"):
+            await handler.reserve_negotiation(
+                "provider", expected_states=frozenset({"VERIFIED"}), transition="x", token="t3", claim="b:3:x"
+            )
+        record, _token = await handler.reserve_negotiation(
+            "provider", expected_states=expected, transition="agreement", token="t4", claim="a:1:agreement"
+        )
+        assert record.claim == "a:1:agreement"
+        assert await handler.release_negotiation("provider", "t4")
+        # A manual operation reserves whatever claim is held.
+        await handler.reserve_negotiation("provider", expected_states=expected, transition="offer", token="t5")
+
+    asyncio.run(exercise())
+
+
+def test_a_repeated_transfer_request_claims_its_start_only_when_one_is_owed(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        claims = {"start_claim": "a:1:start", "repeat_claim": "a:2:repeat-start"}
+        for pid, state in (("requested", "REQUESTED"), ("started", "STARTED"), ("suspended", "SUSPENDED")):
+            await handler.get_or_create_transfer_for_consumer(
+                replace(transfer(pid), consumer_pid=pid, state=state), **NO_LIMITS
+            )
+        assert await handler.claim_transfer_replay("requested", **claims) == "a:1:start"
+        assert (await handler.transfer("requested")).claim == "a:1:start"
+        assert await handler.claim_transfer_replay("requested", **claims) is None  # claimed already
+        assert await handler.claim_transfer_replay("started", **claims) == "a:2:repeat-start"
+        assert await handler.claim_transfer_replay("suspended", **claims) is None
+        assert await handler.claim_transfer_replay("missing", **claims) is None
+        await handler.disown("transfer", "started", "a:2:repeat-start")
+        _record, token = await handler.reserve_transfer(
+            "started", expected_states=frozenset({"STARTED"}), transition="suspension", token="t1"
+        )
+        assert await handler.claim_transfer_replay("started", **claims) is None  # reserved
+        assert await handler.fail_transfer("started", token, detail="lost", retries=2)
+        assert await handler.claim_transfer_replay("started", **claims) is None  # out of sync
+        assert (await handler.transfer("started")).claim is None
+        assert (await handler.transfer("suspended")).claim is None
+
+    asyncio.run(exercise())
+
+
+def test_eviction_never_removes_a_reserved_or_claimed_process(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        await _store_expired(handler, 1)
+        await handler.reserve_negotiation(
+            "n-ice0", expected_states=frozenset({"REQUESTED"}), transition="offer", token="b:1:offer"
+        )
+        await handler.claim_transfer_replay("t-bob0", start_claim="b:2:start", repeat_claim="b:3:repeat-start")
+        everything = (("n-ice0", "n-bob0", "live"), ("t-ice0", "t-bob0"))
+        assert await handler.evict_expired(NOW) == (2, frozenset())
+        assert await _held(handler, *everything) == ({"n-ice0", "live"}, {"t-bob0"})
+        assert await handler.release_negotiation("n-ice0", "b:1:offer")
+        assert await handler.disown("transfer", "t-bob0", "b:2:start")
+        assert await handler.evict_expired(NOW) == (2, frozenset())
+        assert await _held(handler, *everything) == ({"live"}, set())
+        terminated = replace(negotiation(), state="TERMINATED", terminal_at=NOW - timedelta(days=1))
+        await handler.create_negotiation(terminated, **NO_LIMITS)
+        await handler.reserve_negotiation(
+            "provider", expected_states=frozenset({"TERMINATED"}), transition="x", token="b:4:x"
+        )
+        retention = {"terminal_retention": timedelta(hours=1), "agreement_retention": timedelta(hours=1)}
+        assert await handler.evict_retained(NOW, **retention) == 0
+        assert await handler.release_negotiation("provider", "b:4:x")
+        assert await handler.evict_retained(NOW, **retention) == 1
+
+    asyncio.run(exercise())
+
+
+def _held_by(delivery: Delivery) -> object:
+    """Return the claim or reservation token a provider's delivery holds, read from its settlement closure."""
+    assert delivery.cancelled is not None
+    (held,) = [
+        value
+        for name, value in inspect.getclosurevars(delivery.cancelled).nonlocals.items()
+        if name in ("claim", "token")
+    ]
+    return held
+
+
+def assert_claims_held(
+    handler: DspStateHandler, *providers: DspProvider, quiescent: bool = False, settled: bool = False
+) -> None:
+    """Check that every claim and reservation of each provider is one it holds locally.
+
+    A record's claim carrying a provider's worker prefix must be among its
+    held claims, and such a reservation token among its held tokens or under a
+    held expiry-run prefix. With ``quiescent``, when no request is being
+    handled, also the converse: every held claim and token is held by a live
+    delivery (queued, running or settling), or is on a record whose process
+    has one or a delivery held for its response, or, for a token, falls under
+    a held prefix. With
+    ``settled``, once everything has quiesced, nothing is held and no record
+    carries a claim or a reservation. Reads the single-process core directly.
+
+    :param handler: Single-process handler the providers share.
+    :param providers: Providers to check.
+    :param quiescent: Also check the converse.
+    :param settled: Also require that everything has settled.
+    """
+    assert isinstance(handler, SingleProcessMemoryStateHandler)
+    keyed = [
+        *((("negotiation", pid), record) for pid, record in handler._core._negotiations.items()),
+        *((("transfer", pid), record) for pid, record in handler._core._transfers.items()),
+    ]
+    records = [record for _key, record in keyed]
+    for provider in providers:
+        worker = f"{provider._worker}:"
+        for record in records:
+            if record.claim is not None and record.claim.startswith(worker):
+                assert record.claim in provider._held_claims, record
+            token = record.pending_transition
+            if token is not None and token.startswith(worker):
+                held = token in provider._held_tokens or any(token.startswith(p) for p in provider._held_prefixes)
+                assert held, record
+        if quiescent:
+            scheduler = provider._callback_scheduler
+            deliveries = (
+                []
+                if scheduler is None
+                else [
+                    *(delivery for queue in scheduler._queues.values() for delivery in queue),
+                    *scheduler._running.values(),
+                    *scheduler._settling.values(),
+                ]
+            )
+            live = set() if scheduler is None else scheduler.processes()
+            owned = {_held_by(delivery) for delivery in deliveries}
+            owned |= {
+                item for key, record in keyed if key in live for item in (record.claim, record.pending_transition)
+            }
+            assert provider._held_claims <= owned, provider._held_claims - owned
+            for token in provider._held_tokens:
+                assert token in owned or any(token.startswith(p) for p in provider._held_prefixes), token
+        if settled:
+            assert (provider._held_claims, provider._held_tokens, provider._held_prefixes) == (set(), set(), set())
+    if settled:
+        assert [record for record in records if record.claim or record.pending_transition] == []
+
+
 def _frozen(value: object) -> bool:
     """Return whether every container in a JSON value is immutable, as :func:`freeze_json` builds them."""
     if isinstance(value, Mapping):
@@ -574,6 +862,7 @@ def test_records_pickle_exactly_with_frozen_policies() -> None:
             pending_transition="w:1:finalize",
             delivery=DeliveryStatus(last_error="timed out", retry_count=3, out_of_sync=True),
             terminal_at=NOW,
+            claim="w:3:finalized",
         ),
         replace(
             transfer(),
@@ -585,14 +874,17 @@ def test_records_pickle_exactly_with_frozen_policies() -> None:
             pending_transition="w:2:start",
             delivery=DeliveryStatus(last_error="refused", retry_count=1, out_of_sync=False),
             terminal_at=NOW,
+            claim="w:4:repeat-start",
         ),
         DeliveryStatus(last_error="lost", retry_count=2, out_of_sync=True),
     )
+    assert pickle.loads(pickle.dumps(ClaimUnchanged.UNCHANGED)) is ClaimUnchanged.UNCHANGED
     for record in records:
         for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
             loaded = pickle.loads(pickle.dumps(record, protocol))
             assert type(loaded) is type(record) and loaded == record
             if isinstance(loaded, NegotiationRecord | TransferRecord):
+                assert loaded.claim is not None and loaded.claim.startswith("w:")
                 assert loaded.consumer_expires_at == expires and loaded.consumer_expires_at.tzinfo is UTC
                 assert loaded.terminal_at == NOW and loaded.terminal_at.tzinfo is UTC
             if isinstance(loaded, NegotiationRecord):

@@ -1,12 +1,15 @@
 """Admission limits (``429``), the bounded round-robin callback scheduler, and retention and eviction of DSP records."""
 
 import asyncio
+import gc
 import logging
 import random
 import socket
+import threading
 import time
+import warnings
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -18,6 +21,7 @@ from starlette.testclient import TestClient
 from test_dsp_config import PartyAuthenticator, as_party, config, party
 from test_dsp_data_plane import DataHarness
 from test_dsp_identity import CALLBACK, OFFER, ONE, _message, _negotiation_request, _transfer_request
+from test_dsp_state import assert_claims_held
 
 from httk.serve.dsp import (
     DeliveryStatus,
@@ -33,7 +37,7 @@ from httk.serve.dsp import provider as dsp_provider
 from httk.serve.dsp._scheduler import MAX_DEFERRALS, CallbackScheduler, DeferredDelivery, Delivery
 from httk.serve.dsp.errors import process_not_found
 from httk.serve.dsp.models import AgreementRecord, freeze_json
-from httk.serve.dsp.state import SingleProcessMemoryStateHandler
+from httk.serve.dsp.state import DspStateHandler, SingleProcessMemoryStateHandler
 from httk.serve.http.webhook import (
     CallbackCapacityError,
     PinnedHttpsJsonPoster,
@@ -103,7 +107,14 @@ class Tarpit:
         return [str(document["@type"]) for _url, document in self.calls if document["providerPid"] == provider_pid]
 
 
-def _provider(sender: Tarpit, clock: Clock | None = None, *, automatic: bool = True, **limits: int) -> DspProvider:
+def _provider(
+    sender: object,
+    clock: Clock | None = None,
+    *,
+    automatic: bool = True,
+    state: DspStateHandler | None = None,
+    **limits: int,
+) -> DspProvider:
     values: dict[str, object] = {
         "publications": (DspPublicationRecord(dataset=ONE),),
         "authenticator": PartyAuthenticator(),
@@ -111,6 +122,7 @@ def _provider(sender: Tarpit, clock: Clock | None = None, *, automatic: bool = T
         "callback_sender": sender,
         "utc_clock": clock or Clock(),
         "limits": limits or None,
+        "state": state,
     }
     return DspProvider(config(), **values)  # type: ignore[arg-type]
 
@@ -231,6 +243,7 @@ def _assert_scheduler_idle(scheduler: CallbackScheduler) -> None:
     assert (scheduler._live.by_party, scheduler._background.by_party) == ({}, {})
     assert (scheduler._queues, list(scheduler._ring), scheduler._running) == ({}, [], {})
     assert (scheduler._running_hosts, scheduler._running_background, scheduler._processes) == ({}, 0, {})
+    assert scheduler._settling == {}
 
 
 def _assert_indexes_resolve(state: SingleProcessMemoryStateHandler) -> None:
@@ -408,7 +421,7 @@ def test_a_replay_whose_start_is_still_queued_schedules_no_second_start(started:
         if not started:
             transfer = str(first["providerPid"])
         scheduler = _scheduler(provider)
-        assert (scheduler.pending(ALICE), scheduler.busy("transfer", transfer)) == (1, True)
+        assert (scheduler.pending(ALICE), ("transfer", transfer) in scheduler.processes()) == (1, True)
         # ALICE holds its only admission; the replay needs none, and is answered as before.
         assert await provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE) == first
         assert (scheduler.pending(ALICE), scheduler.total) == (1, 2)
@@ -432,7 +445,7 @@ def test_a_start_held_for_its_response_is_busy_until_it_settles_or_is_given_back
         )
         transfer = str(first["providerPid"])
         scheduler = _scheduler(provider)
-        assert (scheduler.busy("transfer", transfer), scheduler.pending(ALICE)) == (True, 1)
+        assert (("transfer", transfer) in scheduler.processes(), scheduler.pending(ALICE)) == (True, 1)
         # A replay before the response's hook released the start schedules nothing more.
         assert await provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE) == first
         assert scheduler.pending(ALICE) == 1
@@ -445,9 +458,12 @@ def test_a_start_held_for_its_response_is_busy_until_it_settles_or_is_given_back
         second = await provider.request_transfer(
             _transfer_request(agreement, "t2"), consumer=ALICE, _automatic_batch=batch
         )
-        assert scheduler.busy("transfer", str(second["providerPid"]))
+        assert ("transfer", str(second["providerPid"])) in scheduler.processes()
         provider._discard_automatic(batch)
+        assert ("transfer", str(second["providerPid"])) not in scheduler.processes()
+        await provider.drain_automatic()
         _assert_scheduler_idle(scheduler)
+        assert_claims_held(provider._state, provider, settled=True)
 
     asyncio.run(exercise())
 
@@ -518,6 +534,7 @@ def test_a_send_cancelled_after_its_reservation_leaves_no_pending_reservation(ki
             }[stage]
         )
         assert state._core._data_credentials == {}
+        assert_claims_held(state, provider, settled=True)
 
     asyncio.run(exercise())
 
@@ -1029,7 +1046,7 @@ def test_the_termination_after_a_failed_callback_is_a_separate_background_delive
         record = provider._state._core._negotiations[failed]
         assert (record.state, record.delivery.out_of_sync) == ("REQUESTED", True)
         assert (scheduler.pending(ALICE), scheduler.pending(ALICE, background=True)) == (0, 1)
-        assert scheduler.busy("negotiation", failed)
+        assert ("negotiation", failed) in scheduler.processes()
         # The termination took no live admission: ALICE may have another callback admitted.
         await _negotiation(provider, ALICE, "a2", automatic=True)
         tarpit.release_all()
@@ -1124,6 +1141,7 @@ def test_an_expiry_termination_finding_no_capacity_keeps_its_process_for_a_later
         assert tarpit.types() == ["ContractNegotiationTerminationMessage"] * (1 + MAX_DEFERRALS)
         record = provider._state._core._negotiations[pid]
         assert (record.state, record.pending_transition, record.delivery) == ("REQUESTED", None, DeliveryStatus())
+        assert_claims_held(provider._state, provider, settled=True)
         tarpit.capacity_errors = 0
         assert await provider.terminate_expired() == 1
         await provider.drain_automatic()
@@ -1172,6 +1190,7 @@ def test_shutdown_cancels_queued_and_running_callbacks_and_settles_every_reserva
             {},
         )
         assert tarpit.types() == ["ContractAgreementMessage"]
+        assert_claims_held(provider._state, provider, settled=True)
 
     asyncio.run(exercise())
 
@@ -1203,6 +1222,7 @@ def test_the_admission_of_a_callback_whose_response_is_not_sent_is_given_back(
             assert _scheduler(provider).total == 0
         assert client.portal is not None
         client.portal.call(provider.drain_automatic)
+        assert_claims_held(provider._state, provider, settled=True)
     assert tarpit.calls == []
 
 
@@ -1372,7 +1392,7 @@ def test_a_process_whose_callback_is_held_for_its_response_is_kept_for_a_later_e
         )
         pid = str(created["providerPid"])
         scheduler = _scheduler(provider)
-        assert scheduler.busy("negotiation", pid)
+        assert ("negotiation", pid) in scheduler.processes()
         abandon = scheduler.abandon
         calls: list[int] = []
 
@@ -1398,6 +1418,7 @@ def test_a_process_whose_callback_is_held_for_its_response_is_kept_for_a_later_e
         await provider.drain_automatic()
         _assert_scheduler_idle(scheduler)
         assert tarpit.calls == []
+        assert_claims_held(provider._state, provider, settled=True)
 
     asyncio.run(exercise())
 
@@ -1733,6 +1754,7 @@ def test_scheduler_and_state_accounting_returns_to_zero_after_any_sequence_of_op
                         await asyncio.sleep(0)
             except DspProtocolError as error:
                 assert error.status_code in (400, 404, 429), (seed, step, error)
+            assert_claims_held(state, provider, quiescent=True)
             await asyncio.sleep(0)
         sender.settling = True
         sender.release_all()
@@ -1745,6 +1767,7 @@ def test_scheduler_and_state_accounting_returns_to_zero_after_any_sequence_of_op
             if record.pending_transition is not None
         ]
         assert pending == [], seed
+        assert_claims_held(state, provider, settled=True)
         _assert_indexes_resolve(state)
 
     for seed in range(50):
@@ -1773,5 +1796,586 @@ def test_reservation_tokens_name_their_purpose_and_a_repeated_start_is_not_a_sta
         worker, counter, purpose = token.split(":")
         assert (transition, purpose, worker) == ("repeat-start", "repeat-start", provider._worker)
         assert int(counter) > 0
+
+    asyncio.run(exercise())
+
+
+# Claims: providers sharing one state handler, as the workers of one server do.
+
+
+def _pair(sender: object, clock: Clock | None = None, **limits: int) -> tuple[DspProvider, DspProvider]:
+    """Build two automatically progressing providers over one single-process handler."""
+    state = SingleProcessMemoryStateHandler()
+    clock = clock or Clock()
+    return _provider(sender, clock, state=state, **limits), _provider(sender, clock, state=state, **limits)
+
+
+def test_a_replay_reaching_another_provider_while_the_start_is_queued_schedules_nothing() -> None:
+    async def exercise() -> None:
+        tarpit = Tarpit()
+        first, second = _pair(tarpit, callback_concurrency=1, pending_callbacks_per_party=1)
+        _pid, agreement = await _finalized(first)
+        await _negotiation(first, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        created = await first.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE)
+        transfer = str(created["providerPid"])
+        state = first._state
+        claim = state._core._transfers[transfer].claim
+        assert claim is not None and claim.startswith(f"{first._worker}:") and claim.endswith(":start")
+        # The replay reaches the other provider: it schedules nothing and gives its admission back.
+        assert await second.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE) == created
+        assert (_scheduler(second).total, second._held_claims) == (0, set())
+        assert state._core._transfers[transfer].claim == claim
+        assert_claims_held(state, first, second, quiescent=True)
+        tarpit.release_all()
+        await first.drain_automatic()
+        assert tarpit.for_process(transfer) == ["TransferStartMessage"]
+        assert state._core._transfers[transfer].state == "STARTED"
+        # Once settled, the replay is owed a repeated start again, by whichever provider it reaches.
+        await second.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE)
+        await second.drain_automatic()
+        assert tarpit.for_process(transfer) == ["TransferStartMessage"] * 2
+        for provider in (first, second):
+            _assert_scheduler_idle(_scheduler(provider))
+        assert_claims_held(state, first, second, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_one_providers_eviction_keeps_what_another_provider_holds() -> None:
+    async def exercise() -> None:
+        tarpit, clock = Tarpit(), Clock()
+        first, second = _pair(tarpit, clock, expired_party_grace_seconds=10)
+        state = first._state
+        reserved = await _negotiation(second, ALICE, "n1", expires=EXPIRY, tarpit=True)
+        clock.now = EXPIRY
+        # The second provider's expiry termination holds a reservation while it waits at the tarpit.
+        assert await second.terminate_expired() == 1
+        await _until(lambda: len(tarpit.waiting) == 1)
+        # Its agreement, held for a response not sent yet, holds a claim.
+        batch = second.automatic_batch()
+        created = await second.request_negotiation(
+            _negotiation_request("n2"), consumer=ALICE, consumer_expires_at=EXPIRY, _automatic_batch=batch
+        )
+        claimed = str(created["providerPid"])
+        assert state._core._negotiations[reserved].pending_transition is not None
+        assert state._core._negotiations[claimed].claim is not None
+        assert_claims_held(state, first, second, quiescent=True)
+        clock.now = EXPIRY + timedelta(seconds=10)
+        assert await first.evict_records() == 0
+        assert {reserved, claimed} <= set(state._core._negotiations)
+        tarpit.release_all()
+        second._discard_automatic(batch)
+        await second.drain_automatic()
+        assert state._core._negotiations[reserved].state == "TERMINATED"
+        assert_claims_held(state, first, second, settled=True)
+        assert await first.evict_records() == 2
+        assert state._core._negotiations == {}
+        assert tarpit.for_process(claimed) == []
+
+    asyncio.run(exercise())
+
+
+def test_a_manual_commit_through_another_provider_makes_a_queued_automatic_step_a_no_op() -> None:
+    async def exercise() -> None:
+        tarpit = Tarpit()
+        first, second = _pair(tarpit, callback_concurrency=1)
+        second.automatic_progression = False
+        await _negotiation(first, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        pid = await _negotiation(first, ALICE, "n1", automatic=True)
+        state = first._state
+        assert state._core._negotiations[pid].claim in first._held_claims
+        # The offer commits through the other provider, and the consumer's counter-request returns the
+        # process to REQUESTED: the agreement queued at the first provider is no longer owed.
+        await second.send_offer(pid)
+        assert state._core._negotiations[pid].claim is None
+        counter = _message("ContractRequestMessage", providerPid=pid, consumerPid="n1", offer=OFFER)
+        await second.counter_request(pid, counter, consumer=ALICE)
+        reserve = state.reserve_negotiation
+        refused: list[object] = []
+
+        async def recorded(provider_pid: str, **kwargs: object) -> tuple[NegotiationRecord, str]:
+            try:
+                return await reserve(provider_pid, **kwargs)  # type: ignore[arg-type]
+            except Exception as error:
+                refused.append((kwargs["transition"], str(error)))
+                raise
+
+        state.reserve_negotiation = recorded  # type: ignore[method-assign]
+        tarpit.release_all()
+        await first.drain_automatic()
+        assert refused == [("agreement", "the automatic step no longer holds its claim on the process")]
+        assert tarpit.for_process(pid) == ["ContractOfferMessage"]
+        record = state._core._negotiations[pid]
+        assert (record.state, record.pending_transition, record.delivery) == ("REQUESTED", None, DeliveryStatus())
+        assert_claims_held(state, first, second, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_a_queued_repeated_start_whose_claim_a_manual_commit_cleared_is_never_sent() -> None:
+    """Suspended and resumed meanwhile, the transfer owes one repeated start, to the replay after the resumption."""
+
+    async def exercise() -> None:
+        tarpit = Tarpit()
+        provider = _provider(tarpit, callback_concurrency=1)
+        _pid, agreement = await _finalized(provider)
+        transfer = await _transfer(provider, agreement, "t1", start=True)
+        await _negotiation(provider, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        await provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE)  # repeated start queued
+        await provider.suspend_transfer(transfer)
+        resume = _message("TransferStartMessage", providerPid=transfer, consumerPid="t1")
+        await provider.resume_transfer(transfer, resume, consumer=ALICE)
+        await provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE)
+        assert_claims_held(provider._state, provider, quiescent=True)
+        tarpit.release_all()
+        await provider.drain_automatic()
+        starts = ["TransferStartMessage", "TransferSuspensionMessage", "TransferStartMessage"]
+        assert tarpit.for_process(transfer) == starts
+        assert_claims_held(provider._state, provider, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_an_automatic_agreement_for_a_withdrawn_offer_terminates_only_while_it_holds_its_claim() -> None:
+    async def exercise() -> None:
+        tarpit = Tarpit()
+        first, second = _pair(tarpit, callback_concurrency=1)
+        second.automatic_progression = False
+        await _negotiation(first, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        owed = await _negotiation(first, ALICE, "n1", automatic=True)
+        stale = await _negotiation(first, ALICE, "n2", automatic=True)
+        # The second's claim is cleared by an offer committed elsewhere and a counter-request.
+        await second.send_offer(stale)
+        counter = _message("ContractRequestMessage", providerPid=stale, consumerPid="n2", offer=OFFER)
+        await second.counter_request(stale, counter, consumer=ALICE)
+        first._inline_publications = ()  # every dataset withdrawn
+        tarpit.release_all()
+        await first.drain_automatic()
+        core = first._state._core
+        assert (tarpit.for_process(owed), core._negotiations[owed].state) == (
+            ["ContractNegotiationTerminationMessage"],
+            "TERMINATED",
+        )
+        assert (tarpit.for_process(stale), core._negotiations[stale].state) == (["ContractOfferMessage"], "REQUESTED")
+        assert_claims_held(first._state, first, second, settled=True)
+
+    asyncio.run(exercise())
+
+
+class Broken(Tarpit):
+    """Tarpit whose broken host answers every message, terminations too, with ``500``."""
+
+    host = "https://broken.example/callback"
+
+    async def __call__(self, url: str, document: dict[str, object]) -> int:
+        if url.startswith(self.host):
+            self.calls.append((url, document))
+            return 500
+        return await super().__call__(url, document)
+
+
+@pytest.mark.parametrize("kind", ["negotiation", "transfer"])
+def test_a_failed_manual_send_keeps_the_claim_of_the_queued_automatic_step(kind: str) -> None:
+    """The manual send and its termination both fail: the queued step still holds its claim, and settles it."""
+
+    async def exercise() -> None:
+        tarpit = Broken()
+        provider = _provider(tarpit, callback_concurrency=1)
+        state = provider._state
+        _pid, agreement = await _finalized(provider)
+        await _negotiation(provider, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        if kind == "negotiation":
+            failing = _message("ContractRequestMessage", consumerPid="f2", callbackAddress=Broken.host, offer=OFFER)
+            pid = str((await provider.request_negotiation(failing, consumer=ALICE))["providerPid"])
+            records: dict[str, NegotiationRecord] | dict[str, TransferRecord] = state._core._negotiations
+            manual = provider.send_offer
+        else:
+            request = {**_transfer_request(agreement, "t1"), "callbackAddress": Broken.host}
+            pid = str((await provider.request_transfer(request, consumer=ALICE))["providerPid"])
+            records = state._core._transfers
+            manual = provider.start_transfer
+        claim = records[pid].claim
+        assert claim in provider._held_claims
+        with pytest.raises(DspProtocolError):
+            await manual(pid)
+        assert (records[pid].claim, records[pid].delivery.out_of_sync) == (claim, True)
+        assert_claims_held(state, provider, quiescent=True)
+        tarpit.release_all()
+        await provider.drain_automatic()
+        assert_claims_held(state, provider, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_a_failed_automatic_start_hands_its_claim_to_the_follow_up_termination() -> None:
+    async def exercise() -> None:
+        tarpit = Tarpit()
+        provider = _provider(tarpit)
+        state = provider._state
+        _pid, agreement = await _finalized(provider)
+        reserve = state.reserve_transfer
+        reserves: list[tuple[object, object, object]] = []
+
+        async def recorded(provider_pid: str, **kwargs: object) -> tuple[TransferRecord, str]:
+            reserves.append((kwargs["transition"], kwargs["claim"], state._core._transfers[provider_pid].claim))
+            return await reserve(provider_pid, **kwargs)  # type: ignore[arg-type]
+
+        state.reserve_transfer = recorded  # type: ignore[method-assign]
+        request = {**_transfer_request(agreement, "t1"), "callbackAddress": FAILING}
+        pid = str((await provider.request_transfer(request, consumer=ALICE))["providerPid"])
+        await provider.drain_automatic()
+        (start, start_claim, _held), termination = reserves
+        assert start == "start" and str(start_claim).endswith(":start")
+        follow_up = termination[1]
+        assert str(follow_up).startswith(f"{provider._worker}:") and str(follow_up).endswith(":termination")
+        assert termination == ("termination", follow_up, follow_up)
+        assert tarpit.for_process(pid)[-1] == "TransferTerminationMessage"
+        record = state._core._transfers[pid]
+        assert (record.state, record.delivery.out_of_sync) == ("TERMINATED", False)
+        assert_claims_held(state, provider, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_a_delivery_whose_claim_settlement_fails_is_logged_and_held_no_longer(caplog: pytest.LogCaptureFixture) -> None:
+    """A failing ``disown``, after the agreement committed, is logged rather than swallowed."""
+
+    async def exercise() -> None:
+        provider = _provider(Tarpit())
+        state = provider._state
+
+        async def broken(*_args: object) -> bool:
+            raise RuntimeError("state handler unavailable")
+
+        state.disown = broken  # type: ignore[method-assign]
+        with caplog.at_level(logging.ERROR, logger="httk.serve.dsp._scheduler"):
+            pid = await _negotiation(provider, ALICE, automatic=True)
+            await provider.drain_automatic()
+        (logged,) = [record for record in caplog.records if record.name == "httk.serve.dsp._scheduler"]
+        assert logged.exc_info is not None and str(logged.exc_info[1]) == "state handler unavailable"
+        assert state._core._negotiations[pid].state == "AGREED"
+        assert provider._held_claims == set()
+
+    asyncio.run(exercise())
+
+
+def test_discarding_a_batch_whose_event_loop_has_closed_gives_its_admissions_back() -> None:
+    """The callbacks' claims are left on their processes, for recovery; nothing is raised or left pending."""
+    provider = _provider(Tarpit())
+    batch = provider.automatic_batch()
+
+    async def first() -> str:
+        created = await provider.request_negotiation(_negotiation_request("n1"), consumer=ALICE, _automatic_batch=batch)
+        return str(created["providerPid"])
+
+    pid = asyncio.run(first())
+    scheduler = _scheduler(provider)
+    assert scheduler.loop.is_closed() and ("negotiation", pid) in scheduler.processes()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        provider._discard_automatic(batch)
+        gc.collect()
+    assert batch.deliveries == []
+    _assert_scheduler_idle(scheduler)
+    assert provider._state._core._negotiations[pid].claim is not None
+
+
+@pytest.mark.parametrize("wait", ["drain_automatic", "cancel_automatic", "evict_records"])
+def test_waiting_for_the_automatic_callbacks_waits_for_the_settlement_of_discarded_ones(wait: str) -> None:
+    async def exercise() -> None:
+        clock = Clock()
+        provider = _provider(Tarpit(), clock, expired_party_grace_seconds=10)
+        batch = provider.automatic_batch()
+        message = _negotiation_request("n1")
+        await provider.request_negotiation(message, consumer=ALICE, consumer_expires_at=EXPIRY, _automatic_batch=batch)
+        provider._discard_automatic(batch)
+        clock.now = EXPIRY + timedelta(seconds=10)
+        if wait == "evict_records":
+            assert await provider.evict_records() == 1
+        else:
+            await getattr(provider, wait)()
+        assert_claims_held(provider._state, provider, settled=True)
+
+    asyncio.run(exercise())
+
+
+def test_a_sweep_cancelled_while_abandoning_callbacks_loses_no_settlement() -> None:
+    async def exercise() -> None:
+        tarpit, clock = Tarpit(), Clock()
+        provider = _provider(tarpit, clock, callback_concurrency=1, expired_party_grace_seconds=10)
+        for consumer_pid in ("n1", "n2", "n3"):
+            await _negotiation(provider, ALICE, consumer_pid, automatic=True, tarpit=True, expires=EXPIRY)
+        await _until(lambda: len(tarpit.waiting) == 1)  # n1 runs, n2 and n3 are queued
+        clock.now = EXPIRY + timedelta(seconds=10)
+        sweep = asyncio.ensure_future(provider.evict_records())
+        await asyncio.sleep(0)  # it waits in CallbackScheduler.abandon
+        sweep.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sweep
+        await provider.cancel_automatic()
+        assert_claims_held(provider._state, provider, settled=True)
+        assert await provider.evict_records() == 3
+        assert provider._state._core._negotiations == {}
+
+    asyncio.run(exercise())
+
+
+def test_the_first_token_minted_on_a_new_event_loop_belongs_to_its_new_lifetime() -> None:
+    """A manual send on a new loop, before any automatic request there, already reserves under the new worker id."""
+    tarpit = Tarpit()
+    provider = _provider(tarpit)
+    state = provider._state
+    assert isinstance(state, SingleProcessMemoryStateHandler)
+
+    async def first() -> None:
+        await _negotiation(provider, ALICE, "n0", automatic=True)
+        await provider.drain_automatic()
+
+    asyncio.run(first())
+    old = provider._worker
+
+    async def second() -> None:
+        manual = await _negotiation(provider, BOB, "m1", tarpit=True)
+        offer = asyncio.ensure_future(provider.send_offer(manual))
+        await _until(lambda: len(tarpit.waiting) == 1)
+        token = state._core._negotiations[manual].pending_transition
+        assert token is not None and token in provider._held_tokens and not token.startswith(f"{old}:")
+        await _negotiation(provider, ALICE, "auto", automatic=True)  # the first automatic request on this loop
+        assert token in provider._held_tokens and token.startswith(f"{provider._worker}:")
+        assert_claims_held(state, provider)  # the manual send is still being handled
+        tarpit.release_all()
+        await offer
+        await provider.drain_automatic()
+        assert state._core._negotiations[manual].state == "OFFERED"
+        assert_claims_held(state, provider, settled=True)
+
+    asyncio.run(second())
+
+
+def test_a_manual_send_on_a_second_live_event_loop_leaves_the_serving_loops_lifetime_alone() -> None:
+    tarpit = Tarpit()
+    provider = _provider(tarpit, callback_concurrency=1)
+    state = provider._state
+    assert isinstance(state, SingleProcessMemoryStateHandler)
+    serving = asyncio.new_event_loop()
+    thread = threading.Thread(target=serving.run_forever, daemon=True)
+    thread.start()
+
+    def on_serving[T](coroutine: Coroutine[object, object, T]) -> T:
+        return asyncio.run_coroutine_threadsafe(coroutine, serving).result(20)
+
+    async def setup() -> str:
+        await _negotiation(provider, CAROL, "hold", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        await _negotiation(provider, ALICE, "queued", automatic=True)
+        return await _negotiation(provider, BOB, "m1")
+
+    try:
+        manual = on_serving(setup())
+        scheduler, worker = provider._callback_scheduler, provider._worker
+        held = (set(provider._held_claims), set(provider._held_tokens))
+        assert held[0]
+        asyncio.run(provider.send_offer(manual))  # from another thread's loop, as an operator script might
+        assert state._core._negotiations[manual].state == "OFFERED"
+        assert (provider._callback_scheduler, provider._worker) == (scheduler, worker)
+        assert (provider._held_claims, provider._held_tokens) == held
+        on_serving(provider.cancel_automatic())
+        assert_claims_held(state, provider, settled=True)
+    finally:
+        serving.call_soon_threadsafe(serving.stop)
+        thread.join(10)
+        serving.close()
+
+
+def test_a_scheduler_replaced_on_a_new_event_loop_starts_a_new_lifetime_holding_nothing_of_the_old() -> None:
+    tarpit = Tarpit()
+    provider = _provider(tarpit)
+    state = provider._state
+    assert isinstance(state, SingleProcessMemoryStateHandler)
+
+    async def first() -> None:
+        # The loop ends with an agreement still held for its response.
+        batch = provider.automatic_batch()
+        await provider.request_negotiation(_negotiation_request("n1"), consumer=ALICE, _automatic_batch=batch)
+
+    asyncio.run(first())
+    old = provider._worker
+    owed = {record.claim for record in state._core._negotiations.values()} - {None}
+    assert owed and owed <= provider._held_claims
+
+    async def second() -> None:
+        await _negotiation(provider, BOB, "n2", automatic=True, tarpit=True)
+        await _until(lambda: len(tarpit.waiting) == 1)
+        assert provider._worker != old
+        held = provider._held_claims | provider._held_tokens
+        assert held and all(item.startswith(f"{provider._worker}:") for item in held)
+        assert_claims_held(state, provider, quiescent=True)
+        tarpit.release_all()
+        await provider.drain_automatic()
+        assert (provider._held_claims, provider._held_tokens, provider._held_prefixes) == (set(), set(), set())
+
+    asyncio.run(second())
+    # What the old lifetime owed stays claimed under its unknown worker id, for recovery.
+    assert all(claim.startswith(f"{old}:") for claim in owed)
+    assert {record.claim for record in state._core._negotiations.values()} - {None} <= owed
+
+
+class Deferring:
+    """Callback sender refusing every message but a termination, which first finds no capacity ``deferrals`` times."""
+
+    def __init__(self, deferrals: int) -> None:
+        self.deferrals = deferrals
+        self.types: list[str] = []
+
+    async def __call__(self, _url: str, document: dict[str, object]) -> int:
+        self.types.append(str(document["@type"]))
+        if "Termination" not in self.types[-1]:
+            return 500
+        if self.deferrals:
+            self.deferrals -= 1
+            raise CallbackCapacityError("no delivery slot became free in time")
+        return 204
+
+
+@pytest.mark.parametrize("deferrals", [1, 1 + MAX_DEFERRALS])
+def test_a_failed_step_hands_its_claim_to_the_follow_up_termination(deferrals: int) -> None:
+    """The follow-up termination reserves under a new claim; a deferral keeps it and exhaustion clears it."""
+
+    async def exercise() -> None:
+        sender = Deferring(deferrals)
+        provider = _provider(sender)
+        state = provider._state
+        reserve = state.reserve_negotiation
+        reserves: list[tuple[object, object, object]] = []
+
+        async def recorded(provider_pid: str, **kwargs: object) -> tuple[NegotiationRecord, str]:
+            held = state._core._negotiations[provider_pid].claim
+            reserves.append((kwargs["transition"], kwargs["claim"], held))
+            return await reserve(provider_pid, **kwargs)  # type: ignore[arg-type]
+
+        state.reserve_negotiation = recorded  # type: ignore[method-assign]
+        pid = await _negotiation(provider, ALICE, automatic=True)
+        await provider.drain_automatic()
+        (agreement, agreement_claim, _held), *terminations = reserves
+        assert agreement == "agreement" and str(agreement_claim).endswith(":agreement")
+        assert len(terminations) == min(deferrals + 1, 1 + MAX_DEFERRALS)
+        follow_up = terminations[0][1]
+        assert str(follow_up).startswith(f"{provider._worker}:") and str(follow_up).endswith(":termination")
+        # Every attempt, deferred ones included, reserves under the one claim the process still holds.
+        assert terminations == [("termination", follow_up, follow_up)] * len(terminations)
+        record = state._core._negotiations[pid]
+        if deferrals <= MAX_DEFERRALS:
+            assert (record.state, record.delivery.out_of_sync) == ("TERMINATED", False)
+        else:
+            assert (record.state, record.delivery.out_of_sync) == ("REQUESTED", True)
+        assert_claims_held(state, provider, settled=True)
+
+    asyncio.run(exercise())
+
+
+_SETTLEMENT_CALLS = (
+    "commit_negotiation",
+    "fail_negotiation",
+    "fail_transfer",
+    "release_negotiation",
+    "release_transfer",
+    "disown",
+)
+_CLAIM_PATH_CALLS = [
+    "create_negotiation",
+    "receive_negotiation",
+    "get_or_create_transfer_for_consumer",
+    "claim_transfer_replay",
+    "reserve_negotiation",
+    "reserve_transfer",
+    "commit_negotiation",
+    "commit_transfer",
+    "fail_negotiation",
+    "fail_transfer",
+    "release_negotiation",
+    "release_transfer",
+    "reserve_expired",
+    "disown",
+]
+
+
+@pytest.mark.parametrize(
+    ("call", "happened"),
+    [(call, True) for call in _CLAIM_PATH_CALLS]
+    + [(call, False) for call in _CLAIM_PATH_CALLS if call not in _SETTLEMENT_CALLS],
+)
+def test_a_cancellation_at_any_state_call_of_the_claim_paths_leaves_nothing_claimed_or_held(
+    call: str, happened: bool
+) -> None:
+    """Every call of one state operation is cancelled, after it took effect or before; nothing is left behind.
+
+    A call cancelled after it took effect models the multiprocess adapter,
+    which completes a started call and re-raises the cancellation. Settlement
+    calls are cancelled after they took effect only: one whose outcome was
+    lost is left for recovery, as is what an expiry run whose reservation was
+    cancelled reserved unseen: an obligation of this worker that it no longer holds.
+    """
+
+    async def exercise() -> None:
+        tarpit, clock = Tarpit(), Clock()
+        provider = _provider(tarpit, clock)
+        state = provider._state
+        operation = getattr(state, call)
+
+        async def cancelled(*args: object, **kwargs: object) -> object:
+            if happened:
+                await operation(*args, **kwargs)
+            raise asyncio.CancelledError
+
+        setattr(state, call, cancelled)
+
+        async def step(action: Awaitable[object]) -> None:
+            try:
+                await action
+            except (asyncio.CancelledError, DspProtocolError):
+                pass
+            await provider.drain_automatic()
+            assert_claims_held(state, provider, settled=True)
+
+        await step(provider.request_negotiation(_negotiation_request("n1"), consumer=ALICE))
+        records = list(state._core._negotiations.values())
+        pid = records[0].provider_pid if records else "missing"
+        verification = _message("ContractAgreementVerificationMessage", providerPid=pid, consumerPid="n1")
+        await step(provider.verify_agreement(pid, verification, consumer=ALICE))
+        record = state._core._negotiations.get(pid)
+        agreement = "missing" if record is None or record.agreement is None else record.agreement.id
+        await step(provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE))
+        await step(provider.request_transfer(_transfer_request(agreement, "t1"), consumer=ALICE))
+        failing = _message("ContractRequestMessage", consumerPid="f1", callbackAddress=FAILING, offer=OFFER)
+        await step(provider.request_negotiation(failing, consumer=ALICE))
+        await step(
+            provider.request_transfer(
+                {**_transfer_request(agreement, "t2"), "callbackAddress": FAILING}, consumer=ALICE
+            )
+        )
+        # A send finding no capacity releases its reservation and is queued again.
+        tarpit.capacity_errors = 1
+        await step(provider.request_negotiation(_negotiation_request("n2"), consumer=ALICE))
+        tarpit.capacity_errors = 1
+        await step(provider.request_transfer(_transfer_request(agreement, "t3"), consumer=ALICE))
+        await step(_negotiation(provider, BOB, "e1", expires=EXPIRY))
+        clock.now = EXPIRY
+        if call == "reserve_expired":
+            # The run ends holding nothing: what it reserved unseen is an unheld obligation, left for recovery.
+            with pytest.raises(asyncio.CancelledError):
+                await provider.terminate_expired()
+            await provider.drain_automatic()
+            assert (provider._held_prefixes, provider._held_tokens, provider._held_claims) == (set(), set(), set())
+            reserved = [record for record in state._core._negotiations.values() if record.pending_transition]
+            expected = [(BOB, f"{provider._worker}:")] if happened else []
+            assert [(record.consumer, str(record.pending_transition)[:17]) for record in reserved] == expected
+        else:
+            await step(provider.terminate_expired())
+        _assert_scheduler_idle(_scheduler(provider))
 
     asyncio.run(exercise())

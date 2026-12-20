@@ -211,6 +211,8 @@ class NegotiationRecord:
     :param delivery: Local delivery health for the latest callback.
     :param terminal_at: Time, by the provider's clock, at which the negotiation
         became ``FINALIZED`` or ``TERMINATED``; ``None`` while it is not terminal.
+    :param claim: Claim token of the provider worker that owes the
+        negotiation's next automatic step, if one does; never set while terminal.
     """
 
     provider_pid: str
@@ -224,6 +226,7 @@ class NegotiationRecord:
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
     terminal_at: datetime | None = None
+    claim: str | None = None
 
     def __reduce__(self) -> tuple[object, ...]:
         """Pickle with the policy thawed; unpickling freezes it again."""
@@ -254,6 +257,8 @@ class TransferRecord:
     :param delivery: Local delivery health for the latest callback.
     :param terminal_at: Time, by the provider's clock, at which the transfer
         became ``COMPLETED`` or ``TERMINATED``; ``None`` while it is not terminal.
+    :param claim: Claim token of the provider worker that owes the
+        transfer's next automatic step, if one does; never set while terminal.
     """
 
     provider_pid: str
@@ -270,6 +275,7 @@ class TransferRecord:
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
     terminal_at: datetime | None = None
+    claim: str | None = None
 
 
 class DspProtocolError(Exception):

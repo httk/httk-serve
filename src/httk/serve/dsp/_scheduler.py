@@ -67,9 +67,10 @@ class Delivery:
         capacity and handles every other outcome itself.
     :param exhausted: Coroutine run with the last :class:`DeferredDelivery`
         once the delivery was deferred :data:`MAX_DEFERRALS` times.
-    :param cancelled: Coroutine run when the delivery is dropped at shutdown
-        before it started, for a delivery that holds a reservation while it
-        waits; ``None`` when it holds none.
+    :param cancelled: Coroutine run when the delivery leaves without running
+        (see :meth:`CallbackScheduler.settle_unstarted`), for a delivery that
+        holds a reservation or a claim while it waits; ``None`` when it holds
+        neither.
     :param background: Whether it is a termination the provider makes on its
         own rather than a callback a consumer's request caused.
     """
@@ -140,6 +141,7 @@ class CallbackScheduler:
         self._running_hosts: dict[str, int] = {}
         self._running_background = 0
         self._processes: dict[tuple[ProcessKind, str], int] = {}
+        self._settling: dict[asyncio.Task[None], Delivery] = {}
 
     @property
     def total(self) -> int:
@@ -167,15 +169,6 @@ class CallbackScheduler:
     def processes(self) -> frozenset[tuple[ProcessKind, str]]:
         """Return the processes with a queued or running delivery."""
         return frozenset(self._processes)
-
-    def busy(self, kind: ProcessKind, provider_pid: str) -> bool:
-        """Return whether a process has a delivery held, queued or running.
-
-        :param kind: Process kind.
-        :param provider_pid: Provider process identifier.
-        :return: Whether a delivery of the process is held by :meth:`hold_process`, queued or running.
-        """
-        return (kind, provider_pid) in self._processes
 
     def hold_process(self, process: tuple[ProcessKind, str]) -> None:
         """Mark a process busy for a delivery admitted but not yet submitted.
@@ -329,30 +322,75 @@ class CallbackScheduler:
             del self._running_hosts[delivery.host]
         if delivery.background:
             self._running_background -= 1
-        again = not task.cancelled() and task.exception() is None and task.result()
+        if task.cancelled():
+            again = False
+            if not delivery.started:
+                # Cancelled before its first step: it never ran its delivery.
+                self.settle_unstarted(delivery)
+        elif (error := task.exception()) is not None:
+            again = False
+            _LOGGER.error("a DSP callback delivery failed unexpectedly", exc_info=error)
+        else:
+            again = task.result()
         if again:
             self._append(delivery)
         else:
             self._settled(delivery)
         self._pump()
 
+    def settle_unstarted(self, delivery: Delivery) -> None:
+        """Start settling what a delivery that leaves without running holds, in a task of this loop.
+
+        The ``cancelled`` coroutine starts at once, in a task of its own, so
+        that no cancellation of whoever drops the delivery can lose it;
+        :meth:`wait_settled` waits for it. A delivery holding nothing, or one
+        whose loop is closed, is left as it is: what it holds is left for
+        recovery.
+
+        :param delivery: Delivery dropped from a queue, cancelled before its
+            first step, or given back before it was submitted.
+        """
+        if delivery.cancelled is None or self.loop.is_closed():
+            return
+        task = self.loop.create_task(self._settle(delivery.cancelled))
+        self._settling[task] = delivery
+        task.add_done_callback(self._forget_settlement)
+
+    @staticmethod
+    async def _settle(cancelled: Callable[[], Awaitable[None]]) -> None:
+        """Run one settlement of a delivery that never ran, logging its failure."""
+        try:
+            await cancelled()
+        except Exception:
+            _LOGGER.exception("settling a cancelled DSP callback failed")
+
+    def _forget_settlement(self, task: asyncio.Task[None]) -> None:
+        """Forget a finished settlement task."""
+        del self._settling[task]
+
+    async def wait_settled(self) -> None:
+        """Wait until every settlement started by :meth:`settle_unstarted` has finished, without cancelling any."""
+        while self._settling:
+            await asyncio.wait(tuple(self._settling))
+
     async def drain(self) -> None:
-        """Wait until no delivery is queued or running."""
+        """Wait until no delivery is queued, running or being settled."""
         while self._running or self._queues:
             if self._running:
                 await asyncio.gather(*tuple(self._running), return_exceptions=True)
             else:
                 self._pump()
             await asyncio.sleep(0)
+        await self.wait_settled()
 
-    async def _drop(self, selected: Callable[[Delivery], bool]) -> tuple[list[Delivery], int]:
+    async def _drop(self, selected: Callable[[Delivery], bool]) -> int:
         """Remove the selected queued deliveries, cancel the selected running ones, and wait for them.
 
         Repeats until none is left, since a delivery deferred meanwhile is
-        queued again. Returns every selected delivery that never started, and
-        how many queued deliveries were removed and running ones cancelled.
+        queued again. Each delivery that leaves without running starts its
+        settlement at once (:meth:`settle_unstarted`). Returns how many queued
+        deliveries were removed and running ones cancelled.
         """
-        unstarted: list[Delivery] = []
         dropped = 0
         while True:
             for party in tuple(self._queues):
@@ -360,8 +398,8 @@ class CallbackScheduler:
                 kept = deque(delivery for delivery in queue if not selected(delivery))
                 for delivery in queue:
                     if selected(delivery):
-                        unstarted.append(delivery)
                         self._settled(delivery)
+                        self.settle_unstarted(delivery)
                         dropped += 1
                 if kept:
                     self._queues[party] = kept
@@ -374,32 +412,30 @@ class CallbackScheduler:
             for task, _delivery in running:
                 task.cancel()
             await asyncio.gather(*(task for task, _delivery in running), return_exceptions=True)
-            # A task cancelled before its first step never ran its delivery. One that
-            # finished deferred meanwhile is queued again and found by the next pass.
-            unstarted.extend(delivery for task, delivery in running if task.cancelled() and not delivery.started)
+            # One that finished deferred meanwhile is queued again and found by the next pass.
             await asyncio.sleep(0)
         self._pump()
-        return unstarted, dropped
+        return dropped
+
+    async def _drop_and_settle(self, selected: Callable[[Delivery], bool]) -> int:
+        """Drop the selected deliveries as :meth:`_drop` does, then wait until every settlement has finished.
+
+        A delivery that never started settles through its ``cancelled``
+        coroutine; a running delivery settles its own when it is cancelled.
+        Returns how many deliveries were dropped or cancelled.
+        """
+        dropped = await self._drop(selected)
+        await self.wait_settled()
+        return dropped
 
     async def cancel(self) -> None:
-        """Drop every queued delivery and cancel every running one, settling reservations held while waiting.
-
-        A delivery that never started and holds a reservation gets its
-        ``cancelled`` coroutine; a running delivery settles its own
-        reservation when it is cancelled.
-        """
-        unstarted, _dropped = await self._drop(lambda _delivery: True)
-        for delivery in unstarted:
-            if delivery.cancelled is not None:
-                try:
-                    await asyncio.shield(delivery.cancelled())
-                except Exception:
-                    _LOGGER.exception("settling a cancelled DSP callback failed")
+        """Drop every queued delivery and cancel every running one, settling what each holds."""
+        await self._drop_and_settle(lambda _delivery: True)
 
     async def abandon(self, processes: Collection[tuple[ProcessKind, str]]) -> int:
-        """Drop the queued and cancel the running deliveries of the given processes, settling nothing.
+        """Drop the queued and cancel the running deliveries of the given processes, settling what each holds.
 
-        For processes about to be evicted: their reservations disappear with them.
+        For processes about to be evicted, which keep no reservation or claim.
         A delivery still held for its response (:meth:`hold_process`) is
         neither queued nor running, so it is not touched.
 
@@ -407,8 +443,7 @@ class CallbackScheduler:
         :return: Number of queued deliveries dropped and running ones cancelled;
             ``0`` when nothing was awaited.
         """
-        _unstarted, dropped = await self._drop(lambda delivery: delivery.process in processes)
-        return dropped
+        return await self._drop_and_settle(lambda delivery: delivery.process in processes)
 
 
 __all__ = ["MAX_DEFERRALS", "CallbackScheduler", "DeferredDelivery", "Delivery", "running_delivery"]
