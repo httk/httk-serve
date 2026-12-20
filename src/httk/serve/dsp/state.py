@@ -1,6 +1,8 @@
 """State handlers holding DSP negotiations and transfers, and the in-memory implementation."""
 
 import hmac
+import os
+import select
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -61,6 +63,30 @@ def assert_transition(
         raise TransitionRejected(f"transition is invalid from state {record.state}")
 
 
+_RELEASED_PURPOSES = frozenset({"repeat-start", "expiry"})
+"""Purposes of the orphaned reservations recovery releases; it fails every other one, keeping the state."""
+
+_LOST_DETAIL = "the worker delivering the callback was lost"
+
+
+def _worker_of(token: str) -> str:
+    """Return the worker a claim or reservation token names: its text before the first ``:``."""
+    return token.partition(":")[0]
+
+
+def _action_of(token: str) -> str:
+    """Return the action or purpose a claim or reservation token names: its text after the last ``:``."""
+    return token.rpartition(":")[2]
+
+
+def _counter_of(token: str) -> int | None:
+    """Return the counter of a ``worker:counter:...`` token, or ``None`` when it has none."""
+    parts = token.split(":", 2)
+    if len(parts) < 3 or not (parts[1].isascii() and parts[1].isdigit()):
+        return None
+    return int(parts[1])
+
+
 def _claim_after(state: str, terminal: frozenset[str], claim: str | None) -> str | None:
     """Return ``claim``, or ``None`` for a process in a terminal state, which never holds a claim."""
     return None if state in terminal else claim
@@ -95,6 +121,72 @@ class _MemoryStateCore:
         self._agreements: dict[tuple[str, str], str] = {}
         self._data_credentials: dict[str, str] = {}
         self._records_by_party: dict[str, int] = {}
+        # Registered worker lifetimes: their process id, and a pidfd of that process where one is open.
+        self._workers: dict[str, tuple[int, int | None]] = {}
+
+    def _alive(self, worker: str) -> bool:
+        """Return whether ``worker`` is registered and its process has not exited, under the lock.
+
+        With a pidfd the answer is exact, zombies and pid reuse included;
+        without one, ``os.kill(pid, 0)`` answers, which takes a zombie for
+        alive and a reused pid for the old process. A worker found dead is
+        forgotten at once, so that a reused pid never brings it back.
+        """
+        entry = self._workers.get(worker)
+        if entry is None:
+            return False
+        pid, pidfd = entry
+        if pidfd is not None:
+            poller = select.poll()
+            poller.register(pidfd, select.POLLIN)
+            alive = not poller.poll(0)
+        else:
+            alive = _process_exists(pid)
+        if not alive:
+            self._forget(worker)
+        return alive
+
+    def _require_live(self, token: str) -> None:
+        """Refuse an operation creating ownership for the worker ``token`` names unless it is alive, under the lock."""
+        if not self._alive(_worker_of(token)):
+            raise ValueError("worker is not registered")
+
+    def _forget(self, worker: str) -> None:
+        """Forget a worker lifetime, closing its pidfd, under the lock."""
+        entry = self._workers.pop(worker, None)
+        if entry is not None and entry[1] is not None:
+            os.close(entry[1])
+
+    def register(self, worker: str, pid: int) -> None:
+        """Register a worker lifetime running in process ``pid``."""
+        if not isinstance(worker, str) or not worker or ":" in worker:
+            raise ValueError("worker must be a non-empty string without ':'")
+        if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid < 2**31:
+            raise ValueError("pid must be a positive process id")
+        with self._lock:
+            entry = self._workers.get(worker) if self._alive(worker) else None
+            if entry is not None:
+                if entry[0] != pid:
+                    raise ValueError("worker is registered for another process")
+                return
+            pidfd: int | None = None
+            # A worker of this very process is alive while the process runs: only retirement ends it.
+            pidfd_open = getattr(os, "pidfd_open", None) if pid != os.getpid() else None
+            if pidfd_open is not None:
+                try:
+                    pidfd = pidfd_open(pid)
+                except ProcessLookupError as error:
+                    raise ValueError("the worker's process has exited") from error
+                except OSError:
+                    pidfd = None  # no pidfd here after all: os.kill answers instead
+            if pidfd is None and not _process_exists(pid):
+                raise ValueError("the worker's process has exited")
+            self._workers[worker] = (pid, pidfd)
+
+    def retire(self, worker: str) -> None:
+        """End a worker lifetime."""
+        with self._lock:
+            self._forget(worker)
 
     def _check_room(self, consumer: str, processes_per_party: int | None, processes: int | None) -> None:
         """Raise :class:`ProcessLimitReached` unless one more record of ``consumer`` fits, under the lock."""
@@ -121,6 +213,8 @@ class _MemoryStateCore:
     ) -> NegotiationRecord:
         """Store a new negotiation process."""
         with self._lock:
+            if claim is not None:
+                self._require_live(claim)
             if record.provider_pid in self._negotiations:
                 raise ValueError("negotiation providerPid already exists")
             self._check_room(record.consumer, processes_per_party, processes)
@@ -140,6 +234,8 @@ class _MemoryStateCore:
     ) -> tuple[TransferRecord, bool]:
         """Recover a party's transfer for the candidate's consumer process ID, or store the candidate."""
         with self._lock:
+            if claim is not None:
+                self._require_live(claim)
             key = (record.consumer, record.consumer_pid)
             existing = self._transfers_by_consumer.get(key)
             if existing is not None:
@@ -194,6 +290,7 @@ class _MemoryStateCore:
     ) -> tuple[tuple[tuple[NegotiationRecord, str], ...], tuple[tuple[TransferRecord, str], ...]]:
         """Reserve the termination of expired consumers' open processes, within the given limits."""
         with self._lock:
+            self._require_live(token_prefix)
             taken: dict[str, int] = {}
             count = 0
 
@@ -212,14 +309,14 @@ class _MemoryStateCore:
                 if count >= limit:
                     break
                 if admitted(transfer, _TRANSFER_TERMINAL):
-                    token = f"{token_prefix}{count}"
+                    token = f"{token_prefix}{count}:expiry"
                     self._transfers[pid] = replace(transfer, pending_transition=token)
                     transfers.append((transfer, token))
             for pid, record in self._negotiations.items():
                 if count >= limit:
                     break
                 if admitted(record, _NEGOTIATION_TERMINAL):
-                    token = f"{token_prefix}{count}"
+                    token = f"{token_prefix}{count}:expiry"
                     self._negotiations[pid] = replace(record, pending_transition=token)
                     negotiations.append((record, token))
             return tuple(negotiations), tuple(transfers)
@@ -338,6 +435,7 @@ class _MemoryStateCore:
     ) -> tuple[NegotiationRecord, str]:
         """Reserve an outbound negotiation transition under the caller's token."""
         with self._lock:
+            self._require_live(token)
             record = self._negotiations[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=transition == "termination")
             _check_claim(record, claim)
@@ -356,6 +454,7 @@ class _MemoryStateCore:
     ) -> tuple[TransferRecord, str]:
         """Reserve an outbound transfer transition under the caller's token."""
         with self._lock:
+            self._require_live(token)
             record = self._transfers[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=transition == "termination")
             _check_claim(record, claim)
@@ -538,6 +637,8 @@ class _MemoryStateCore:
     ) -> NegotiationRecord:
         """Commit an inbound negotiation transition atomically."""
         with self._lock:
+            if claim is not None:
+                self._require_live(claim)
             record = self._negotiations[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=state == "TERMINATED")
             updated = replace(
@@ -561,6 +662,8 @@ class _MemoryStateCore:
     ) -> TransferRecord:
         """Commit an inbound transfer transition atomically."""
         with self._lock:
+            if claim is not None:
+                self._require_live(claim)
             record = self._transfers[provider_pid]
             assert_transition(record, expected_states, allow_out_of_sync=state == "TERMINATED")
             updated = replace(
@@ -576,6 +679,8 @@ class _MemoryStateCore:
     def claim_transfer_replay(self, provider_pid: str, *, start_claim: str, repeat_claim: str) -> str | None:
         """Claim the start a repeated transfer request is owed, if it is owed one."""
         with self._lock:
+            self._require_live(start_claim)
+            self._require_live(repeat_claim)
             record = self._transfers.get(provider_pid)
             if (
                 record is None
@@ -603,6 +708,91 @@ class _MemoryStateCore:
                 return False
             self._transfers[provider_pid] = replace(transfer, claim=None)
             return True
+
+    def recover(
+        self,
+        worker: str,
+        *,
+        held_tokens: frozenset[str],
+        held_claims: frozenset[str],
+        claim_prefix: str,
+        limit: int,
+        per_party_limit: int,
+        pending: Mapping[str, int],
+    ) -> tuple[NegotiationRecord | TransferRecord, ...]:
+        """Settle the orphaned reservations and claims, handing the automatic steps still owed to ``worker``."""
+        with self._lock:
+            self._require_live(worker)
+            bound = _counter_of(claim_prefix)
+            if _worker_of(claim_prefix) != worker or bound is None:
+                raise ValueError("claim_prefix must start with the recovering worker and a counter")
+            alive: dict[str, bool] = {}
+
+            def orphaned(token: str, held: frozenset[str]) -> bool:
+                owner = _worker_of(token)
+                if owner == worker:
+                    # Its own tokens minted after the held sets were read are not known to them.
+                    counter = _counter_of(token)
+                    return token not in held and (counter is None or counter < bound)
+                if owner not in alive:
+                    alive[owner] = self._alive(owner)
+                return not alive[owner]
+
+            taken: dict[str, int] = {}
+            recovered: list[NegotiationRecord | TransferRecord] = []
+
+            def recover_one[R: (NegotiationRecord, TransferRecord)](record: R, terminal: frozenset[str]) -> R:
+                token, claim = record.pending_transition, record.claim
+                reserved = token is not None and orphaned(token, held_tokens)
+                claimed = claim is not None and orphaned(claim, held_claims)
+                if not reserved and (not claimed or token is not None):
+                    return record  # nothing orphaned, or a live reservation to settle first
+                purpose = _action_of(token) if token is not None and reserved else None
+                action: str | None = None  # by default a reservation's own claim ends with it
+                if purpose is not None and purpose not in _RELEASED_PURPOSES and purpose != "termination":
+                    action = "termination"
+                elif claim is not None and claimed and _action_of(claim) != purpose:
+                    action = _action_of(claim)
+                if record.state in terminal:
+                    action = None
+                party = record.consumer
+                if action is not None and (
+                    len(recovered) >= limit or pending.get(party, 0) + taken.get(party, 0) >= per_party_limit
+                ):
+                    return record  # left for a later call
+                if token is not None and reserved:
+                    if isinstance(record, TransferRecord):
+                        record = self._settle_credential(record, token, acknowledged=False)
+                    record = replace(record, pending_transition=None)
+                    if purpose not in _RELEASED_PURPOSES:
+                        lost = DeliveryStatus(last_error=_LOST_DETAIL, retry_count=0, out_of_sync=True)
+                        record = replace(record, delivery=lost)
+                if action is not None:
+                    record = replace(record, claim=f"{claim_prefix}{len(recovered) + 1}:{action}")
+                    recovered.append(record)
+                    taken[party] = taken.get(party, 0) + 1
+                elif claimed:
+                    record = replace(record, claim=None)
+                return record
+
+            for pid, transfer in self._transfers.items():
+                self._transfers[pid] = recover_one(transfer, _TRANSFER_TERMINAL)
+            for pid, negotiation in self._negotiations.items():
+                self._negotiations[pid] = recover_one(negotiation, _NEGOTIATION_TERMINAL)
+            for name in list(self._workers):
+                self._alive(name)  # forgets the dead
+            return tuple(recovered)
+
+
+def _process_exists(pid: int) -> bool:
+    """Return whether a process ``pid`` exists, by ``os.kill(pid, 0)``: a zombie exists, and so does a reused pid."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 def _due(record: NegotiationRecord | TransferRecord, terminal: frozenset[str], now: datetime) -> bool:
@@ -645,6 +835,18 @@ class DspStateHandler(ABC):
     caller passes, by default keeping it; :meth:`disown` clears it
     conditionally.
 
+    Every token names the provider worker lifetime that minted it, by its
+    text before the first ``:``, and its action or purpose, by its text after
+    the last ``:``. A worker registers (:meth:`register`) before it creates
+    any ownership, and an operation that would create a reservation or a
+    claim for a worker that is not alive (never registered, retired, or whose
+    process has exited) raises :class:`ValueError` and changes nothing.
+    Settling what exists stays open to anyone: a failure or release passing
+    a ``claim``, like a record already carrying a claim or reservation, may
+    leave a process holding the claim of a dead worker, which recovery then
+    treats as orphaned. What dead workers leave behind, any live worker
+    settles through :meth:`recover`.
+
     A process entering a terminal state (``FINALIZED`` or ``TERMINATED`` for a
     negotiation, ``COMPLETED`` or ``TERMINATED`` for a transfer) records the
     ``now`` its settlement is given as its ``terminal_at``. Records stay until
@@ -670,7 +872,8 @@ class DspStateHandler(ABC):
         :param claim: Claim token of the caller's automatic step that is to
             follow, set as the process's claim only if it holds none.
         :return: Stored immutable snapshot.
-        :raises ValueError: If its provider process identifier already exists.
+        :raises ValueError: If its provider process identifier already exists,
+            or ``claim`` names a worker that is not alive.
         :raises ProcessLimitReached: If the party, or the handler, already
             holds its limit of records.
         """
@@ -702,7 +905,8 @@ class DspStateHandler(ABC):
             returned unchanged.
         :return: ``(record, True)`` when stored, otherwise the existing record
             and ``False``.
-        :raises ValueError: If the candidate's provider process identifier already exists.
+        :raises ValueError: If the candidate's provider process identifier
+            already exists, or ``claim`` names a worker that is not alive.
         :raises ProcessLimitReached: If a new record is needed and the party, or
             the handler, already holds its limit of records; an existing
             record is recovered whatever the limits.
@@ -761,8 +965,8 @@ class DspStateHandler(ABC):
         call and its party's ``pending`` count plus those reserved for it by
         the call stays below ``per_party_limit``; the others are left as they
         are. Each reservation carries the token ``token_prefix`` followed by
-        its 1-based index in the call, so that the process can make no other
-        transition until the reservation settles.
+        its 1-based index in the call and ``:expiry``, so that the process can
+        make no other transition until the reservation settles.
 
         :param now: Aware current time; a consumer expiring at or before it has expired.
         :param token_prefix: Caller-minted prefix of the reservation tokens.
@@ -772,6 +976,7 @@ class DspStateHandler(ABC):
         :param pending: Count, per party, that the call's reservations add to;
             a party missing from it counts zero.
         :return: Pre-reservation snapshots and tokens of such negotiations, then of such transfers.
+        :raises ValueError: If ``token_prefix`` names a worker that is not alive.
         """
 
     @abstractmethod
@@ -861,6 +1066,7 @@ class DspStateHandler(ABC):
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending, the state
             is invalid, or the process does not hold ``claim``.
+        :raises ValueError: If ``token`` names a worker that is not alive.
         """
 
     @abstractmethod
@@ -894,6 +1100,7 @@ class DspStateHandler(ABC):
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending, the state
             is invalid, or the process does not hold ``claim``.
+        :raises ValueError: If ``token`` names a worker that is not alive.
         """
 
     @abstractmethod
@@ -1054,6 +1261,7 @@ class DspStateHandler(ABC):
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
+        :raises ValueError: If ``claim`` names a worker that is not alive.
         """
 
     @abstractmethod
@@ -1079,6 +1287,7 @@ class DspStateHandler(ABC):
         :return: Updated immutable process snapshot.
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
+        :raises ValueError: If ``claim`` names a worker that is not alive.
         """
 
     @abstractmethod
@@ -1094,6 +1303,7 @@ class DspStateHandler(ABC):
         :param repeat_claim: Claim token for a repeated start.
         :return: The claim set, or ``None`` when nothing is owed or no such
             transfer exists.
+        :raises ValueError: If a claim names a worker that is not alive.
         """
 
     @abstractmethod
@@ -1107,6 +1317,92 @@ class DspStateHandler(ABC):
         :param provider_pid: Provider process identifier.
         :param claim: Claim token to clear.
         :return: Whether the process held ``claim`` and it was cleared.
+        """
+
+    @abstractmethod
+    async def register(self, worker: str, pid: int) -> None:
+        """Register a worker lifetime, before it creates any ownership.
+
+        Registering a registered worker again with the same process changes
+        nothing. A worker is alive from its registration until it is retired
+        or its process exits. Where :func:`os.pidfd_open` is available a
+        handler watches the process through a pidfd opened here, which sees
+        an exited process (a zombie too) exactly and is immune to pid reuse;
+        elsewhere it asks ``os.kill(pid, 0)``, which takes a zombie, or a new
+        process reusing the pid, for the worker's.
+
+        :param worker: Worker identifier: the text before the first ``:`` of
+            every claim and reservation token the lifetime mints. A fresh one
+            for every lifetime.
+        :param pid: Process the worker runs in.
+        :raises ValueError: If ``worker`` is empty or contains ``:``, ``pid``
+            is not a positive 32-bit process id, the worker is registered for
+            another process, or the process has exited.
+        """
+
+    @abstractmethod
+    async def retire(self, worker: str) -> None:
+        """End a worker lifetime; its reservations and claims are orphaned from now on.
+
+        Retiring a worker that is not registered changes nothing.
+
+        :param worker: Worker identifier given to :meth:`register`.
+        """
+
+    @abstractmethod
+    async def recover(
+        self,
+        worker: str,
+        *,
+        held_tokens: frozenset[str],
+        held_claims: frozenset[str],
+        claim_prefix: str,
+        limit: int,
+        per_party_limit: int,
+        pending: Mapping[str, int],
+    ) -> tuple[NegotiationRecord | TransferRecord, ...]:
+        """Settle the orphaned reservations and claims, in one step, handing ``worker`` the automatic steps owed.
+
+        A worker is dead when it is not registered (it was retired, or never
+        registered) or its process has exited. Orphaned are the reservations
+        and claims of dead workers, and those of ``worker`` itself minted
+        before ``claim_prefix`` (by its counter) that are not in its held
+        sets, which a cancelled call left behind. A claim of a process with a
+        reservation that is not orphaned is left for a later call.
+
+        An orphaned reservation is settled by its purpose, the text after the
+        last ``:`` of its token: ``repeat-start`` and ``expiry`` are
+        released, dropping a pending data credential; ``termination`` is
+        failed, keeping the state and recording the process out of sync; any
+        other is failed the same way, and the process's claim becomes a new
+        ``termination`` claim of ``worker``, whose provider terminates it as
+        after a failed callback. An orphaned claim then left on the process
+        passes to ``worker`` as a new claim with the same action, except the
+        claim of a released or failed reservation's own action, which ends
+        with it. A process in a terminal state never gets a claim.
+
+        Each new claim is ``claim_prefix`` followed by its 1-based index in the
+        call, ``:`` and the action. A process that would get one is left as it
+        is once ``limit`` processes got one in the call, or its party's
+        ``pending`` count plus those it got in the call reaches
+        ``per_party_limit``. Dead workers are then forgotten; a handler may
+        forget one as soon as it finds it dead, since unknown and dead
+        workers are alike.
+
+        :param worker: Live worker recovering.
+        :param held_tokens: Reservation tokens ``worker`` holds.
+        :param held_claims: Claims ``worker`` holds.
+        :param claim_prefix: ``worker:counter:`` and any text, the counter
+            minted after the held sets were read.
+        :param limit: Most processes the call hands to ``worker``.
+        :param per_party_limit: Bound on one party's ``pending`` count plus
+            the processes the call hands to ``worker`` for it.
+        :param pending: Count, per party, that the call's new claims add to;
+            a party missing from it counts zero.
+        :return: Snapshots, after recovery, of the processes whose claims now
+            belong to ``worker``.
+        :raises ValueError: If ``worker`` is dead, or ``claim_prefix`` does not
+            start with ``worker`` and a counter.
         """
 
 
@@ -1345,6 +1641,36 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
     async def disown(self, kind: ProcessKind, provider_pid: str, claim: str) -> bool:
         """Clear a process's claim if it is still ``claim``."""
         return self._core.disown(kind, provider_pid, claim)
+
+    async def register(self, worker: str, pid: int) -> None:
+        """Register a worker lifetime, before it creates any ownership."""
+        self._core.register(worker, pid)
+
+    async def retire(self, worker: str) -> None:
+        """End a worker lifetime; its reservations and claims are orphaned from now on."""
+        self._core.retire(worker)
+
+    async def recover(
+        self,
+        worker: str,
+        *,
+        held_tokens: frozenset[str],
+        held_claims: frozenset[str],
+        claim_prefix: str,
+        limit: int,
+        per_party_limit: int,
+        pending: Mapping[str, int],
+    ) -> tuple[NegotiationRecord | TransferRecord, ...]:
+        """Settle the orphaned reservations and claims, in one step, handing ``worker`` the automatic steps owed."""
+        return self._core.recover(
+            worker,
+            held_tokens=held_tokens,
+            held_claims=held_claims,
+            claim_prefix=claim_prefix,
+            limit=limit,
+            per_party_limit=per_party_limit,
+            pending=pending,
+        )
 
 
 __all__ = [

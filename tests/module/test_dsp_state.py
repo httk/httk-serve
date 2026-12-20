@@ -6,7 +6,10 @@ the public :class:`~httk.serve.dsp.state.DspStateHandler` interface.
 
 import asyncio
 import inspect
+import os
 import pickle
+import subprocess
+import sys
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
@@ -40,13 +43,59 @@ BOB = "urn:example:party:bob"
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 NO_LIMITS: dict[str, int | None] = {"processes_per_party": None, "processes": None}
 
-HANDLERS: dict[str, Callable[[], DspStateHandler]] = {"single-process": SingleProcessMemoryStateHandler}
+
+class SuspendingHandler(SingleProcessMemoryStateHandler):
+    """Model a handler whose calls are remote: each suspends before its atomic step and after it.
+
+    A call cancelled before its step never happened; one cancelled after it
+    happened, and its result is lost, as with the multiprocess adapter. A call
+    named in :attr:`gates` also waits for that event before its step.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gates: dict[str, asyncio.Event] = {}
+
+
+def _suspending(name: str) -> Callable[..., Awaitable[object]]:
+    """Wrap one handler method of the single-process handler to suspend around its step."""
+    step = getattr(SingleProcessMemoryStateHandler, name)
+
+    async def call(self: SuspendingHandler, *args: object, **kwargs: object) -> object:
+        await asyncio.sleep(0)
+        gate = self.gates.get(name)
+        if gate is not None:
+            await gate.wait()
+        result = await step(self, *args, **kwargs)
+        await asyncio.sleep(0)
+        return result
+
+    return call
+
+
+for _name in DspStateHandler.__abstractmethods__:
+    setattr(SuspendingHandler, _name, _suspending(_name))
+
+HANDLERS: dict[str, Callable[[], DspStateHandler]] = {
+    "single-process": SingleProcessMemoryStateHandler,
+    "suspending": SuspendingHandler,
+}
+
+WORKERS = ("a", "b", "w")
+"""Workers the ``handler`` fixture registers, alive in this process, so that their tokens may create ownership."""
 
 
 @pytest.fixture(params=sorted(HANDLERS))
 def handler(request: pytest.FixtureRequest) -> DspStateHandler:
-    """Return a new, empty handler of each kind."""
-    return HANDLERS[request.param]()
+    """Return a new, empty handler of each kind, with the :data:`WORKERS` registered."""
+    handler = HANDLERS[request.param]()
+
+    async def register() -> None:
+        for worker in WORKERS:
+            await handler.register(worker, os.getpid())
+
+    asyncio.run(register())
+    return handler
 
 
 def negotiation() -> NegotiationRecord:
@@ -78,10 +127,10 @@ def test_reservation_commits_only_its_current_token(handler: DspStateHandler) ->
     async def exercise() -> None:
         await handler.create_negotiation(negotiation(), **NO_LIMITS)
         record, token = await handler.reserve_negotiation(
-            "provider", expected_states=frozenset({"REQUESTED"}), transition="offer", token="t1"
+            "provider", expected_states=frozenset({"REQUESTED"}), transition="offer", token="w:t1"
         )
         assert record.pending_transition is None
-        assert not await handler.commit_negotiation("provider", "other", state="OFFERED", agreement=None)
+        assert not await handler.commit_negotiation("provider", "w:other", state="OFFERED", agreement=None)
         assert (await handler.negotiation("provider")).state == "REQUESTED"
         assert await handler.commit_negotiation("provider", token, state="OFFERED", agreement=None)
         assert (await handler.negotiation("provider")).state == "OFFERED"
@@ -136,7 +185,7 @@ def test_agreements_resolve_only_for_the_party_that_negotiated_them(handler: Dsp
         record = negotiation()
         await handler.create_negotiation(record, **NO_LIMITS)
         _snapshot, token = await handler.reserve_negotiation(
-            "provider", expected_states=frozenset({"REQUESTED"}), transition="agreement", token="t2"
+            "provider", expected_states=frozenset({"REQUESTED"}), transition="agreement", token="w:t2"
         )
         agreement = AgreementRecord("urn:uuid:agreement", record.policy, "dataset", "provider", ALICE, "2026")
         assert await handler.agreement(ALICE, agreement.id) is None
@@ -184,15 +233,15 @@ def test_out_of_sync_transfer_allows_only_termination_recovery(handler: DspState
     async def exercise() -> None:
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
         _record, token = await handler.reserve_transfer(
-            "transfer", expected_states=frozenset({"REQUESTED"}), transition="start", token="t3"
+            "transfer", expected_states=frozenset({"REQUESTED"}), transition="start", token="w:t3"
         )
         assert await handler.fail_transfer("transfer", token, detail="acknowledgement lost", retries=2)
         with pytest.raises(TransitionRejected, match="out of sync"):
             await handler.reserve_transfer(
-                "transfer", expected_states=frozenset({"REQUESTED"}), transition="start", token="t4"
+                "transfer", expected_states=frozenset({"REQUESTED"}), transition="start", token="w:t4"
             )
         _record, termination = await handler.reserve_transfer(
-            "transfer", expected_states=frozenset({"REQUESTED"}), transition="termination", token="t5"
+            "transfer", expected_states=frozenset({"REQUESTED"}), transition="termination", token="w:t5"
         )
         assert await handler.commit_transfer("transfer", termination, state="TERMINATED")
         assert (await handler.transfer("transfer")).delivery.out_of_sync is False
@@ -207,7 +256,7 @@ def test_a_start_credential_is_promoted_on_commit_and_dropped_on_failure_or_rele
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
         started = frozenset({"REQUESTED", "STARTED"})
         _record, token = await handler.reserve_transfer(
-            "transfer", expected_states=started, transition="start", token="t6", data_credential_sha256="a" * 64
+            "transfer", expected_states=started, transition="start", token="w:t6", data_credential_sha256="a" * 64
         )
         assert await handler.data_credential_transfer("a" * 64) is not None
         assert (await handler.data_credential_transfer("a" * 64))[1] is True  # type: ignore[index]
@@ -220,7 +269,7 @@ def test_a_start_credential_is_promoted_on_commit_and_dropped_on_failure_or_rele
         # Failure comes last: it leaves the transfer out of sync.
         for settle in ("commit", "release", "fail"):
             _record, token = await handler.reserve_transfer(
-                "transfer", expected_states=started, transition="start", token="t7", data_credential_sha256="b" * 64
+                "transfer", expected_states=started, transition="start", token="w:t7", data_credential_sha256="b" * 64
             )
             assert await handler.data_credential_transfer("a" * 64) is not None  # the old one stays until commit
             assert await handler.data_credential_transfer("b" * 64) is not None
@@ -230,7 +279,11 @@ def test_a_start_credential_is_promoted_on_commit_and_dropped_on_failure_or_rele
                 assert (await handler.transfer("transfer")).data_credential_sha256 == "b" * 64
                 # Restore the first credential for the next round.
                 _record, token = await handler.reserve_transfer(
-                    "transfer", expected_states=started, transition="start", token="t8", data_credential_sha256="a" * 64
+                    "transfer",
+                    expected_states=started,
+                    transition="start",
+                    token="w:t8",
+                    data_credential_sha256="a" * 64,
                 )
                 assert await handler.commit_transfer("transfer", token, state="STARTED")
                 continue
@@ -257,14 +310,14 @@ def test_a_transition_without_a_credential_leaves_the_credentials_alone(handler:
             "transfer",
             expected_states=frozenset({"REQUESTED"}),
             transition="start",
-            token="t9",
+            token="w:t9",
             data_credential_sha256="a" * 64,
         )
         assert await handler.commit_transfer("transfer", token, state="STARTED")
         # Failure comes last: it leaves the transfer out of sync.
         for settle in ("commit", "release", "fail"):
             _record, token = await handler.reserve_transfer(
-                "transfer", expected_states=frozenset({"STARTED"}), transition="suspension", token="t10"
+                "transfer", expected_states=frozenset({"STARTED"}), transition="suspension", token="w:t10"
             )
             assert (await handler.transfer("transfer")).data_credential_reservation is None
             if settle == "commit":
@@ -285,13 +338,13 @@ def test_release_negotiation_ends_only_its_current_reservation(handler: DspState
     async def exercise() -> None:
         stored = await handler.create_negotiation(negotiation(), **NO_LIMITS)
         await handler.reserve_negotiation(
-            "provider", expected_states=frozenset({"REQUESTED"}), transition="offer", token="t1"
+            "provider", expected_states=frozenset({"REQUESTED"}), transition="offer", token="w:t1"
         )
-        assert not await handler.release_negotiation("provider", "other")
-        assert not await handler.release_negotiation("unknown", "t1")
-        assert await handler.release_negotiation("provider", "t1")
+        assert not await handler.release_negotiation("provider", "w:other")
+        assert not await handler.release_negotiation("unknown", "w:t1")
+        assert await handler.release_negotiation("provider", "w:t1")
         assert await handler.negotiation("provider") == stored
-        assert not await handler.release_negotiation("provider", "t1")
+        assert not await handler.release_negotiation("provider", "w:t1")
 
     asyncio.run(exercise())
 
@@ -301,11 +354,13 @@ def test_fail_negotiation_records_the_failure_and_an_optional_state(handler: Dsp
         expected = frozenset({"REQUESTED"})
         for pid in ("kept", "entered", "dated"):
             await handler.create_negotiation(replace(negotiation(), provider_pid=pid), **NO_LIMITS)
-            await handler.reserve_negotiation(pid, expected_states=expected, transition="offer", token=f"{pid}:1")
-        assert not await handler.fail_negotiation("kept", "other", detail="lost", retries=1)
-        assert await handler.fail_negotiation("kept", "kept:1", detail="lost", retries=2)
-        assert await handler.fail_negotiation("entered", "entered:1", detail="gone", retries=3, state="TERMINATED")
-        assert await handler.fail_negotiation("dated", "dated:1", detail="gone", retries=1, state="TERMINATED", now=NOW)
+            await handler.reserve_negotiation(pid, expected_states=expected, transition="offer", token=f"w:{pid}:1")
+        assert not await handler.fail_negotiation("kept", "w:other", detail="lost", retries=1)
+        assert await handler.fail_negotiation("kept", "w:kept:1", detail="lost", retries=2)
+        assert await handler.fail_negotiation("entered", "w:entered:1", detail="gone", retries=3, state="TERMINATED")
+        assert await handler.fail_negotiation(
+            "dated", "w:dated:1", detail="gone", retries=1, state="TERMINATED", now=NOW
+        )
         kept, entered, dated = [await handler.negotiation(pid) for pid in ("kept", "entered", "dated")]
         assert (kept.state, kept.pending_transition, kept.terminal_at) == ("REQUESTED", None, None)
         assert kept.delivery == DeliveryStatus(last_error="lost", retry_count=2, out_of_sync=True)
@@ -322,23 +377,23 @@ def test_settlements_record_the_terminal_time_they_are_given(handler: DspStateHa
         for pid in ("n1", "n2"):
             await handler.create_negotiation(replace(negotiation(), provider_pid=pid), **NO_LIMITS)
             await handler.reserve_negotiation(
-                pid, expected_states=frozenset({"REQUESTED"}), transition="termination", token=pid
+                pid, expected_states=frozenset({"REQUESTED"}), transition="termination", token=f"w:{pid}"
             )
-        assert await handler.commit_negotiation("n1", "n1", state="TERMINATED", agreement=None, now=NOW)
-        assert await handler.commit_negotiation("n2", "n2", state="TERMINATED", agreement=None)
+        assert await handler.commit_negotiation("n1", "w:n1", state="TERMINATED", agreement=None, now=NOW)
+        assert await handler.commit_negotiation("n2", "w:n2", state="TERMINATED", agreement=None)
         assert [(await handler.negotiation(pid)).terminal_at for pid in ("n1", "n2")] == [NOW, None]
         for pid in ("t1", "t2", "t3"):
             await handler.get_or_create_transfer_for_consumer(replace(transfer(pid), consumer_pid=pid), **NO_LIMITS)
             await handler.reserve_transfer(
-                pid, expected_states=frozenset({"REQUESTED"}), transition="termination", token=pid
+                pid, expected_states=frozenset({"REQUESTED"}), transition="termination", token=f"w:{pid}"
             )
-        assert await handler.commit_transfer("t1", "t1", state="TERMINATED", now=NOW)
-        assert await handler.fail_transfer("t2", "t2", detail="lost", retries=1, state="TERMINATED", now=later)
-        assert await handler.commit_transfer("t3", "t3", state="TERMINATED")
+        assert await handler.commit_transfer("t1", "w:t1", state="TERMINATED", now=NOW)
+        assert await handler.fail_transfer("t2", "w:t2", detail="lost", retries=1, state="TERMINATED", now=later)
+        assert await handler.commit_transfer("t3", "w:t3", state="TERMINATED")
         assert [(await handler.transfer(pid)).terminal_at for pid in ("t1", "t2", "t3")] == [NOW, later, None]
         # A process already terminal keeps its first terminal time.
-        await handler.reserve_transfer("t1", expected_states=frozenset({"TERMINATED"}), transition="x", token="t1:2")
-        assert await handler.commit_transfer("t1", "t1:2", state="TERMINATED", now=later)
+        await handler.reserve_transfer("t1", expected_states=frozenset({"TERMINATED"}), transition="x", token="w:t1:2")
+        assert await handler.commit_transfer("t1", "w:t1:2", state="TERMINATED", now=later)
         assert (await handler.transfer("t1")).terminal_at == NOW
 
     asyncio.run(exercise())
@@ -417,8 +472,8 @@ def test_operations_on_a_missing_process_raise_key_error(handler: DspStateHandle
         for call in (
             handler.negotiation("missing"),
             handler.transfer("missing"),
-            handler.reserve_negotiation("missing", expected_states=expected, transition="offer", token="t"),
-            handler.reserve_transfer("missing", expected_states=expected, transition="start", token="t"),
+            handler.reserve_negotiation("missing", expected_states=expected, transition="offer", token="w:t"),
+            handler.reserve_transfer("missing", expected_states=expected, transition="start", token="w:t"),
             handler.receive_negotiation("missing", expected_states=expected, state="TERMINATED"),
             handler.receive_transfer("missing", expected_states=expected, state="TERMINATED"),
         ):
@@ -469,33 +524,34 @@ def test_reserve_expired_keeps_within_the_total_and_per_party_limits_counting_pe
         await _store_expired(handler, 3)
         # ALICE has 2 pending of 3; BOB none. At most 4 in all: transfers first.
         negotiations, transfers = await handler.reserve_expired(
-            NOW, token_prefix="w:1:expiry:", limit=4, per_party_limit=3, pending={ALICE: 2}
+            NOW, token_prefix="w:1:", limit=4, per_party_limit=3, pending={ALICE: 2}
         )
         reserved = [record.consumer for record, _token in (*transfers, *negotiations)]
         assert Counter(reserved) == {ALICE: 1, BOB: 3}
         assert [len(transfers), len(negotiations)] == [4, 0]
         tokens = [token for _record, token in (*transfers, *negotiations)]
-        assert tokens == [f"w:1:expiry:{index}" for index in range(1, 5)]
+        assert tokens == [f"w:1:{index}:expiry" for index in range(1, 5)]
         for record, token in transfers:
             assert record.pending_transition is None  # the pre-reservation snapshot
             assert (await handler.transfer(record.provider_pid)).pending_transition == token
         # A second run reserves what is left, within its limits; the live process is never taken.
         negotiations, transfers = await handler.reserve_expired(
-            NOW, token_prefix="w:2:expiry:", limit=10, per_party_limit=3, pending={}
+            NOW, token_prefix="w:2:", limit=10, per_party_limit=3, pending={}
         )
         assert Counter(record.consumer for record, _token in (*transfers, *negotiations)) == {ALICE: 3, BOB: 3}
         assert len(transfers) == 2 and "live" not in {record.provider_pid for record, _token in negotiations}
         # One call reserving both kinds numbers its tokens on, from transfers to negotiations.
         assert [token for _record, token in (*transfers, *negotiations)] == [
-            f"w:2:expiry:{index}" for index in range(1, 7)
+            f"w:2:{index}:expiry" for index in range(1, 7)
         ]
         negotiations, transfers = await handler.reserve_expired(
-            NOW, token_prefix="w:3:expiry:", limit=10, per_party_limit=10, pending={}
+            NOW, token_prefix="w:3:", limit=10, per_party_limit=10, pending={}
         )
         assert transfers == () and [record.consumer for record, _token in negotiations] == [ALICE, ALICE]
-        assert await handler.reserve_expired(
-            NOW, token_prefix="w:4:expiry:", limit=10, per_party_limit=10, pending={}
-        ) == ((), ())
+        assert await handler.reserve_expired(NOW, token_prefix="w:4:", limit=10, per_party_limit=10, pending={}) == (
+            (),
+            (),
+        )
 
     asyncio.run(exercise())
 
@@ -503,11 +559,12 @@ def test_reserve_expired_keeps_within_the_total_and_per_party_limits_counting_pe
 def test_reserve_expired_without_room_reserves_nothing(handler: DspStateHandler) -> None:
     async def exercise() -> None:
         await _store_expired(handler, 1)
+        assert await handler.reserve_expired(NOW, token_prefix="w:4:", limit=0, per_party_limit=10, pending={}) == (
+            (),
+            (),
+        )
         assert await handler.reserve_expired(
-            NOW, token_prefix="w:4:expiry:", limit=0, per_party_limit=10, pending={}
-        ) == ((), ())
-        assert await handler.reserve_expired(
-            NOW, token_prefix="w:5:expiry:", limit=10, per_party_limit=1, pending={ALICE: 1, BOB: 1}
+            NOW, token_prefix="w:5:", limit=10, per_party_limit=1, pending={ALICE: 1, BOB: 1}
         ) == ((), ())
 
     asyncio.run(exercise())
@@ -594,7 +651,7 @@ def test_settlements_keep_set_or_clear_the_claim_as_their_caller_chooses(handler
         await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="a:1:agreement")
 
         async def claim_after(settle: Callable[[str], Awaitable[bool]]) -> str | None:
-            token = f"n{len(tokens)}"
+            token = f"w:n{len(tokens)}"
             tokens.append(token)
             await handler.reserve_negotiation(
                 "provider", expected_states=expected, transition="termination", token=token
@@ -623,26 +680,26 @@ def test_settlements_keep_set_or_clear_the_claim_as_their_caller_chooses(handler
         # A commit clears it; so does a commit of a transfer, and transfers settle like negotiations.
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS, claim="a:5:start")
         _record, token = await handler.reserve_transfer(
-            "transfer", expected_states=expected, transition="start", token="t4", claim="a:5:start"
+            "transfer", expected_states=expected, transition="start", token="w:t4", claim="a:5:start"
         )
         assert await handler.release_transfer("transfer", token)
         assert (await handler.transfer("transfer")).claim == "a:5:start"
-        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="t5")
-        assert await handler.fail_transfer("transfer", "t5", detail="x", retries=1, claim="a:6:termination")
+        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="w:t5")
+        assert await handler.fail_transfer("transfer", "w:t5", detail="x", retries=1, claim="a:6:termination")
         assert (await handler.transfer("transfer")).claim == "a:6:termination"
         await handler.reserve_transfer(
-            "transfer", expected_states=expected, transition="termination", token="t6", claim="a:6:termination"
+            "transfer", expected_states=expected, transition="termination", token="w:t6", claim="a:6:termination"
         )
-        assert await handler.commit_transfer("transfer", "t6", state="REQUESTED")
+        assert await handler.commit_transfer("transfer", "w:t6", state="REQUESTED")
         assert (await handler.transfer("transfer")).claim is None
-        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="t7")
-        assert await handler.release_transfer("transfer", "t7", claim="a:7:start")
+        await handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="w:t7")
+        assert await handler.release_transfer("transfer", "w:t7", claim="a:7:start")
         assert (await handler.transfer("transfer")).claim == "a:7:start"
         await handler.reserve_transfer(
-            "transfer", expected_states=expected, transition="start", token="t8", claim="a:7:start"
+            "transfer", expected_states=expected, transition="start", token="w:t8", claim="a:7:start"
         )
         assert await handler.fail_transfer(
-            "transfer", "t8", detail="x", retries=1, state="TERMINATED", claim="a:8:termination"
+            "transfer", "w:t8", detail="x", retries=1, state="TERMINATED", claim="a:8:termination"
         )
         assert (await handler.transfer("transfer")).claim is None
 
@@ -676,14 +733,14 @@ def test_an_automatic_reservation_is_refused_without_its_claim_and_changes_nothi
         before = (await handler.negotiation("provider"), await handler.transfer("transfer"))
         with pytest.raises(TransitionRejected, match="claim"):
             await handler.reserve_negotiation(
-                "provider", expected_states=expected, transition="agreement", token="t1", claim="b:1:agreement"
+                "provider", expected_states=expected, transition="agreement", token="w:t1", claim="b:1:agreement"
             )
         with pytest.raises(TransitionRejected, match="claim"):
             await handler.reserve_transfer(
                 "transfer",
                 expected_states=expected,
                 transition="start",
-                token="t2",
+                token="w:t2",
                 data_credential_sha256="a" * 64,
                 claim="b:2:start",
             )
@@ -692,15 +749,15 @@ def test_an_automatic_reservation_is_refused_without_its_claim_and_changes_nothi
         # A state the step does not expect is reported first, as before claims existed.
         with pytest.raises(TransitionRejected, match="invalid from state"):
             await handler.reserve_negotiation(
-                "provider", expected_states=frozenset({"VERIFIED"}), transition="x", token="t3", claim="b:3:x"
+                "provider", expected_states=frozenset({"VERIFIED"}), transition="x", token="w:t3", claim="b:3:x"
             )
         record, _token = await handler.reserve_negotiation(
-            "provider", expected_states=expected, transition="agreement", token="t4", claim="a:1:agreement"
+            "provider", expected_states=expected, transition="agreement", token="w:t4", claim="a:1:agreement"
         )
         assert record.claim == "a:1:agreement"
-        assert await handler.release_negotiation("provider", "t4")
+        assert await handler.release_negotiation("provider", "w:t4")
         # A manual operation reserves whatever claim is held.
-        await handler.reserve_negotiation("provider", expected_states=expected, transition="offer", token="t5")
+        await handler.reserve_negotiation("provider", expected_states=expected, transition="offer", token="w:t5")
 
     asyncio.run(exercise())
 
@@ -720,7 +777,7 @@ def test_a_repeated_transfer_request_claims_its_start_only_when_one_is_owed(hand
         assert await handler.claim_transfer_replay("missing", **claims) is None
         await handler.disown("transfer", "started", "a:2:repeat-start")
         _record, token = await handler.reserve_transfer(
-            "started", expected_states=frozenset({"STARTED"}), transition="suspension", token="t1"
+            "started", expected_states=frozenset({"STARTED"}), transition="suspension", token="w:t1"
         )
         assert await handler.claim_transfer_replay("started", **claims) is None  # reserved
         assert await handler.fail_transfer("started", token, detail="lost", retries=2)
@@ -754,6 +811,391 @@ def test_eviction_never_removes_a_reserved_or_claimed_process(handler: DspStateH
         assert await handler.evict_retained(NOW, **retention) == 0
         assert await handler.release_negotiation("provider", "b:4:x")
         assert await handler.evict_retained(NOW, **retention) == 1
+
+    asyncio.run(exercise())
+
+
+# Worker lifetimes: registration, liveness, and the recovery of what dead workers leave owed.
+
+
+def _exited_child() -> int:
+    """Return the process id of a child process that has exited and been reaped."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+@pytest.fixture(params=["pidfd", "kill"])
+def liveness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Watch worker processes through pidfds where the platform has them, and through ``os.kill`` without."""
+    if request.param == "kill":
+        monkeypatch.delattr(os, "pidfd_open", raising=False)
+    elif not hasattr(os, "pidfd_open"):
+        pytest.skip("no pidfd_open on this platform")
+    return str(request.param)
+
+
+def _recover(handler: DspStateHandler, worker: str = "a", **options: object) -> Awaitable[tuple[object, ...]]:
+    """Recover as ``worker`` holding nothing, without bounds unless ``options`` set them."""
+    arguments: dict[str, object] = {
+        "held_tokens": frozenset(),
+        "held_claims": frozenset(),
+        "claim_prefix": f"{worker}:100:recover:",
+        "limit": 100,
+        "per_party_limit": 100,
+        "pending": {},
+        **options,
+    }
+    return handler.recover(worker, **arguments)  # type: ignore[arg-type]
+
+
+@pytest.mark.usefixtures("liveness")
+def test_a_worker_is_alive_from_its_registration_until_retired(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        expected = frozenset({"REQUESTED"})
+        await handler.create_negotiation(negotiation(), **NO_LIMITS)
+        reserve = handler.reserve_negotiation
+        with pytest.raises(ValueError, match="not registered"):
+            await reserve("provider", expected_states=expected, transition="offer", token="x:1:offer")
+        await handler.register("x", os.getpid())
+        await handler.register("x", os.getpid())  # again, for the same process: nothing changes
+        with pytest.raises(ValueError, match="another process"):
+            await handler.register("x", os.getpid() + 1)
+        await reserve("provider", expected_states=expected, transition="offer", token="x:2:offer")
+        await handler.retire("x")
+        await handler.retire("x")  # a worker no longer registered: nothing changes
+        # Settling what the retired worker left stays open; creating ownership for it does not.
+        assert await handler.release_negotiation("provider", "x:2:offer")
+        with pytest.raises(ValueError, match="not registered"):
+            await reserve("provider", expected_states=expected, transition="offer", token="x:3:offer")
+        with pytest.raises(ValueError, match="exited"):
+            await handler.register("gone", _exited_child())
+        for worker, pid in (("", os.getpid()), ("a:b", os.getpid()), ("y", 0), ("y", -1), ("y", 2**31), ("y", True)):
+            with pytest.raises(ValueError, match="worker must|pid must"):
+                await handler.register(worker, pid)
+
+    asyncio.run(exercise())
+
+
+def test_without_a_pidfd_a_process_signalled_without_permission_is_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``os.kill(pid, 0)`` refused for permission still finds the process there."""
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    handler = SingleProcessMemoryStateHandler()
+
+    def refused(pid: int, signal: int) -> None:
+        raise PermissionError(pid, signal)
+
+    try:
+        asyncio.run(handler.register("c", child.pid))
+        monkeypatch.setattr(os, "kill", refused)
+        asyncio.run(handler.create_negotiation(negotiation(), **NO_LIMITS, claim="c:1:agreement"))
+        assert set(handler._core._workers) == {"c"}
+    finally:
+        monkeypatch.undo()
+        assert child.stdin is not None
+        child.stdin.close()
+        child.wait()
+
+
+@pytest.mark.usefixtures("liveness")
+def test_a_worker_whose_process_exited_is_not_registered_again(handler: DspStateHandler) -> None:
+    """Not even for the process id it was registered with."""
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    asyncio.run(handler.register("ended", child.pid))
+    assert child.stdin is not None
+    child.stdin.close()
+    child.wait()
+    with pytest.raises(ValueError, match="exited"):
+        asyncio.run(handler.register("ended", child.pid))
+
+
+@pytest.mark.usefixtures("liveness")
+def test_a_worker_whose_process_exits_is_dead(handler: DspStateHandler) -> None:
+    """A worker of another process dies with that process: its pidfd (or ``os.kill``) says so."""
+
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+
+    async def claim_as_child() -> None:
+        await handler.register("c", child.pid)
+        await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="c:1:agreement")
+
+    try:
+        asyncio.run(claim_as_child())
+    finally:
+        assert child.stdin is not None
+        child.stdin.close()
+        child.wait()
+
+    async def exercise() -> None:
+        with pytest.raises(ValueError, match="not registered"):
+            await handler.create_negotiation(replace(negotiation(), provider_pid="other"), **NO_LIMITS, claim="c:2:x")
+        (recovered,) = await _recover(handler)
+        assert recovered.claim == "a:100:recover:1:agreement" == (await handler.negotiation("provider")).claim
+
+    asyncio.run(exercise())
+
+
+def test_every_operation_creating_ownership_refuses_a_dead_worker_and_changes_nothing(
+    handler: DspStateHandler,
+) -> None:
+    async def exercise() -> None:
+        expired = replace(negotiation(), consumer_expires_at=NOW - timedelta(seconds=1))
+        await handler.create_negotiation(expired, **NO_LIMITS)
+        await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
+        await handler.register("x", os.getpid())
+        await handler.retire("x")
+        snapshot = (await handler.negotiation("provider"), await handler.transfer("transfer"))
+        expected = frozenset({"REQUESTED"})
+        refused: list[Awaitable[object]] = [
+            handler.create_negotiation(replace(negotiation(), provider_pid="new"), **NO_LIMITS, claim="x:1:agreement"),
+            handler.get_or_create_transfer_for_consumer(
+                replace(transfer("new"), consumer_pid="new"), **NO_LIMITS, claim="unknown:1:start"
+            ),
+            handler.receive_negotiation("provider", expected_states=expected, state="ACCEPTED", claim="x:2:agreement"),
+            handler.receive_transfer("transfer", expected_states=expected, state="STARTED", claim="x:3:start"),
+            handler.reserve_negotiation("provider", expected_states=expected, transition="offer", token="x:4:offer"),
+            handler.reserve_transfer("transfer", expected_states=expected, transition="start", token="x:5:start"),
+            handler.reserve_expired(NOW, token_prefix="x:6:", limit=10, per_party_limit=10, pending={}),
+            handler.claim_transfer_replay("transfer", start_claim="a:7:start", repeat_claim="x:8:repeat-start"),
+            handler.claim_transfer_replay("transfer", start_claim="x:9:start", repeat_claim="a:10:repeat-start"),
+            _recover(handler, "x"),
+        ]
+        for call in refused:
+            with pytest.raises(ValueError, match="not registered"):
+                await call
+        assert (await handler.negotiation("provider"), await handler.transfer("transfer")) == snapshot
+        with pytest.raises(KeyError):
+            await handler.negotiation("new")
+        with pytest.raises(ValueError, match="counter"):
+            await _recover(handler, claim_prefix="b:1:recover:")
+        with pytest.raises(ValueError, match="counter"):
+            await _recover(handler, claim_prefix="a:recover:")
+
+    asyncio.run(exercise())
+
+
+def test_recovery_takes_no_own_token_minted_at_or_after_the_claim_prefix(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        await handler.create_negotiation(negotiation(), **NO_LIMITS)
+        expected = frozenset({"REQUESTED"})
+        await handler.reserve_negotiation("provider", expected_states=expected, transition="offer", token="a:100:offer")
+        assert await _recover(handler) == ()  # the prefix's own counter, 100: minted after the held sets were read
+        assert (await handler.negotiation("provider")).pending_transition == "a:100:offer"
+
+    asyncio.run(exercise())
+
+
+def test_recovery_gives_a_terminal_process_no_claim(handler: DspStateHandler) -> None:
+    async def exercise() -> None:
+        terminated = replace(negotiation(), state="TERMINATED", terminal_at=NOW)
+        await handler.create_negotiation(terminated, **NO_LIMITS)
+        await handler.register("x", os.getpid())
+        await handler.reserve_negotiation(
+            "provider", expected_states=frozenset({"TERMINATED"}), transition="agreement", token="x:1:agreement"
+        )
+        await handler.retire("x")
+        assert await _recover(handler) == ()
+        record = await handler.negotiation("provider")
+        assert (record.state, record.pending_transition, record.claim) == ("TERMINATED", None, None)
+
+    asyncio.run(exercise())
+
+
+async def _owed_by_d(handler: DspStateHandler) -> None:
+    """Have worker ``d`` leave one process of each orphan kind, then retire it.
+
+    Every process belongs to ALICE; ``b`` stays alive.
+    """
+    requested, started = frozenset({"REQUESTED"}), frozenset({"STARTED"})
+    await handler.register("d", os.getpid())
+    claims = {
+        "agreement": "d:1:agreement",
+        "termination": "d:4:termination",
+        "live-claim": "b:1:agreement",
+        "busy": "d:8:finalized",
+        "claim-only": "d:9:agreement",
+    }
+    for pid in ("agreement", "offer", "termination", "expiry", "live-claim", "busy", "claim-only"):
+        await handler.create_negotiation(replace(negotiation(), provider_pid=pid), **NO_LIMITS, claim=claims.get(pid))
+    # An automatic agreement being delivered: its claim and its reservation.
+    await handler.reserve_negotiation(
+        "agreement", expected_states=requested, transition="agreement", token="d:2:agreement", claim="d:1:agreement"
+    )
+    # A manual offer being delivered.
+    await handler.reserve_negotiation("offer", expected_states=requested, transition="offer", token="d:3:offer")
+    # An automatic termination being delivered, under its own claim.
+    await handler.reserve_negotiation(
+        "termination",
+        expected_states=requested,
+        transition="termination",
+        token="d:5:termination",
+        claim="d:4:termination",
+    )
+    # An expiry termination being delivered.
+    await handler.reserve_negotiation(
+        "expiry", expected_states=requested, transition="termination", token="d:6:1:expiry"
+    )
+    # Another live worker's claim, and a dead manual termination.
+    await handler.reserve_negotiation(
+        "live-claim", expected_states=requested, transition="termination", token="d:7:termination"
+    )
+    # A dead claim on a process a live worker has reserved: left until that settles.
+    await handler.reserve_negotiation("busy", expected_states=requested, transition="offer", token="b:2:offer")
+    # A queued automatic step ("claim-only"): a claim only.
+    # A repeated start being delivered, with its new credential, after an acknowledged start.
+    await handler.get_or_create_transfer_for_consumer(transfer("repeat"), **NO_LIMITS)
+    await handler.reserve_transfer(
+        "repeat", expected_states=requested, transition="start", token="d:10:start", data_credential_sha256="a" * 64
+    )
+    await handler.commit_transfer("repeat", "d:10:start", state="STARTED")
+    assert await handler.claim_transfer_replay("repeat", start_claim="d:11:start", repeat_claim="d:12:repeat-start")
+    await handler.reserve_transfer(
+        "repeat",
+        expected_states=started,
+        transition="repeat-start",
+        token="d:13:repeat-start",
+        data_credential_sha256="b" * 64,
+        claim="d:12:repeat-start",
+    )
+    # A start being delivered, with its credential.
+    await handler.get_or_create_transfer_for_consumer(
+        replace(transfer("start"), consumer_pid="start"), **NO_LIMITS, claim="d:14:start"
+    )
+    await handler.reserve_transfer(
+        "start",
+        expected_states=requested,
+        transition="start",
+        token="d:15:start",
+        data_credential_sha256="c" * 64,
+        claim="d:14:start",
+    )
+    await handler.retire("d")
+
+
+def test_recovery_settles_each_orphaned_reservation_by_its_purpose_and_hands_over_the_steps_owed(
+    handler: DspStateHandler,
+) -> None:
+    async def exercise() -> None:
+        await _owed_by_d(handler)
+        recovered = await _recover(handler)
+        assert {(record.provider_pid, record.claim) for record in recovered} == {
+            ("start", "a:100:recover:1:termination"),
+            ("agreement", "a:100:recover:2:termination"),
+            ("offer", "a:100:recover:3:termination"),
+            ("claim-only", "a:100:recover:4:agreement"),
+        }
+        for record in recovered:
+            stored = await (handler.transfer if isinstance(record, TransferRecord) else handler.negotiation)(
+                record.provider_pid
+            )
+            assert stored == record
+        lost = DeliveryStatus(last_error="the worker delivering the callback was lost", retry_count=0, out_of_sync=True)
+
+        async def outcome(pid: str) -> tuple[object, ...]:
+            record = await handler.negotiation(pid)
+            return (record.state, record.pending_transition, record.claim, record.delivery)
+
+        # Any other purpose fails out of sync, and its process is owed a termination.
+        assert await outcome("agreement") == ("REQUESTED", None, "a:100:recover:2:termination", lost)
+        assert await outcome("offer") == ("REQUESTED", None, "a:100:recover:3:termination", lost)
+        # A termination fails out of sync, keeping its state; its own claim ends with it.
+        assert await outcome("termination") == ("REQUESTED", None, None, lost)
+        # An expiry termination is released, so that the next expiry run reserves it properly.
+        assert await outcome("expiry") == ("REQUESTED", None, None, DeliveryStatus())
+        # A live worker's claim is kept; a reservation of a live worker keeps a dead claim waiting.
+        assert await outcome("live-claim") == ("REQUESTED", None, "b:1:agreement", lost)
+        assert await outcome("busy") == ("REQUESTED", "b:2:offer", "d:8:finalized", DeliveryStatus())
+        # A claim alone passes on with its action.
+        assert await outcome("claim-only") == ("REQUESTED", None, "a:100:recover:4:agreement", DeliveryStatus())
+        # A repeated start is released: only its new credential is dropped, and its claim ends with it.
+        repeat = await handler.transfer("repeat")
+        assert (repeat.state, repeat.pending_transition, repeat.claim, repeat.delivery) == (
+            "STARTED",
+            None,
+            None,
+            DeliveryStatus(),
+        )
+        assert await handler.data_credential_transfer("a" * 64) == (repeat, False)
+        assert await handler.data_credential_transfer("b" * 64) is None
+        # A start fails out of sync, dropping its credential, and is owed a termination.
+        start = await handler.transfer("start")
+        assert (start.state, start.pending_transition, start.delivery) == ("REQUESTED", None, lost)
+        assert await handler.data_credential_transfer("c" * 64) is None
+        # Once the live reservation settles, the dead claim it waited for passes on too.
+        assert await handler.release_negotiation("busy", "b:2:offer")
+        held = frozenset(str(record.claim) for record in recovered)
+        (busy,) = await _recover(handler, claim_prefix="a:101:recover:", held_claims=held)
+        assert (busy.provider_pid, busy.claim) == ("busy", "a:101:recover:1:finalized")
+        assert (
+            await _recover(handler, claim_prefix="a:102:recover:", held_claims=held | {"a:101:recover:1:finalized"})
+            == ()
+        )
+
+    asyncio.run(exercise())
+
+
+def test_recovery_takes_this_workers_own_obligations_only_when_it_no_longer_holds_them(
+    handler: DspStateHandler,
+) -> None:
+    async def exercise() -> None:
+        requested = frozenset({"REQUESTED"})
+        for pid in ("held", "unheld", "claimed", "late"):
+            await handler.create_negotiation(replace(negotiation(), provider_pid=pid), **NO_LIMITS)
+        await handler.reserve_negotiation("held", expected_states=requested, transition="offer", token="a:1:offer")
+        await handler.reserve_negotiation("unheld", expected_states=requested, transition="offer", token="a:2:offer")
+        await handler.receive_negotiation(
+            "claimed", expected_states=requested, state="REQUESTED", claim="a:3:agreement"
+        )
+        # Minted after the held sets were read, as the prefix's counter tells.
+        await handler.receive_negotiation("late", expected_states=requested, state="REQUESTED", claim="a:200:agreement")
+        recovered = await _recover(handler, held_tokens=frozenset({"a:1:offer"}), held_claims=frozenset({"a:9:x"}))
+        assert sorted((record.provider_pid, record.claim) for record in recovered) == [
+            ("claimed", "a:100:recover:2:agreement"),
+            ("unheld", "a:100:recover:1:termination"),
+        ]
+        assert (await handler.negotiation("held")).pending_transition == "a:1:offer"
+        assert (await handler.negotiation("late")).claim == "a:200:agreement"
+        # Another worker's own obligations are not this worker's to recover while it lives.
+        assert await _recover(handler, "b") == ()
+
+    asyncio.run(exercise())
+
+
+def test_recovery_hands_over_steps_within_its_limits_and_settles_the_rest_regardless(
+    handler: DspStateHandler,
+) -> None:
+    async def exercise() -> None:
+        requested = frozenset({"REQUESTED"})
+        await handler.register("d", os.getpid())
+        for index, consumer in enumerate((ALICE, ALICE, ALICE, BOB, BOB)):
+            pid = f"claimed{index}"
+            await handler.create_negotiation(
+                replace(negotiation(), provider_pid=pid, consumer=consumer), **NO_LIMITS, claim=f"d:{index}:agreement"
+            )
+        await handler.create_negotiation(replace(negotiation(), provider_pid="expiry"), **NO_LIMITS)
+        await handler.reserve_negotiation("expiry", expected_states=requested, transition="x", token="d:9:1:expiry")
+        await handler.retire("d")
+        # No room: only what needs no delivery is settled.
+        assert await _recover(handler, limit=0) == ()
+        assert (await handler.negotiation("expiry")).pending_transition is None
+        # ALICE has one pending of two; at most three in all.
+        recovered = await _recover(handler, limit=3, per_party_limit=2, pending={ALICE: 1})
+        assert [(record.consumer, record.claim) for record in recovered] == [
+            (ALICE, "a:100:recover:1:agreement"),
+            (BOB, "a:100:recover:2:agreement"),
+            (BOB, "a:100:recover:3:agreement"),
+        ]
+        held = {str(record.claim) for record in recovered}
+        recovered = await _recover(
+            handler, claim_prefix="a:101:recover:", held_claims=frozenset(held), per_party_limit=1
+        )
+        assert [(record.provider_pid, record.claim) for record in recovered] == [
+            ("claimed1", "a:101:recover:1:agreement")
+        ]
+        held.add("a:101:recover:1:agreement")
+        (last,) = await _recover(handler, claim_prefix="a:102:recover:", held_claims=frozenset(held))
+        assert last.provider_pid == "claimed2"
 
     asyncio.run(exercise())
 
@@ -802,8 +1244,7 @@ def assert_claims_held(
                 assert record.claim in provider._held_claims, record
             token = record.pending_transition
             if token is not None and token.startswith(worker):
-                held = token in provider._held_tokens or any(token.startswith(p) for p in provider._held_prefixes)
-                assert held, record
+                assert token in provider._held_tokens, record
         if quiescent:
             scheduler = provider._callback_scheduler
             deliveries = (
@@ -822,9 +1263,9 @@ def assert_claims_held(
             }
             assert provider._held_claims <= owned, provider._held_claims - owned
             for token in provider._held_tokens:
-                assert token in owned or any(token.startswith(p) for p in provider._held_prefixes), token
+                assert token in owned, token
         if settled:
-            assert (provider._held_claims, provider._held_tokens, provider._held_prefixes) == (set(), set(), set())
+            assert (provider._held_claims, provider._held_tokens) == (set(), set())
     if settled:
         assert [record for record in records if record.claim or record.pending_transition] == []
 
@@ -979,30 +1420,84 @@ def test_single_process_credential_index_holds_only_live_digests() -> None:
 
     async def exercise() -> None:
         handler = SingleProcessMemoryStateHandler()
+        await handler.register("w", os.getpid())
         indexed = handler._core._data_credentials
         started = frozenset({"REQUESTED", "STARTED"})
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
 
         async def start(token: str, digest: str) -> None:
             await handler.reserve_transfer(
-                "transfer", expected_states=started, transition="start", token=token, data_credential_sha256=digest
+                "transfer",
+                expected_states=started,
+                transition="start",
+                token=f"w:{token}",
+                data_credential_sha256=digest,
             )
 
         await start("t1", "a" * 64)
-        assert await handler.commit_transfer("transfer", "t1", state="STARTED")
+        assert await handler.commit_transfer("transfer", "w:t1", state="STARTED")
         assert set(indexed) == {"a" * 64}
         for settle in ("commit", "release", "fail"):
             await start(f"{settle}:b", "b" * 64)
             assert set(indexed) == {"a" * 64, "b" * 64}
             if settle == "commit":
-                assert await handler.commit_transfer("transfer", "commit:b", state="STARTED")
+                assert await handler.commit_transfer("transfer", "w:commit:b", state="STARTED")
                 assert set(indexed) == {"b" * 64}
                 await start("commit:a", "a" * 64)
-                assert await handler.commit_transfer("transfer", "commit:a", state="STARTED")
+                assert await handler.commit_transfer("transfer", "w:commit:a", state="STARTED")
             elif settle == "release":
-                assert await handler.release_transfer("transfer", "release:b")
+                assert await handler.release_transfer("transfer", "w:release:b")
             else:
-                assert await handler.fail_transfer("transfer", "fail:b", detail="failed", retries=1)
+                assert await handler.fail_transfer("transfer", "w:fail:b", detail="failed", retries=1)
             assert set(indexed) == {"a" * 64}
 
     asyncio.run(exercise())
+
+
+def test_single_process_core_forgets_dead_workers_at_once(liveness: str) -> None:
+    """Recovery forgets every dead worker, closing its pidfd, even one still named by a claim or reservation.
+
+    An unknown worker is dead alike, so what it owns is recovered all the
+    same; and a pid reused by a new process can never bring it back.
+    """
+    handler = SingleProcessMemoryStateHandler()
+    workers = handler._core._workers
+    children = [
+        subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        for _child in range(3)
+    ]
+
+    async def setup() -> None:
+        await handler.register("a", os.getpid())
+        await handler.register("e", children[2].pid)  # owns nothing
+        for name, child in zip("cd", children, strict=False):
+            await handler.register(name, child.pid)
+            await handler.create_negotiation(
+                replace(negotiation(), provider_pid=name), **NO_LIMITS, claim=f"{name}:1:agreement"
+            )
+
+    try:
+        asyncio.run(setup())
+    finally:
+        for child in children:
+            assert child.stdin is not None
+            child.stdin.close()
+            child.wait()
+    assert workers["a"][1] is None  # a worker of this process needs no pidfd
+    pidfds = {name: workers[name][1] for name in "cde"}
+    assert all((pidfd is not None) is (liveness == "pidfd") for pidfd in pidfds.values())
+    asyncio.run(
+        handler.reserve_negotiation("d", expected_states=frozenset({"REQUESTED"}), transition="o", token="a:1:o")
+    )
+    # "d" still owns its claim behind a live reservation, and is forgotten all the same; so is "e".
+    (recovered,) = asyncio.run(_recover(handler, held_tokens=frozenset({"a:1:o"})))
+    assert recovered.provider_pid == "c"
+    assert set(workers) == {"a"}
+    for pidfd in pidfds.values():
+        if pidfd is not None:
+            with pytest.raises(OSError):
+                os.fstat(pidfd)  # closed when forgotten
+    asyncio.run(handler.release_negotiation("d", "a:1:o"))
+    held = frozenset({str(recovered.claim)})
+    (again,) = asyncio.run(_recover(handler, claim_prefix="a:101:recover:", held_claims=held))
+    assert (again.provider_pid, again.claim) == ("d", "a:101:recover:1:agreement")

@@ -3,6 +3,7 @@
 import asyncio
 import gc
 import logging
+import os
 import random
 import socket
 import threading
@@ -1552,6 +1553,7 @@ def test_a_data_credential_of_an_evicted_transfer_answers_the_uniform_401(tmp_pa
 def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
     async def exercise(seed: int) -> None:
         state = SingleProcessMemoryStateHandler()
+        await state.register("w", os.getpid())
         policy = freeze_json({"@id": "offer", "@type": "Offer", "target": "dataset"})
         records: list[NegotiationRecord | TransferRecord] = []
         for index in range(12):
@@ -1571,7 +1573,7 @@ def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
                     negotiation.provider_pid,
                     expected_states=frozenset({"REQUESTED"}),
                     transition="agreement",
-                    token=f"n{index}:agreement",
+                    token=f"w:n{index}:agreement",
                 )
                 agreement = AgreementRecord(
                     f"a{index}", policy, "dataset", "provider", consumer, "2026-12-10T00:00:00Z"
@@ -1590,7 +1592,7 @@ def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
                     stored.provider_pid,
                     expected_states=frozenset({"STARTED"}),
                     transition="start",
-                    token=f"t{index}:start",
+                    token=f"w:t{index}:start",
                     data_credential_sha256=f"{index:064x}",
                 )
                 if index % 3 == 0:
@@ -1599,7 +1601,7 @@ def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
                         stored.provider_pid,
                         expected_states=frozenset({"STARTED"}),
                         transition="start",
-                        token=f"t{index}:restart",
+                        token=f"w:t{index}:restart",
                         data_credential_sha256=f"{index + 100:064x}",
                     )
             records.append(transfer)
@@ -2207,6 +2209,7 @@ def test_a_scheduler_replaced_on_a_new_event_loop_starts_a_new_lifetime_holding_
     old = provider._worker
     owed = {record.claim for record in state._core._negotiations.values()} - {None}
     assert owed and owed <= provider._held_claims
+    provider._held_tokens.add(f"{old}:0:offer")  # as a reservation the ended loop still held
 
     async def second() -> None:
         await _negotiation(provider, BOB, "n2", automatic=True, tarpit=True)
@@ -2217,7 +2220,7 @@ def test_a_scheduler_replaced_on_a_new_event_loop_starts_a_new_lifetime_holding_
         assert_claims_held(state, provider, quiescent=True)
         tarpit.release_all()
         await provider.drain_automatic()
-        assert (provider._held_claims, provider._held_tokens, provider._held_prefixes) == (set(), set(), set())
+        assert (provider._held_claims, provider._held_tokens) == (set(), set())
 
     asyncio.run(second())
     # What the old lifetime owed stays claimed under its unknown worker id, for recovery.
@@ -2370,7 +2373,7 @@ def test_a_cancellation_at_any_state_call_of_the_claim_paths_leaves_nothing_clai
             with pytest.raises(asyncio.CancelledError):
                 await provider.terminate_expired()
             await provider.drain_automatic()
-            assert (provider._held_prefixes, provider._held_tokens, provider._held_claims) == (set(), set(), set())
+            assert (provider._held_tokens, provider._held_claims) == (set(), set())
             reserved = [record for record in state._core._negotiations.values() if record.pending_transition]
             expected = [(BOB, f"{provider._worker}:")] if happened else []
             assert [(record.consumer, str(record.pending_transition)[:17]) for record in reserved] == expected

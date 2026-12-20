@@ -5,9 +5,11 @@ import hashlib
 import itertools
 import json
 import logging
+import os
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
@@ -82,6 +84,8 @@ _EXPIRED_REASON = "the consumer's authorization expired"
 _PROCESSES_REASON = "too many processes are retained; retry later"
 _CALLBACKS_REASON = "too many callbacks are pending; retry later"
 _CAPACITY_REASON = "callback delivery capacity is exhausted"
+_UNAVAILABLE_REASON = "the provider is restarting its callback worker; retry the request"
+_LOST_REASON = "callback delivery was lost with the provider worker sending it"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -152,6 +156,12 @@ class _Admission:
         if self.held:
             self.held = False
             self.scheduler.withdraw(self.party)
+
+
+def _at_shutdown() -> bool:
+    """Return whether the current task runs a scheduled delivery cancelled at the shutdown of its worker."""
+    delivery = running_delivery()
+    return delivery is not None and delivery.shutdown
 
 
 def _message_object(message: object, kind: ErrorKind) -> dict[str, object]:
@@ -335,6 +345,13 @@ class DspProvider:
         :meth:`evict_records` and :meth:`terminate_expired` in
         :meth:`sweep_expired`. Each run walks every process record in one
         state step, so very short intervals cost CPU.
+    :param shutdown_drain: Longest time the shutdown of the provider's last
+        running application of :func:`~httk.serve.dsp.api.create_dsp_app`
+        waits for its queued and running automatic callbacks to be delivered,
+        about one delivery attempt cycle by default. What is not delivered in
+        time is cancelled and left owed in the state handler, where a later
+        sweep of a provider sharing the handler, or of this one when its
+        application starts again, takes it over.
     :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
         keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
     :param state: State handler holding the provider's negotiations, transfers
@@ -349,7 +366,8 @@ class DspProvider:
         lacks the authenticator interface, or a limit is not an ``int``.
     :raises ValueError: If not exactly one publication source is configured,
         ``store`` lacks the publication family, ``expiry_sweep_interval`` is
-        not positive, or ``limits`` names an unknown limit or a non-positive value.
+        not positive, ``shutdown_drain`` is negative, or ``limits`` names an
+        unknown limit or a non-positive value.
     """
 
     def __init__(
@@ -365,6 +383,7 @@ class DspProvider:
         uuid_factory: UuidFactory = uuid4,
         utc_clock: UtcClock | None = None,
         expiry_sweep_interval: timedelta = timedelta(minutes=1),
+        shutdown_drain: timedelta = timedelta(seconds=45),
         limits: DspLimits | None = None,
         state: DspStateHandler | None = None,
         allow_private_callback_addresses: bool = False,
@@ -390,6 +409,10 @@ class DspProvider:
             raise TypeError("expiry_sweep_interval must be a timedelta")
         if expiry_sweep_interval <= timedelta(0):
             raise ValueError("expiry_sweep_interval must be positive")
+        if not isinstance(shutdown_drain, timedelta):
+            raise TypeError("shutdown_drain must be a timedelta")
+        if shutdown_drain < timedelta(0):
+            raise ValueError("shutdown_drain must not be negative")
         if state is not None and not isinstance(state, DspStateHandler):
             raise TypeError("state must be a DspStateHandler")
         if catalogue_policy is not None and not isinstance(catalogue_policy, DspCataloguePolicy):
@@ -420,14 +443,14 @@ class DspProvider:
         self._limits = resolved_limits
         self._state: DspStateHandler = SingleProcessMemoryStateHandler() if state is None else state
         # Reservation and claim tokens are minted here, unique to this provider object.
-        self._worker = secrets.token_hex(8)
+        # The worker id names one registration lifetime in the state handler, registered
+        # lazily before its first token; ended lifetimes wait in _retiring to be retired.
+        # _new_lifetime also sets _worker_pid, the process the worker id was minted in,
+        # and the held sets: what this worker holds in the shared state, exactly, the
+        # reservation tokens and claims it has not settled yet.
         self._tokens = itertools.count(1)
-        # What this worker holds in the shared state, exactly: the reservation tokens
-        # and claims it has not settled yet, and the token prefixes of expiry runs
-        # still submitting their reservations.
-        self._held_tokens: set[str] = set()
-        self._held_claims: set[str] = set()
-        self._held_prefixes: set[str] = set()
+        self._retiring: set[str] = set()
+        self._new_lifetime()
         self._allow_private_callback_addresses = allow_private_callback_addresses
         self._default_sender: PinnedHttpsJsonPoster | None = None
         if callback_sender is None:
@@ -435,9 +458,11 @@ class DspProvider:
             callback_sender = self._default_sender
         self._sender: CallbackSender = callback_sender
         self._running_applications = 0
+        self._stopping_applications = 0
         self._uuid_factory = uuid_factory
         self._utc_clock = utc_clock if utc_clock is not None else lambda: datetime.now(UTC)
         self._expiry_sweep_seconds = expiry_sweep_interval.total_seconds()
+        self._shutdown_drain_seconds = shutdown_drain.total_seconds()
         self._callback_scheduler: CallbackScheduler | None = None
 
     @property
@@ -457,8 +482,14 @@ class DspProvider:
         """Count one more running serving application of this provider."""
         self._running_applications += 1
 
+    def _application_stopping(self) -> bool:
+        """Count one more serving application beginning to stop; return whether it is the last still running."""
+        self._stopping_applications += 1
+        return self._stopping_applications == self._running_applications
+
     def _application_stopped(self) -> None:
         """Count one serving application less, closing the own poster after the last."""
+        self._stopping_applications -= 1
         self._running_applications -= 1
         if self._running_applications == 0:
             self._close_default_sender()
@@ -500,12 +531,8 @@ class DspProvider:
             if self._callback_scheduler is not None:
                 # A new loop ends this worker's registration lifetime: what the old
                 # scheduler still owed stays claimed or reserved under the old worker
-                # id, which is unknown from now on, so recovery (P2b: an unknown
-                # worker is dead) settles it. The new lifetime holds nothing yet.
-                self._worker = secrets.token_hex(8)
-                self._held_tokens = set()
-                self._held_claims = set()
-                self._held_prefixes = set()
+                # id, which is retired, so recovery settles it.
+                self._end_lifetime()
             scheduler = self._callback_scheduler = CallbackScheduler(
                 concurrency=self._limits["callback_concurrency"],
                 per_host=self._limits["callback_concurrency_per_host"],
@@ -563,16 +590,82 @@ class DspProvider:
             raise RuntimeError("provider process identifiers must be a single path segment without control characters")
         return provider_pid
 
-    def _token(self, purpose: str) -> str:
-        """Mint a reservation token unique to this provider: ``worker:counter:purpose``."""
+    def _new_lifetime(self) -> None:
+        """Start a fresh, unregistered lifetime of this process, holding nothing."""
+        self._worker = secrets.token_hex(8)
+        self._worker_pid = os.getpid()
+        self._registered = False
+        self._held_tokens: set[str] = set()
+        self._held_claims: set[str] = set()
+
+    def _forked(self) -> bool:
+        """Start a fresh lifetime if this process is a fork of the one the current lifetime was minted in.
+
+        The lifetimes a forked child inherits stay its parent's: they are
+        neither used nor retired here.
+        """
+        if self._worker_pid == os.getpid():
+            return False
+        self._retiring = set()
+        self._new_lifetime()
+        return True
+
+    def _end_lifetime(self) -> None:
+        """End the current registration lifetime: it is to be retired, and a fresh worker id holding nothing follows."""
+        if not self._forked():
+            self._retiring.add(self._worker)
+            self._new_lifetime()
+
+    async def _retire_ended(self) -> None:
+        """Try once to retire each ended lifetime; one that fails, logged, or is cancelled is retried by a later call.
+
+        Called at shutdown, when a new lifetime registers, and by every sweep
+        tick (:meth:`_recover_orphans`), never by ordinary requests.
+        """
+        for worker in tuple(self._retiring):
+            try:
+                await self._state.retire(worker)
+            except Exception:
+                _LOGGER.exception("retiring an ended DSP worker lifetime failed; it is retried later")
+                continue
+            self._retiring.discard(worker)
+
+    async def _lifetime(self) -> None:
+        """Register the current lifetime in the state handler, if it is not yet, before it creates any ownership.
+
+        The first use after the serving loop ended starts a new lifetime
+        first, and a lifetime about to register retires the ended ones first.
+        In a forked child the first use starts the child's own lifetime.
+        """
         scheduler = self._callback_scheduler
         if scheduler is not None and scheduler.loop.is_closed():
-            self._scheduler()  # the first use after the serving loop ended starts a new lifetime before minting
+            self._scheduler()
+        self._forked()
+        if self._registered:
+            return
+        if self._retiring:
+            await self._retire_ended()
+        # Until the current lifetime is registered: one ended meanwhile is retired by a later call.
+        while not self._registered:
+            worker = self._worker
+            await self._state.register(worker, os.getpid())
+            self._registered = worker == self._worker
+
+    def _mint(self, purpose: str) -> str:
+        """Mint a token of the current lifetime, unique to this provider: ``worker:counter:purpose``.
+
+        Only after :meth:`_lifetime`, with no suspension in between.
+        """
         return f"{self._worker}:{next(self._tokens)}:{purpose}"
 
-    def _claim(self, action: str) -> str:
+    async def _token(self, purpose: str) -> str:
+        """Mint a reservation token of the registered current lifetime: ``worker:counter:purpose``."""
+        await self._lifetime()
+        return self._mint(purpose)
+
+    async def _claim(self, action: str) -> str:
         """Mint a claim token for an automatic ``action``, as a reservation token, and hold it."""
-        claim = self._token(action)
+        claim = await self._token(action)
         self._held_claims.add(claim)
         return claim
 
@@ -720,13 +813,38 @@ class DspProvider:
         termination that never started is settled as a cancelled one, and
         gives up its claim.
         """
-        # P2b: a delivery dropped or cancelled here is to keep its claim for recovery.
-        # Today each settles as when its process is abandoned: one that never started
-        # through its ``cancelled`` coroutine (see _claimed_delivery), a running one
-        # in its ``finally``; both disown their claim.
         scheduler = self._current_scheduler()
         if scheduler is not None:
             await scheduler.cancel()
+
+    async def _shut_down(self) -> None:
+        """End this worker's lifetime at the shutdown of the provider's last running application.
+
+        The automatic callbacks of the running event loop are given up to
+        ``shutdown_drain`` to be delivered. Those left are then cancelled as by
+        :meth:`cancel_automatic`, except that they settle nothing: each leaves
+        its claim, and a reservation it made, as they are. The lifetime is
+        then retired, also when this is cancelled (its callbacks are then
+        cancelled at once), and retried by later sweeps while retirement
+        fails: what it still owes is
+        orphaned, and a later sweep of any provider sharing the state handler
+        settles it, by its purpose, through
+        :meth:`~httk.serve.dsp.state.DspStateHandler.recover`, and takes the
+        automatic steps over. A manual operation still in flight when the
+        lifetime retires is settled the same way.
+        """
+        scheduler = self._current_scheduler()
+        try:
+            if scheduler is not None and self._shutdown_drain_seconds:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(scheduler.drain(), self._shutdown_drain_seconds)
+        finally:
+            try:
+                if scheduler is not None and await scheduler.cancel(shutdown=True):
+                    _LOGGER.warning("automatic DSP callbacks not delivered at shutdown are left owed for recovery")
+            finally:
+                self._end_lifetime()
+                await self._retire_ended()
 
     async def terminate_expired(self) -> int:
         """Start terminating, as the provider, the open processes of consumers that have expired.
@@ -748,10 +866,12 @@ class DspProvider:
         others are left as they are and taken by a later run. When the callback
         fails, or is cancelled at shutdown (also while still queued), the
         process is terminated locally all the same and its delivery is recorded
-        as out of sync; so it is when :meth:`evict_records` abandons the
+        as out of sync, except at the worker's shutdown; so it is when :meth:`evict_records` abandons the
         termination of a process it keeps. When the callback sender repeatedly finds no capacity,
         the reservation is released instead, and a later run starts the
-        termination again. A process skipped for a callback in flight is
+        termination again; so it is, through recovery, when the callback is
+        cancelled at the worker's shutdown, which leaves the reservation as it
+        is. A process skipped for a callback in flight is
         handled by a later run. Finalized negotiations are not touched. A
         termination the consumer was not told of is logged as a warning;
         :meth:`drain_automatic` waits for the started terminations.
@@ -764,39 +884,139 @@ class DspProvider:
         now = self._now()
         scheduler = self._scheduler()
         limits = self._limits
-        prefix = f"{self._token('expiry')}:"
-        # The run holds its token prefix until each reservation is submitted, and so held one by one,
-        # or the call ends: what a cancelled call reserved unseen is left for recovery.
-        self._held_prefixes.add(prefix)
-        try:
-            negotiations, transfers = await self._state.reserve_expired(
-                now,
-                token_prefix=prefix,
-                limit=limits["pending_callbacks"] - scheduler.background_total,
-                per_party_limit=limits["pending_callbacks_per_party"],
-                pending=scheduler.background_pending(),
-            )
+        async with scheduler.sweep_lock:
+            prefix = await self._prefix()
+            # What a cancelled call reserved unseen is left for this worker's own recovery,
+            # which the sweep lock keeps out meanwhile.
+            try:
+                negotiations, transfers = await self._state.reserve_expired(
+                    now,
+                    token_prefix=prefix,
+                    limit=limits["pending_callbacks"] - scheduler.background_total,
+                    per_party_limit=limits["pending_callbacks_per_party"],
+                    pending=scheduler.background_pending(),
+                )
+            except ValueError:
+                if self._current_lifetime(prefix):
+                    raise
+                _LOGGER.debug("an expiry run of an ended DSP worker lifetime reserved nothing")
+                return 0
             started = 0
             reservations: tuple[tuple[ProcessKind, NegotiationRecord | TransferRecord, str], ...] = (
                 *(("transfer", transfer, token) for transfer, token in transfers),
                 *(("negotiation", negotiation, token) for negotiation, token in negotiations),
             )
-            for kind, record, token in reservations:
-                if not scheduler.admit(record.consumer, background=True):
-                    await self._release_reservation(kind, record.provider_pid, token)
-                    _LOGGER.warning(
-                        "expired DSP %s process found no background callback capacity; its termination was "
-                        "released for a later run: providerPid=%r",
+            # Each reservation not yet submitted or released is held until the run ends: one a run
+            # ending early never reached is left to this worker's own recovery.
+            remaining = {token for _kind, _record, token in reservations}
+            self._held_tokens.update(remaining)
+            try:
+                for kind, record, token in reservations:
+                    if not scheduler.admit(record.consumer, background=True):
+                        try:
+                            await self._release_reservation(kind, record.provider_pid, token)
+                        finally:
+                            self._held_tokens.discard(token)
+                        _LOGGER.warning(
+                            "expired DSP %s process found no background callback capacity; its termination was "
+                            "released for a later run: providerPid=%r",
+                            kind,
+                            record.provider_pid,
+                        )
+                        continue
+                    scheduler.submit(self._expiry_delivery(kind, record, token), admitted=True)
+                    remaining.discard(token)
+                    started += 1
+            finally:
+                self._held_tokens.difference_update(remaining)
+            return started
+
+    async def _prefix(self) -> str:
+        """Mint a token prefix of the registered current lifetime: ``worker:counter:``."""
+        await self._lifetime()
+        return self._mint("")
+
+    async def _recover_orphans(self) -> int:
+        """Settle what lost workers, and this one's cancelled calls, left owed, and take over the automatic steps.
+
+        Under the scheduler's sweep lock, so that no expiry run of this
+        lifetime is reserving meanwhile, the state handler's
+        :meth:`~httk.serve.dsp.state.DspStateHandler.recover` settles the
+        orphaned reservations and hands this worker, within the background
+        capacity left, as :meth:`terminate_expired` takes it, the claims of the
+        automatic steps still owed. Each is held at once and queued as a
+        background delivery of the step its action names; one that cannot be
+        built is logged and disowned.
+
+        :return: Number of automatic steps taken over.
+        """
+        scheduler = self._scheduler()
+        limits = self._limits
+        async with scheduler.sweep_lock:
+            prefix = await self._prefix()
+            if self._retiring:
+                # Each sweep tick retries the retirements that failed, so that what they owe is recovered.
+                await self._retire_ended()
+            try:
+                recovered = await self._state.recover(
+                    self._worker,
+                    held_tokens=frozenset(self._held_tokens),
+                    held_claims=frozenset(self._held_claims),
+                    claim_prefix=f"{prefix}recover:",
+                    limit=limits["pending_callbacks"] - scheduler.background_total,
+                    per_party_limit=limits["pending_callbacks_per_party"],
+                    pending=scheduler.background_pending(),
+                )
+            except ValueError:
+                if self._current_lifetime(prefix):
+                    raise
+                _LOGGER.debug("a recovery by an ended DSP worker lifetime took nothing")
+                return 0
+            owed = [(record, record.claim) for record in recovered if record.claim is not None]
+            self._held_claims.update(claim for _record, claim in owed)
+            failed: list[tuple[ProcessKind, str, str]] = []
+            for record, claim in owed:
+                kind: ProcessKind = "negotiation" if isinstance(record, NegotiationRecord) else "transfer"
+                try:
+                    step = self._owed_step(kind, record.provider_pid, claim.rpartition(":")[2])
+                    delivery = self._claimed_delivery(
+                        record.consumer,
                         kind,
                         record.provider_pid,
+                        record.callback_address,
+                        claim,
+                        step,
+                        background=True,
                     )
+                except Exception:
+                    _LOGGER.exception("a recovered automatic DSP step could not be scheduled")
+                    failed.append((kind, record.provider_pid, claim))
                     continue
-                self._held_tokens.add(token)
-                scheduler.submit(self._expiry_delivery(kind, record, token), admitted=True)
-                started += 1
-            return started
-        finally:
-            self._held_prefixes.discard(prefix)
+                scheduler.submit(delivery, admitted=False)
+            try:
+                for kind, provider_pid, claim in failed:
+                    await self._settle_claim(kind, provider_pid, claim)
+            finally:
+                # One whose settlement was cancelled is recovered again as this worker's own orphan.
+                self._held_claims.difference_update(claim for _kind, _pid, claim in failed)
+            return len(owed)
+
+    def _owed_step(self, kind: ProcessKind, provider_pid: str, action: str) -> _ClaimedCallback:
+        """Return the automatic step a claim's ``action`` owes a process; a ``KeyError`` for an action owing none."""
+        if action == "termination":
+            return self._claimed_termination(kind, provider_pid, _LOST_REASON)
+        steps: dict[str, _ClaimedCallback]
+        if kind == "negotiation":
+            steps = {
+                "agreement": lambda claim: self._send_agreement(provider_pid, claim),
+                "finalized": lambda claim: self._finalize_negotiation(provider_pid, claim),
+            }
+        else:
+            steps = {
+                "start": lambda claim: self._start_transfer(provider_pid, claim=claim),
+                "repeat-start": lambda claim: self._repeat_start(provider_pid, claim),
+            }
+        return steps[action]
 
     def _expiry_delivery(self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, token: str) -> Delivery:
         """Build the scheduled termination of an expired consumer's process whose termination is reserved.
@@ -839,6 +1059,9 @@ class DspProvider:
             self._log_undelivered(deferred)
 
         async def cancelled() -> None:
+            if delivery.shutdown:
+                self._held_tokens.discard(token)  # left reserved, for recovery to release
+                return
             fail = self._state.fail_negotiation if kind == "negotiation" else self._state.fail_transfer
             try:
                 await fail(
@@ -852,7 +1075,7 @@ class DspProvider:
             finally:
                 self._held_tokens.discard(token)
 
-        return Delivery(
+        delivery = Delivery(
             party=record.consumer,
             process=(kind, provider_pid),
             host=_callback_host(record.callback_address),
@@ -861,6 +1084,7 @@ class DspProvider:
             cancelled=cancelled,
             background=True,
         )
+        return delivery
 
     async def _terminate_expired_process(
         self, kind: ProcessKind, provider_pid: str, termination: Awaitable[None]
@@ -951,21 +1175,26 @@ class DspProvider:
     async def sweep_expired(self) -> None:
         """Run :meth:`evict_records` and :meth:`terminate_expired` once every sweep interval until cancelled.
 
-        A failing run of either is logged and the next run still takes place.
+        Each run first settles what lost provider workers sharing the state
+        handler left owed, taking over the automatic steps they owed, so that
+        eviction then finds their processes settled. A failing run of any
+        step is logged and the next run still takes place.
 
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
+        steps: tuple[tuple[Callable[[], Awaitable[int]], str], ...] = (
+            (self._recover_orphans, "recovering the automatic DSP steps of lost workers failed"),
+            (self.evict_records, "evicting retained DSP process records failed"),
+            (self.terminate_expired, "terminating the processes of expired consumers failed"),
+        )
         while True:
             await asyncio.sleep(self._expiry_sweep_seconds)
-            try:
-                await self.evict_records()
-            except Exception:
-                _LOGGER.exception("evicting retained DSP process records failed")
-            try:
-                await self.terminate_expired()
-            except Exception:
-                _LOGGER.exception("terminating the processes of expired consumers failed")
+            for step, failure in steps:
+                try:
+                    await step()
+                except Exception:
+                    _LOGGER.exception(failure)
 
     def version_document(self) -> dict[str, JsonValue]:
         """Return the DSP 2025-1 HTTPS version-discovery document.
@@ -1275,7 +1504,7 @@ class DspProvider:
         try:
             if admission is not None:
                 admission.take()
-                admission.claim = self._claim("agreement")
+                admission.claim = await self._claim("agreement")
             try:
                 stored = await self._state.create_negotiation(
                     record,
@@ -1284,7 +1513,8 @@ class DspProvider:
                     claim=None if admission is None else admission.claim,
                 )
             except ValueError as error:
-                raise DspProtocolError(
+                refusal = self._lifetime_ended("negotiation", None if admission is None else admission.claim)
+                raise refusal or DspProtocolError(
                     "negotiation", 400, "the process identifier is already in use", code="duplicate-process"
                 ) from error
             except ProcessLimitReached as error:
@@ -1406,7 +1636,7 @@ class DspProvider:
         try:
             if admission is not None:
                 admission.take(record.provider_pid, record.consumer_pid)
-                admission.claim = self._claim("finalized")
+                admission.claim = await self._claim("finalized")
             verified = await self._receive_negotiation(
                 provider_pid, expected, "VERIFIED", claim=None if admission is None else admission.claim
             )
@@ -1563,7 +1793,7 @@ class DspProvider:
             try:
                 if admission is not None:
                     admission.take()
-                    admission.claim = self._claim("start")
+                    admission.claim = await self._claim("start")
                 try:
                     stored, created = await self._state.get_or_create_transfer_for_consumer(
                         candidate,
@@ -1572,7 +1802,8 @@ class DspProvider:
                         claim=None if admission is None else admission.claim,
                     )
                 except ValueError as error:
-                    raise DspProtocolError(
+                    refusal = self._lifetime_ended("transfer", None if admission is None else admission.claim)
+                    raise refusal or DspProtocolError(
                         "transfer", 400, "the process identifier is already in use", code="duplicate-process"
                     ) from error
                 except ProcessLimitReached as error:
@@ -1637,18 +1868,23 @@ class DspProvider:
         Returns the claim now held and whether it is for a repeated start, or
         ``None`` when nothing is owed.
         """
-        claims = (self._claim("start"), self._claim("repeat-start"))
+        await self._lifetime()
+        claims = (self._mint("start"), self._mint("repeat-start"))
+        self._held_claims.update(claims)
         try:
             claimed = await self._state.claim_transfer_replay(
                 provider_pid, start_claim=claims[0], repeat_claim=claims[1]
             )
-        except BaseException:
+        except BaseException as error:
             # Cancelled, say, once either claim may have been set.
             try:
                 await self._settle_claim("transfer", provider_pid, claims[0])
             finally:
                 await self._settle_claim("transfer", provider_pid, claims[1])
-            raise
+            refusal = self._lifetime_ended("transfer", claims[0]) if isinstance(error, ValueError) else None
+            if refusal is None:
+                raise
+            raise refusal from error
         self._held_claims.difference_update(claim for claim in claims if claim != claimed)
         return None if claimed is None else (claimed, claimed == claims[1])
 
@@ -2133,7 +2369,8 @@ class DspProvider:
         of sync. A cancelled delivery, or any other failure between reservation
         and acknowledgement, is recorded as failed, so that the reservation
         never outlives it; so is an acknowledged delivery whose commit fails or
-        is cancelled. A delivery the sender found no capacity for was
+        is cancelled. One cancelled at the worker's shutdown settles nothing,
+        leaving its reservation and claim to recovery. A delivery the sender found no capacity for was
         never attempted: it raises :class:`DeferredDelivery` and changes
         nothing, releasing a reservation it made itself and keeping one
         ``reserved`` by the caller (a snapshot and token of
@@ -2149,7 +2386,7 @@ class DspProvider:
         """
         failed_state = target_state if abandon else None
         failed_claim: str | None | ClaimUnchanged = ClaimUnchanged.UNCHANGED if claim is None else None
-        token = self._token(transition) if reserved is None else reserved[1]
+        token = await self._token(transition) if reserved is None else reserved[1]
         if reserved is None:
             self._held_tokens.add(token)
         try:
@@ -2168,6 +2405,11 @@ class DspProvider:
                     raise process_not_found("negotiation") from error
                 except TransitionRejected as error:
                     raise self._transition_error("negotiation", provider_pid, error) from error
+                except ValueError as error:
+                    refusal = self._lifetime_ended("negotiation", token)
+                    if refusal is None:
+                        raise
+                    raise refusal from error
                 except BaseException:
                     # Cancelled, say, once the reservation may have been made: nothing was sent.
                     await self._state.release_negotiation(provider_pid, token)
@@ -2192,15 +2434,16 @@ class DspProvider:
                     consumer_pid=record.consumer_pid,
                 ) from error
             except asyncio.CancelledError:
-                await self._state.fail_negotiation(
-                    provider_pid,
-                    token,
-                    detail="callback delivery was cancelled",
-                    retries=0,
-                    state=failed_state,
-                    now=self._settled_at("negotiation", failed_state),
-                    claim=failed_claim,
-                )
+                if not _at_shutdown():
+                    await self._state.fail_negotiation(
+                        provider_pid,
+                        token,
+                        detail="callback delivery was cancelled",
+                        retries=0,
+                        state=failed_state,
+                        now=self._settled_at("negotiation", failed_state),
+                        claim=failed_claim,
+                    )
                 raise
             except CallbackTransportError as error:
                 follow_up = None if termination else self._follow_up_claim(claim)
@@ -2215,7 +2458,7 @@ class DspProvider:
                         claim=failed_claim if follow_up is None else follow_up,
                     )
                 except BaseException:
-                    if follow_up is not None:
+                    if follow_up is not None and not _at_shutdown():
                         await self._settle_claim("negotiation", provider_pid, follow_up)
                     raise
                 if not termination:
@@ -2249,15 +2492,16 @@ class DspProvider:
                 )
             except BaseException as error:
                 # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
-                await self._state.fail_negotiation(
-                    provider_pid,
-                    token,
-                    detail=f"acknowledged callback was not recorded: {type(error).__name__}",
-                    retries=0,
-                    state=failed_state,
-                    now=self._settled_at("negotiation", failed_state),
-                    claim=failed_claim,
-                )
+                if not _at_shutdown():
+                    await self._state.fail_negotiation(
+                        provider_pid,
+                        token,
+                        detail=f"acknowledged callback was not recorded: {type(error).__name__}",
+                        retries=0,
+                        state=failed_state,
+                        now=self._settled_at("negotiation", failed_state),
+                        claim=failed_claim,
+                    )
                 raise
         finally:
             if reserved is None:
@@ -2287,7 +2531,8 @@ class DspProvider:
         of sync. A cancelled delivery, or any other failure between reservation
         and acknowledgement, or of the commit after it, is recorded as failed,
         so that the reservation never outlives it, and a data credential it
-        carries is no longer accepted. With ``repeat`` the callback is no transition: any failure
+        carries is no longer accepted; except one cancelled at the worker's
+        shutdown, which settles nothing, as for :meth:`_send_negotiation`. With ``repeat`` the callback is no transition: any failure
         only releases the reservation, leaving state and delivery health as
         they were, and nothing is terminated. A delivery the sender found no
         capacity for was never attempted: it raises :class:`DeferredDelivery`
@@ -2315,7 +2560,7 @@ class DspProvider:
                     claim=kept,
                 )
 
-        token = self._token(transition) if reserved is None else reserved[1]
+        token = await self._token(transition) if reserved is None else reserved[1]
         if reserved is None:
             self._held_tokens.add(token)
         try:
@@ -2335,6 +2580,11 @@ class DspProvider:
                     raise process_not_found("transfer") from error
                 except TransitionRejected as error:
                     raise self._transition_error("transfer", provider_pid, error) from error
+                except ValueError as error:
+                    refusal = self._lifetime_ended("transfer", token)
+                    if refusal is None:
+                        raise
+                    raise refusal from error
                 except BaseException:
                     # Cancelled, say, once the reservation may have been made: nothing was sent.
                     await self._state.release_transfer(provider_pid, token)
@@ -2359,14 +2609,15 @@ class DspProvider:
                     consumer_pid=record.consumer_pid,
                 ) from error
             except asyncio.CancelledError:
-                await failed("callback delivery was cancelled", 0)
+                if not _at_shutdown():
+                    await failed("callback delivery was cancelled", 0)
                 raise
             except CallbackTransportError as error:
                 follow_up = None if termination or repeat else self._follow_up_claim(claim)
                 try:
                     await failed(error.detail, 2, failed_claim if follow_up is None else follow_up)
                 except BaseException:
-                    if follow_up is not None:
+                    if follow_up is not None and not _at_shutdown():
                         await self._settle_claim("transfer", provider_pid, follow_up)
                     raise
                 if not termination and not repeat:
@@ -2388,7 +2639,8 @@ class DspProvider:
                 )
             except BaseException as error:
                 # Cancelled, say, before the commit returned: a commit that did happen is left as it is.
-                await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
+                if not _at_shutdown():
+                    await failed(f"acknowledged callback was not recorded: {type(error).__name__}", 0)
                 raise
         finally:
             if reserved is None:
@@ -2405,7 +2657,9 @@ class DspProvider:
         """
         if claim is None or running_delivery() is None or self._current_scheduler() is None:
             return None
-        return self._claim("termination")
+        follow_up = self._mint("termination")  # its delivery's lifetime registered it
+        self._held_claims.add(follow_up)
+        return follow_up
 
     async def _terminate_after_failure(
         self, kind: ProcessKind, record: NegotiationRecord | TransferRecord, detail: str, claim: str | None
@@ -2427,21 +2681,29 @@ class DspProvider:
             except (DspProtocolError, DspTransitionSuperseded):
                 pass
             return
-        send = self._terminate_negotiation if kind == "negotiation" else self._terminate_transfer
-
-        async def attempt(held: str) -> None:
-            try:
-                await send(provider_pid, code="callback-failed", reason=detail, abandon=False, claim=held)
-            except DeferredDelivery:
-                raise
-            except (DspProtocolError, DspTransitionSuperseded):
-                return
-
+        attempt = self._claimed_termination(kind, provider_pid, detail)
         delivery = self._claimed_delivery(
             record.consumer, kind, provider_pid, record.callback_address, claim, attempt, background=True
         )
         # The running loop's scheduler, which _follow_up_claim found.
         self._scheduler().submit(delivery, admitted=False)
+
+    def _claimed_termination(self, kind: ProcessKind, provider_pid: str, reason: str) -> _ClaimedCallback:
+        """Return the automatic termination, code ``callback-failed``, of a process whose claim it holds.
+
+        Its own failure leaves the process as it is, out of sync.
+        """
+        send = self._terminate_negotiation if kind == "negotiation" else self._terminate_transfer
+
+        async def attempt(held: str) -> None:
+            try:
+                await send(provider_pid, code="callback-failed", reason=reason, abandon=False, claim=held)
+            except DeferredDelivery:
+                raise
+            except (DspProtocolError, DspTransitionSuperseded):
+                return
+
+        return attempt
 
     def _schedule(
         self,
@@ -2480,7 +2742,8 @@ class DspProvider:
         """Build the delivery of an automatic step this worker holds ``claim`` for.
 
         Once settled, delivered or not, it disowns the claim, and stops
-        holding it; a deferred attempt queued again keeps it.
+        holding it; a deferred attempt queued again keeps it, and so does one
+        dropped or cancelled at the worker's shutdown, for recovery.
         """
 
         async def run() -> None:
@@ -2491,7 +2754,7 @@ class DspProvider:
                 settled = False
                 raise
             finally:
-                if settled:
+                if settled and not delivery.shutdown:
                     await self._settle_claim(kind, provider_pid, claim)
 
         async def exhausted(deferred: DeferredDelivery) -> None:
@@ -2501,9 +2764,10 @@ class DspProvider:
                 await self._settle_claim(kind, provider_pid, claim)
 
         async def cancelled() -> None:
-            await self._settle_claim(kind, provider_pid, claim)
+            if not delivery.shutdown:
+                await self._settle_claim(kind, provider_pid, claim)
 
-        return Delivery(
+        delivery = Delivery(
             party=party,
             process=(kind, provider_pid),
             host=_callback_host(callback),
@@ -2512,6 +2776,7 @@ class DspProvider:
             cancelled=cancelled,
             background=background,
         )
+        return delivery
 
     @staticmethod
     def _log_undelivered(deferred: DeferredDelivery) -> None:
@@ -2530,6 +2795,21 @@ class DspProvider:
             await self._state.release_negotiation(provider_pid, token)
         else:
             await self._state.release_transfer(provider_pid, token)
+
+    def _current_lifetime(self, token: str) -> bool:
+        """Return whether ``token`` was minted by the current lifetime of this worker."""
+        return token.partition(":")[0] == self._worker
+
+    def _lifetime_ended(self, kind: ErrorKind, token: str | None) -> DspProtocolError | None:
+        """Return the refusal of a request whose token's lifetime has ended meanwhile, or ``None`` for a current one.
+
+        A state handler refusing such a token with :class:`ValueError` found
+        its worker dead in a shutdown race: the consumer may retry, so it is
+        answered as the contract's retryable ``429``.
+        """
+        if token is None or self._current_lifetime(token):
+            return None
+        return DspProtocolError(kind, 429, _UNAVAILABLE_REASON, code="service-unavailable")
 
     @staticmethod
     def _too_many_processes(kind: ErrorKind) -> DspProtocolError:
@@ -2647,6 +2927,11 @@ class DspProvider:
             raise process_not_found("negotiation") from error
         except TransitionRejected as error:
             raise self._transition_error("negotiation", provider_pid, error) from error
+        except ValueError as error:
+            refusal = self._lifetime_ended("negotiation", claim)
+            if refusal is None:
+                raise
+            raise refusal from error
 
     async def _receive_transfer(
         self,

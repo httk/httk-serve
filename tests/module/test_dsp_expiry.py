@@ -240,7 +240,7 @@ def test_an_expired_process_with_a_callback_in_flight_waits_for_a_later_run() ->
         pid = await _negotiation(provider)
         state = provider._state
         _record, token = await state.reserve_negotiation(
-            pid, expected_states=frozenset({"REQUESTED"}), transition="offer", token="offer"
+            pid, expected_states=frozenset({"REQUESTED"}), transition="offer", token=await provider._token("offer")
         )
         clock.now = EXPIRY
         assert await provider.terminate_expired() == 0
@@ -525,7 +525,7 @@ def test_a_reserved_expiry_termination_that_finds_no_background_capacity_is_rele
 
         state.reserve_expired = contended  # type: ignore[method-assign]
         assert await provider.terminate_expired() == 1
-        assert [token.split(":")[2:] for token in tokens] == [["expiry", "1"], ["expiry", "2"]]
+        assert [token.split(":")[2:] for token in tokens] == [["1", "expiry"], ["2", "expiry"]]
         scheduler.withdraw(BOB, background=True)
         assert (await state.negotiation(second)).pending_transition is None
         state.reserve_expired = reserve  # type: ignore[method-assign]

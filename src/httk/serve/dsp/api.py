@@ -528,14 +528,19 @@ def create_dsp_app(
 
     In provider mode, while the application runs, its lifespan runs
     :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates
-    the open processes of parties whose authentication has expired. Shutdown
-    stops the application's sweep and cancels the provider's pending automatic
-    callbacks, including those started through another running application of
-    the same provider. The provider counts its running applications: only when
-    the last of them shuts down is the callback poster the provider built for
-    itself, if any, closed and replaced with a fresh one, so a delivery in
-    flight through another application keeps its poster. Two applications
-    created for one provider run two sweeps, which is harmless.
+    the open processes of parties whose authentication has expired, and takes
+    over the automatic callbacks that lost providers sharing its state handler
+    still owed. Shutdown stops the application's sweep and cancels the
+    provider's pending automatic callbacks, including those started through
+    another running application of the same provider. The provider counts its
+    running applications, and those that began stopping: the shutdown of the
+    last of them, of two stopping at once the later to begin, first gives
+    those callbacks up to the provider's ``shutdown_drain`` to be delivered,
+    and leaves the ones it then cancels owed, like a manual operation still in
+    flight, for a later sweep of a provider sharing the state handler; only then is the callback poster the provider
+    built for itself, if any, closed and replaced with a fresh one, so a
+    delivery in flight through another application keeps its poster. Two
+    applications created for one provider run two sweeps, which is harmless.
 
     A request that reaches no operation answers with the ``application/json``
     DSP error document of its path's area: an unrouted path, including any
@@ -593,12 +598,16 @@ def create_dsp_app(
                 sweep = asyncio.create_task(provider.sweep_expired())
             yield
         finally:
+            last = provider._application_stopping()
             try:
                 if sweep is not None:
                     sweep.cancel()
                     with suppress(asyncio.CancelledError):
                         await sweep
-                await provider.cancel_automatic()
+                if sweep is not None and last:
+                    await provider._shut_down()
+                else:
+                    await provider.cancel_automatic()
             finally:
                 provider._application_stopped()
 
