@@ -816,7 +816,8 @@ class DspStateHandler(ABC):
     crosses the interface, and no lock or transaction is visible
     outside it. A handler reads no clock: callers pass ``now``. A method
     raises only :class:`KeyError`, :class:`ValueError`,
-    :class:`TransitionRejected` and :class:`ProcessLimitReached`.
+    :class:`TransitionRejected` and :class:`ProcessLimitReached`, except
+    :meth:`open` and :meth:`close`.
 
     Callback transitions are reserved under a unique pending token the caller
     mints, sent by the provider in between calls, then committed only when
@@ -853,6 +854,18 @@ class DspStateHandler(ABC):
     :meth:`evict_expired` or :meth:`evict_retained` removes them, together
     with every index entry pointing at them.
     """
+
+    async def open(self) -> None:
+        """Prepare the handler for use, before any other call; the application lifespan calls it.
+
+        Opening an open handler does nothing. This default does nothing.
+        """
+
+    async def close(self) -> None:
+        """Release what :meth:`open` acquired; the application lifespan calls it at shutdown.
+
+        Closing a closed handler does nothing. This default does nothing.
+        """
 
     @abstractmethod
     async def create_negotiation(

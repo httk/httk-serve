@@ -12,6 +12,8 @@ import logging
 import os
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import timedelta
 
@@ -29,17 +31,27 @@ from test_dsp_admission import (
     _finalized,
     _negotiation,
     _scheduler,
-    _until,
 )
 from test_dsp_config import PartyAuthenticator, config
 from test_dsp_identity import OFFER, ONE, _message, _negotiation_request, _transfer_request
-from test_dsp_state import SuspendingHandler, assert_claims_held
+from test_dsp_state import ServedHandler, SuspendingHandler, assert_claims_held, served_handler
 
 from httk.serve.dsp import DspProvider, DspPublicationRecord, create_dsp_app
 from httk.serve.dsp import provider as dsp_provider
 from httk.serve.dsp._scheduler import MAX_DEFERRALS, CallbackScheduler, DeferredDelivery, Delivery
 from httk.serve.dsp.models import DeliveryStatus, DspProtocolError, NegotiationRecord, freeze_json
 from httk.serve.dsp.state import DspStateHandler, SingleProcessMemoryStateHandler
+
+
+async def _until(predicate: Callable[[], bool]) -> None:
+    """Wait until ``predicate`` holds, for at most 10 s: a multiprocess handler's calls take real time."""
+    deadline = time.monotonic() + 10
+    rounds = 0
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("the expected state was never reached")
+        rounds += 1
+        await asyncio.sleep(0 if rounds < 2000 else 0.001)
 
 
 class Recorder:
@@ -78,15 +90,25 @@ def _worker(
     )
 
 
-def _single(state: DspStateHandler) -> SingleProcessMemoryStateHandler:
-    assert isinstance(state, SingleProcessMemoryStateHandler)
+def _single(state: DspStateHandler) -> SingleProcessMemoryStateHandler | ServedHandler:
+    assert isinstance(state, SingleProcessMemoryStateHandler | ServedHandler)
     return state
 
 
+SHARED = ["single-process", "multiprocess"]
+"""Handlers the providers of a test share: in memory, or a multiprocess handler of a core served in this process."""
+
+
+def _shared(kind: str) -> SingleProcessMemoryStateHandler | ServedHandler:
+    """Return a new, empty handler of ``kind``, whose core the test can read."""
+    return SingleProcessMemoryStateHandler() if kind == "single-process" else served_handler()
+
+
+@pytest.mark.parametrize("kind", SHARED)
 @pytest.mark.parametrize("death", ["retired", "process-exited"])
-def test_another_provider_takes_over_everything_a_lost_provider_owed(death: str) -> None:
+def test_another_provider_takes_over_everything_a_lost_provider_owed(death: str, kind: str) -> None:
     """A provider dies with a delivery running, steps queued and an expiry termination reserved."""
-    state = SingleProcessMemoryStateHandler()
+    state = _shared(kind)
     tarpit, clock, recorder = Tarpit(), Clock(), Recorder()
     lost = _worker(tarpit, state, clock, callback_concurrency=1)
     survivor = _worker(recorder, state, clock)
@@ -241,9 +263,10 @@ class Holding:
         return 204
 
 
+@pytest.mark.parametrize("kind", SHARED)
 @pytest.mark.parametrize("taker", ["another-provider", "restarted-provider"])
 def test_callbacks_left_at_shutdown_are_settled_by_recovery_by_purpose(
-    taker: str, caplog: pytest.LogCaptureFixture
+    taker: str, kind: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Beyond ``shutdown_drain`` the callbacks are cancelled, settling nothing, and recovery settles them.
 
@@ -252,7 +275,7 @@ def test_callbacks_left_at_shutdown_are_settled_by_recovery_by_purpose(
     state; a queued step is taken over.
     """
     holding, recorder, clock = Holding(), Recorder(), Clock()
-    state = SingleProcessMemoryStateHandler()
+    state = _shared(kind)
     provider = _worker(
         holding,
         state,
@@ -1042,7 +1065,8 @@ def test_a_cancelled_recovery_loses_nothing_a_later_one_does_not_take_over(steps
     assert took_effect is (steps >= 4)
 
 
-def test_a_failed_step_frees_its_claim_at_once_for_a_consumer_message_reaching_another_provider() -> None:
+@pytest.mark.parametrize("kind", ["suspending", "multiprocess"])
+def test_a_failed_step_frees_its_claim_at_once_for_a_consumer_message_reaching_another_provider(kind: str) -> None:
     """A repeated start whose delivery failed releases its claim before its own ``disown`` runs.
 
     With a remote handler, a repeated transfer request may reach another
@@ -1050,9 +1074,10 @@ def test_a_failed_step_frees_its_claim_at_once_for_a_consumer_message_reaching_a
     start again, not still claimed.
     """
 
+    state = SuspendingHandler() if kind == "suspending" else served_handler()
+
     async def exercise() -> None:
         refusing, acknowledging = Recorder(), Recorder()
-        state = SuspendingHandler()
         first, second = _worker(refusing, state), _worker(acknowledging, state)
         _pid, agreement = await _finalized(first, ALICE, "f1")
         first.automatic_progression = False

@@ -8,12 +8,18 @@ import asyncio
 import inspect
 import os
 import pickle
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from multiprocessing.managers import BaseProxy
+from multiprocessing.util import Finalize
 from types import MappingProxyType
 
 import pytest
@@ -28,13 +34,16 @@ from httk.serve.dsp import (
     TransitionRejected,
 )
 from httk.serve.dsp._scheduler import Delivery
+from httk.serve.dsp._state_manager import _StateManager
 from httk.serve.dsp.errors import ProcessKind
 from httk.serve.dsp.models import AgreementRecord, DeliveryStatus, freeze_json
+from httk.serve.dsp.multiprocess import DspStateManager, MultiprocessMemoryStateHandler, _write_secret
 from httk.serve.dsp.state import (
     ClaimUnchanged,
     DspStateHandler,
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
+    _MemoryStateCore,
     assert_transition,
 )
 
@@ -76,6 +85,70 @@ def _suspending(name: str) -> Callable[..., Awaitable[object]]:
 for _name in DspStateHandler.__abstractmethods__:
     setattr(SuspendingHandler, _name, _suspending(_name))
 
+
+class ServedHandler(MultiprocessMemoryStateHandler):
+    """A multiprocess handler of a core served by a manager server in this process, so that tests can read it.
+
+    Calls cross the same socket, pickling and handler thread as with a
+    :class:`DspStateManager`; only the server runs in this process, which
+    watches the liveness of its own workers by retirement alone. A call named
+    in :attr:`gates` waits for that event before it is made.
+    """
+
+    def __init__(self, directory: str, core: _MemoryStateCore) -> None:
+        super().__init__(directory)
+        self._core = core
+        self.gates: dict[str, asyncio.Event] = {}
+
+
+def _gated(name: str) -> Callable[..., Awaitable[object]]:
+    """Wrap one handler method of the multiprocess handler to wait for its gate, if any, before its call."""
+    step = getattr(MultiprocessMemoryStateHandler, name)
+
+    async def call(self: ServedHandler, *args: object, **kwargs: object) -> object:
+        gate = self.gates.get(name)
+        if gate is not None:
+            await gate.wait()
+        return await step(self, *args, **kwargs)
+
+    return call
+
+
+for _name in DspStateHandler.__abstractmethods__:
+    setattr(ServedHandler, _name, _gated(_name))
+
+
+class _InProcessManager(_StateManager):
+    """The manager server class, serving the core :data:`_SERVED` names instead of the server's global one."""
+
+
+_SERVED: list[_MemoryStateCore] = []
+_InProcessManager.register("state", callable=lambda: _SERVED[-1], proxytype=BaseProxy)
+_served_directory: list[str] = []
+
+
+def served_handler() -> ServedHandler:
+    """Return an open handler of a new, empty core, served in this process by one server shared by every test."""
+    if not _served_directory:
+        directory = tempfile.mkdtemp()  # in the short TMPDIR, as a socket path must be short
+        _write_secret(directory, "authkey")
+        with open(os.path.join(directory, "authkey"), "rb") as file:
+            authkey = file.read()
+        server = _InProcessManager(address=os.path.join(directory, "socket"), authkey=authkey).get_server()
+        # Removed at exit after the listener's own finalizer (priority 0) unlinked its socket; closing the
+        # listener instead would leave the server's accepting thread spinning on the closed socket.
+        Finalize(None, shutil.rmtree, args=(directory, True), exitpriority=-1)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _served_directory.append(directory)
+    _SERVED.append(_MemoryStateCore())  # the next proxy created, the handler's, refers to it
+    handler = ServedHandler(_served_directory[0], _SERVED[-1])
+    asyncio.run(handler.open())
+    # Its proxy, collected in whatever thread, would release its reference over a new connection to this
+    # process's server: from the server's own accepting thread, that waits for itself. The core is kept anyway.
+    handler._proxy._close.cancel()  # type: ignore[union-attr]
+    return handler
+
+
 HANDLERS: dict[str, Callable[[], DspStateHandler]] = {
     "single-process": SingleProcessMemoryStateHandler,
     "suspending": SuspendingHandler,
@@ -85,17 +158,28 @@ WORKERS = ("a", "b", "w")
 """Workers the ``handler`` fixture registers, alive in this process, so that their tokens may create ownership."""
 
 
-@pytest.fixture(params=sorted(HANDLERS))
-def handler(request: pytest.FixtureRequest) -> DspStateHandler:
-    """Return a new, empty handler of each kind, with the :data:`WORKERS` registered."""
-    handler = HANDLERS[request.param]()
+@pytest.fixture(params=sorted([*HANDLERS, "multiprocess"]))
+def handler(request: pytest.FixtureRequest) -> Iterator[DspStateHandler]:
+    """Return a new, empty handler of each kind, with the :data:`WORKERS` registered.
 
-    async def register() -> None:
-        for worker in WORKERS:
-            await handler.register(worker, os.getpid())
+    The multiprocess handler gets a state manager of its own, started for the test.
+    """
+    with ExitStack() as stack:
+        if request.param == "multiprocess":
+            manager = stack.enter_context(DspStateManager())
+            assert manager.directory is not None
+            handler: DspStateHandler = MultiprocessMemoryStateHandler(manager.directory)
+            asyncio.run(handler.open())
+            stack.callback(asyncio.run, handler.close())
+        else:
+            handler = HANDLERS[request.param]()
 
-    asyncio.run(register())
-    return handler
+        async def register() -> None:
+            for worker in WORKERS:
+                await handler.register(worker, os.getpid())
+
+        asyncio.run(register())
+        yield handler
 
 
 def negotiation() -> NegotiationRecord:
@@ -829,6 +913,8 @@ def _exited_child() -> int:
 def liveness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
     """Watch worker processes through pidfds where the platform has them, and through ``os.kill`` without."""
     if request.param == "kill":
+        if request.node.callspec.params.get("handler") == "multiprocess":
+            pytest.skip("the manager process watches its workers, unaffected by this process")
         monkeypatch.delattr(os, "pidfd_open", raising=False)
     elif not hasattr(os, "pidfd_open"):
         pytest.skip("no pidfd_open on this platform")
@@ -1224,14 +1310,14 @@ def assert_claims_held(
     has one or a delivery held for its response, or, for a token, falls under
     a held prefix. With
     ``settled``, once everything has quiesced, nothing is held and no record
-    carries a claim or a reservation. Reads the single-process core directly.
+    carries a claim or a reservation. Reads the core directly.
 
-    :param handler: Single-process handler the providers share.
+    :param handler: Single-process or served handler the providers share.
     :param providers: Providers to check.
     :param quiescent: Also check the converse.
     :param settled: Also require that everything has settled.
     """
-    assert isinstance(handler, SingleProcessMemoryStateHandler)
+    assert isinstance(handler, SingleProcessMemoryStateHandler | ServedHandler)
     keyed = [
         *((("negotiation", pid), record) for pid, record in handler._core._negotiations.items()),
         *((("transfer", pid), record) for pid, record in handler._core._transfers.items()),
