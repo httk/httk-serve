@@ -1,7 +1,8 @@
-"""Locked, non-durable state repository for DSP negotiations and transfers."""
+"""State handlers holding DSP negotiations and transfers, and the in-memory implementation."""
 
 import hmac
 import threading
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -60,7 +61,7 @@ def _terminal_at(
 class _MemoryStateCore:
     """Hold the process records in dictionaries; every method is one synchronous step under one thread lock.
 
-    The methods are those of :class:`DspState`, documented there.
+    The methods are those of :class:`DspStateHandler`, documented there.
     """
 
     def __init__(self) -> None:
@@ -484,29 +485,33 @@ def _due(record: NegotiationRecord | TransferRecord, terminal: frozenset[str], n
     )
 
 
-class DspState:
-    """Own immutable DSP process snapshots in memory, one atomic step per call.
+class DspStateHandler(ABC):
+    """Hold the DSP negotiation and transfer processes, one atomic step per call.
 
-    The repository is deliberately in-memory only. Its records live in a
-    synchronous core guarded by one thread lock; every method is a single
-    step of that core, takes plain values and returns plain values, and runs
-    no caller code. Callback transitions are reserved under a unique pending
-    token the caller mints, sent by the provider in between calls, then
-    committed only when the reservation still belongs to that callback. A
-    caller that loses track of a reservation call (it was cancelled, say)
-    can still settle it by its token: settling a reservation that never
-    happened changes nothing.
+    Every process state a provider keeps between requests sits behind this
+    interface, so that the mechanism holding it can be swapped. Each method is
+    one atomic step. Its arguments and results are picklable values: plain
+    values (``str``, ``int``, ``bool``, ``None``), records, UTC datetimes,
+    timedeltas, and tuples, frozensets and mappings of these; no callable
+    crosses the interface, and no lock or transaction is visible
+    outside it. A handler reads no clock: callers pass ``now``. A method
+    raises only :class:`KeyError`, :class:`ValueError`,
+    :class:`TransitionRejected` and :class:`ProcessLimitReached`.
+
+    Callback transitions are reserved under a unique pending token the caller
+    mints, sent by the provider in between calls, then committed only when
+    the reservation still belongs to that callback. A caller that loses track
+    of a reservation call (it was cancelled, say) can still settle it by its
+    token: settling a reservation that never happened changes nothing.
 
     A process entering a terminal state (``FINALIZED`` or ``TERMINATED`` for a
     negotiation, ``COMPLETED`` or ``TERMINATED`` for a transfer) records the
-    ``now`` its settlement is given as its ``terminal_at``; the repository
-    reads no clock. Records stay until :meth:`evict` or one of the bulk
-    evictions removes them, together with every index entry pointing at them.
+    ``now`` its settlement is given as its ``terminal_at``. Records stay until
+    :meth:`evict_expired` or :meth:`evict_retained` removes them, together
+    with every index entry pointing at them.
     """
 
-    def __init__(self) -> None:
-        self._core = _MemoryStateCore()
-
+    @abstractmethod
     async def create_negotiation(
         self, record: NegotiationRecord, *, processes_per_party: int | None, processes: int | None
     ) -> NegotiationRecord:
@@ -518,11 +523,11 @@ class DspState:
         :param processes: Most records in total, or ``None`` for no bound.
         :return: Stored immutable snapshot.
         :raises ValueError: If its provider process identifier already exists.
-        :raises ProcessLimitReached: If the party, or the repository, already
+        :raises ProcessLimitReached: If the party, or the handler, already
             holds its limit of records.
         """
-        return self._core.create_negotiation(record, processes_per_party=processes_per_party, processes=processes)
 
+    @abstractmethod
     async def get_or_create_transfer_for_consumer(
         self, record: TransferRecord, *, processes_per_party: int | None, processes: int | None
     ) -> tuple[TransferRecord, bool]:
@@ -543,13 +548,11 @@ class DspState:
             and ``False``.
         :raises ValueError: If the candidate's provider process identifier already exists.
         :raises ProcessLimitReached: If a new record is needed and the party, or
-            the repository, already holds its limit of records; an existing
+            the handler, already holds its limit of records; an existing
             record is recovered whatever the limits.
         """
-        return self._core.get_or_create_transfer_for_consumer(
-            record, processes_per_party=processes_per_party, processes=processes
-        )
 
+    @abstractmethod
     async def transfer_for_consumer(self, consumer: str, consumer_pid: str) -> TransferRecord | None:
         """Return a party's transfer identified by its consumer process ID.
 
@@ -557,8 +560,8 @@ class DspState:
         :param consumer_pid: Consumer transfer-process identifier.
         :return: Current immutable snapshot, or ``None`` when the party has none.
         """
-        return self._core.transfer_for_consumer(consumer, consumer_pid)
 
+    @abstractmethod
     async def negotiation(self, provider_pid: str) -> NegotiationRecord:
         """Return one negotiation snapshot.
 
@@ -566,8 +569,8 @@ class DspState:
         :return: Immutable negotiation snapshot.
         :raises KeyError: If no such process exists.
         """
-        return self._core.negotiation(provider_pid)
 
+    @abstractmethod
     async def transfer(self, provider_pid: str) -> TransferRecord:
         """Return one transfer snapshot.
 
@@ -575,8 +578,8 @@ class DspState:
         :return: Immutable transfer snapshot.
         :raises KeyError: If no such process exists.
         """
-        return self._core.transfer(provider_pid)
 
+    @abstractmethod
     async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
         """Return a party's acknowledged agreement and its negotiation state.
 
@@ -588,26 +591,17 @@ class DspState:
         :return: Agreement record paired with its negotiation's current state, or
             ``None`` when the party has no such agreement.
         """
-        return self._core.agreement(consumer, agreement_id)
 
-    async def expired(self, now: datetime) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Return the open processes whose consumer can no longer authenticate.
-
-        A process is open when its state is not terminal; one with a callback in
-        flight is left out until that callback settles.
-
-        :param now: Aware current time; a consumer expiring at or before it has expired.
-        :return: Provider process identifiers of such negotiations, then of such transfers.
-        """
-        return self._core.expired(now)
-
+    @abstractmethod
     async def reserve_expired(
         self, now: datetime, *, token_prefix: str, limit: int, per_party_limit: int, pending: Mapping[str, int]
     ) -> tuple[tuple[tuple[NegotiationRecord, str], ...], tuple[tuple[TransferRecord, str], ...]]:
         """Reserve the termination of the open processes whose consumer can no longer authenticate.
 
-        Of the processes :meth:`expired` reports, transfers first, each is
-        reserved in one step while fewer than ``limit`` are reserved by the
+        A process is open when its state is not terminal; one with a callback
+        in flight is left out until that callback settles. Of the open
+        processes whose consumer expired at or before ``now``, transfers
+        first, each is reserved in one step while fewer than ``limit`` are reserved by the
         call and its party's ``pending`` count plus those reserved for it by
         the call stays below ``per_party_limit``; the others are left as they
         are. Each reservation carries the token ``token_prefix`` followed by
@@ -623,42 +617,31 @@ class DspState:
             a party missing from it counts zero.
         :return: Pre-reservation snapshots and tokens of such negotiations, then of such transfers.
         """
-        return self._core.reserve_expired(
-            now, token_prefix=token_prefix, limit=limit, per_party_limit=per_party_limit, pending=pending
-        )
 
-    async def evict(self, record: NegotiationRecord | TransferRecord) -> bool:
-        """Remove a process and every index entry pointing at it.
-
-        For a negotiation these are its agreement's entry; for a transfer its
-        party's consumer process identifier entry (its idempotency key) and the
-        digests of its current and pending data credentials. The process is
-        looked up by its provider process identifier, so any snapshot of it
-        will do. Afterwards the process, its agreement and its credentials are
-        unknown, as if they had never existed.
-
-        :param record: Snapshot of the negotiation or transfer to remove.
-        :return: Whether the process existed and was removed.
-        """
-        return self._core.evict(record)
-
+    @abstractmethod
     async def evict_expired(
         self, cutoff: datetime, *, keep: frozenset[tuple[ProcessKind, str]] = frozenset()
     ) -> tuple[int, frozenset[tuple[ProcessKind, str]]]:
-        """Remove every process, in any state, whose consumer expired at or before ``cutoff``, as :meth:`evict` does.
+        """Remove every process, in any state, whose consumer expired at or before ``cutoff``.
 
         Finding and removing the processes is one step. A process in ``keep``
         is kept and returned instead, so that the caller can settle what keeps
         it busy and call again.
 
+        A removed process goes with every index entry pointing at it: for a
+        negotiation its agreement's entry; for a transfer its party's consumer
+        process identifier entry (its idempotency key) and the digests of its
+        current and pending data credentials. Afterwards the process, its
+        agreement and its credentials are unknown, as if they had never existed.
+
         :param cutoff: Aware time.
         :param keep: ``(kind, providerPid)`` keys of the processes something
-            outside the repository still uses.
+            outside the handler still uses.
         :return: Number of processes removed, and the ``(kind, providerPid)``
             keys of the processes kept because they are in ``keep``.
         """
-        return self._core.evict_expired(cutoff, keep=keep)
 
+    @abstractmethod
     async def evict_retained(
         self,
         now: datetime,
@@ -667,7 +650,7 @@ class DspState:
         agreement_retention: timedelta,
         keep: frozenset[tuple[ProcessKind, str]] = frozenset(),
     ) -> int:
-        """Remove the terminal processes that their retention no longer keeps, as :meth:`evict` does.
+        """Remove the terminal processes that their retention no longer keeps.
 
         Removed, in one step:
 
@@ -683,18 +666,22 @@ class DspState:
         to record (``terminal_at`` is ``None``) gets ``now`` as its
         ``terminal_at`` instead, so its retention runs from then.
 
+        A removed process goes with every index entry pointing at it: for a
+        negotiation its agreement's entry; for a transfer its party's consumer
+        process identifier entry (its idempotency key) and the digests of its
+        current and pending data credentials. Afterwards the process, its
+        agreement and its credentials are unknown, as if they had never existed.
+
         :param now: Aware current time.
         :param terminal_retention: How long terminated and completed processes are retained.
         :param agreement_retention: How long a finalized negotiation of a
             consumer that never expires is retained.
         :param keep: ``(kind, providerPid)`` keys of the processes something
-            outside the repository still uses.
+            outside the handler still uses.
         :return: Number of processes removed.
         """
-        return self._core.evict_retained(
-            now, terminal_retention=terminal_retention, agreement_retention=agreement_retention, keep=keep
-        )
 
+    @abstractmethod
     async def reserve_negotiation(
         self, provider_pid: str, *, expected_states: frozenset[str], transition: str, token: str
     ) -> tuple[NegotiationRecord, str]:
@@ -709,10 +696,8 @@ class DspState:
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
-        return self._core.reserve_negotiation(
-            provider_pid, expected_states=expected_states, transition=transition, token=token
-        )
 
+    @abstractmethod
     async def reserve_transfer(
         self,
         provider_pid: str,
@@ -740,14 +725,8 @@ class DspState:
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
-        return self._core.reserve_transfer(
-            provider_pid,
-            expected_states=expected_states,
-            transition=transition,
-            token=token,
-            data_credential_sha256=data_credential_sha256,
-        )
 
+    @abstractmethod
     async def data_credential_transfer(self, data_credential_sha256: str) -> tuple[TransferRecord, bool] | None:
         """Return the transfer one of whose data credentials has this digest.
 
@@ -756,8 +735,8 @@ class DspState:
             that of the credential of a start still being delivered rather than
             the acknowledged one; ``None`` when no credential has it.
         """
-        return self._core.data_credential_transfer(data_credential_sha256)
 
+    @abstractmethod
     async def release_transfer(self, provider_pid: str, token: str) -> bool:
         """End an outbound transfer reservation that changes nothing, as if it was never made.
 
@@ -768,8 +747,8 @@ class DspState:
         :param token: Reservation token given to :meth:`reserve_transfer`.
         :return: Whether this reservation was still current and was released.
         """
-        return self._core.release_transfer(provider_pid, token)
 
+    @abstractmethod
     async def release_negotiation(self, provider_pid: str, token: str) -> bool:
         """End an outbound negotiation reservation that changes nothing, as if it was never made.
 
@@ -779,8 +758,8 @@ class DspState:
         :param token: Reservation token given to :meth:`reserve_negotiation`.
         :return: Whether this reservation was still current and was released.
         """
-        return self._core.release_negotiation(provider_pid, token)
 
+    @abstractmethod
     async def commit_negotiation(
         self,
         provider_pid: str,
@@ -800,8 +779,8 @@ class DspState:
             when the process enters a terminal state; ``None`` leaves it unset.
         :return: Whether this reservation was still current and was committed.
         """
-        return self._core.commit_negotiation(provider_pid, token, state=state, agreement=agreement, now=now)
 
+    @abstractmethod
     async def commit_transfer(self, provider_pid: str, token: str, *, state: str, now: datetime | None = None) -> bool:
         """Commit an acknowledged transfer callback when its token still matches.
 
@@ -814,8 +793,8 @@ class DspState:
             when the process enters a terminal state; ``None`` leaves it unset.
         :return: Whether this reservation was still current and was committed.
         """
-        return self._core.commit_transfer(provider_pid, token, state=state, now=now)
 
+    @abstractmethod
     async def fail_negotiation(
         self,
         provider_pid: str,
@@ -838,8 +817,8 @@ class DspState:
             when the process enters a terminal state; ``None`` leaves it unset.
         :return: Whether this reservation was still current and was updated.
         """
-        return self._core.fail_negotiation(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
 
+    @abstractmethod
     async def fail_transfer(
         self,
         provider_pid: str,
@@ -864,8 +843,8 @@ class DspState:
             when the process enters a terminal state; ``None`` leaves it unset.
         :return: Whether this reservation was still current and was updated.
         """
-        return self._core.fail_transfer(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
 
+    @abstractmethod
     async def receive_negotiation(
         self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
     ) -> NegotiationRecord:
@@ -880,8 +859,8 @@ class DspState:
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
-        return self._core.receive_negotiation(provider_pid, expected_states=expected_states, state=state, now=now)
 
+    @abstractmethod
     async def receive_transfer(
         self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
     ) -> TransferRecord:
@@ -896,7 +875,195 @@ class DspState:
         :raises KeyError: If no such process exists.
         :raises TransitionRejected: If another callback is pending or the state is invalid.
         """
+
+
+class SingleProcessMemoryStateHandler(DspStateHandler):
+    """Hold the DSP processes in the memory of this process.
+
+    The handler serves one process. Its records live in a synchronous core
+    guarded by one thread lock, so it is not bound to an event loop. Its state
+    is lost with the process.
+    """
+
+    def __init__(self) -> None:
+        self._core = _MemoryStateCore()
+
+    async def create_negotiation(
+        self, record: NegotiationRecord, *, processes_per_party: int | None, processes: int | None
+    ) -> NegotiationRecord:
+        """Store a new negotiation process."""
+        return self._core.create_negotiation(record, processes_per_party=processes_per_party, processes=processes)
+
+    async def get_or_create_transfer_for_consumer(
+        self, record: TransferRecord, *, processes_per_party: int | None, processes: int | None
+    ) -> tuple[TransferRecord, bool]:
+        """Atomically recover or store one transfer for a party's consumer process ID."""
+        return self._core.get_or_create_transfer_for_consumer(
+            record, processes_per_party=processes_per_party, processes=processes
+        )
+
+    async def transfer_for_consumer(self, consumer: str, consumer_pid: str) -> TransferRecord | None:
+        """Return a party's transfer identified by its consumer process ID."""
+        return self._core.transfer_for_consumer(consumer, consumer_pid)
+
+    async def negotiation(self, provider_pid: str) -> NegotiationRecord:
+        """Return one negotiation snapshot."""
+        return self._core.negotiation(provider_pid)
+
+    async def transfer(self, provider_pid: str) -> TransferRecord:
+        """Return one transfer snapshot."""
+        return self._core.transfer(provider_pid)
+
+    async def agreement(self, consumer: str, agreement_id: str) -> tuple[AgreementRecord, str] | None:
+        """Return a party's acknowledged agreement and its negotiation state."""
+        return self._core.agreement(consumer, agreement_id)
+
+    async def expired(self, now: datetime) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the open processes whose consumer can no longer authenticate.
+
+        A process is open when its state is not terminal; one with a callback in
+        flight is left out until that callback settles.
+
+        :param now: Aware current time; a consumer expiring at or before it has expired.
+        :return: Provider process identifiers of such negotiations, then of such transfers.
+        """
+        return self._core.expired(now)
+
+    async def reserve_expired(
+        self, now: datetime, *, token_prefix: str, limit: int, per_party_limit: int, pending: Mapping[str, int]
+    ) -> tuple[tuple[tuple[NegotiationRecord, str], ...], tuple[tuple[TransferRecord, str], ...]]:
+        """Reserve the termination of the open processes whose consumer can no longer authenticate."""
+        return self._core.reserve_expired(
+            now, token_prefix=token_prefix, limit=limit, per_party_limit=per_party_limit, pending=pending
+        )
+
+    async def evict(self, record: NegotiationRecord | TransferRecord) -> bool:
+        """Remove a process and every index entry pointing at it, as the bulk evictions do.
+
+        The process is looked up by its provider process identifier, so any
+        snapshot of it will do.
+
+        :param record: Snapshot of the negotiation or transfer to remove.
+        :return: Whether the process existed and was removed.
+        """
+        return self._core.evict(record)
+
+    async def evict_expired(
+        self, cutoff: datetime, *, keep: frozenset[tuple[ProcessKind, str]] = frozenset()
+    ) -> tuple[int, frozenset[tuple[ProcessKind, str]]]:
+        """Remove every process, in any state, whose consumer expired at or before ``cutoff``."""
+        return self._core.evict_expired(cutoff, keep=keep)
+
+    async def evict_retained(
+        self,
+        now: datetime,
+        *,
+        terminal_retention: timedelta,
+        agreement_retention: timedelta,
+        keep: frozenset[tuple[ProcessKind, str]] = frozenset(),
+    ) -> int:
+        """Remove the terminal processes that their retention no longer keeps."""
+        return self._core.evict_retained(
+            now, terminal_retention=terminal_retention, agreement_retention=agreement_retention, keep=keep
+        )
+
+    async def reserve_negotiation(
+        self, provider_pid: str, *, expected_states: frozenset[str], transition: str, token: str
+    ) -> tuple[NegotiationRecord, str]:
+        """Reserve an outbound negotiation transition until it is settled."""
+        return self._core.reserve_negotiation(
+            provider_pid, expected_states=expected_states, transition=transition, token=token
+        )
+
+    async def reserve_transfer(
+        self,
+        provider_pid: str,
+        *,
+        expected_states: frozenset[str],
+        transition: str,
+        token: str,
+        data_credential_sha256: str | None = None,
+    ) -> tuple[TransferRecord, str]:
+        """Reserve an outbound transfer transition until it is settled."""
+        return self._core.reserve_transfer(
+            provider_pid,
+            expected_states=expected_states,
+            transition=transition,
+            token=token,
+            data_credential_sha256=data_credential_sha256,
+        )
+
+    async def data_credential_transfer(self, data_credential_sha256: str) -> tuple[TransferRecord, bool] | None:
+        """Return the transfer one of whose data credentials has this digest."""
+        return self._core.data_credential_transfer(data_credential_sha256)
+
+    async def release_transfer(self, provider_pid: str, token: str) -> bool:
+        """End an outbound transfer reservation that changes nothing, as if it was never made."""
+        return self._core.release_transfer(provider_pid, token)
+
+    async def release_negotiation(self, provider_pid: str, token: str) -> bool:
+        """End an outbound negotiation reservation that changes nothing, as if it was never made."""
+        return self._core.release_negotiation(provider_pid, token)
+
+    async def commit_negotiation(
+        self,
+        provider_pid: str,
+        token: str,
+        *,
+        state: str,
+        agreement: AgreementRecord | None,
+        now: datetime | None = None,
+    ) -> bool:
+        """Commit an acknowledged negotiation callback when its token still matches."""
+        return self._core.commit_negotiation(provider_pid, token, state=state, agreement=agreement, now=now)
+
+    async def commit_transfer(self, provider_pid: str, token: str, *, state: str, now: datetime | None = None) -> bool:
+        """Commit an acknowledged transfer callback when its token still matches."""
+        return self._core.commit_transfer(provider_pid, token, state=state, now=now)
+
+    async def fail_negotiation(
+        self,
+        provider_pid: str,
+        token: str,
+        *,
+        detail: str,
+        retries: int,
+        state: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        """Record an unacknowledged negotiation callback failure."""
+        return self._core.fail_negotiation(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
+
+    async def fail_transfer(
+        self,
+        provider_pid: str,
+        token: str,
+        *,
+        detail: str,
+        retries: int,
+        state: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        """Record an unacknowledged transfer callback failure."""
+        return self._core.fail_transfer(provider_pid, token, detail=detail, retries=retries, state=state, now=now)
+
+    async def receive_negotiation(
+        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+    ) -> NegotiationRecord:
+        """Commit an inbound negotiation transition atomically."""
+        return self._core.receive_negotiation(provider_pid, expected_states=expected_states, state=state, now=now)
+
+    async def receive_transfer(
+        self, provider_pid: str, *, expected_states: frozenset[str], state: str, now: datetime | None = None
+    ) -> TransferRecord:
+        """Commit an inbound transfer transition atomically."""
         return self._core.receive_transfer(provider_pid, expected_states=expected_states, state=state, now=now)
 
 
-__all__ = ["DspState", "ProcessLimitReached", "TransitionRejected", "assert_transition"]
+__all__ = [
+    "DspStateHandler",
+    "ProcessLimitReached",
+    "SingleProcessMemoryStateHandler",
+    "TransitionRejected",
+    "assert_transition",
+]

@@ -63,7 +63,13 @@ from .serializers import (
     serialize_transfer,
     version_document,
 )
-from .state import DspState, ProcessLimitReached, TransitionRejected, assert_transition
+from .state import (
+    DspStateHandler,
+    ProcessLimitReached,
+    SingleProcessMemoryStateHandler,
+    TransitionRejected,
+    assert_transition,
+)
 
 type UuidFactory = Callable[[], UUID | str]
 type UtcClock = Callable[[], datetime]
@@ -185,7 +191,7 @@ def _expiry(value: object) -> datetime | None:
     """Require ``None`` or an aware datetime for a party's authentication expiry."""
     if value is not None and (not isinstance(value, datetime) or value.utcoffset() is None):
         raise TypeError("consumer_expires_at must be None or an aware datetime")
-    return value
+    return None if value is None else value.astimezone(UTC)
 
 
 def _callback_host(address: str) -> str:
@@ -325,6 +331,10 @@ class DspProvider:
         state step, so very short intervals cost CPU.
     :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
         keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
+    :param state: State handler holding the provider's negotiations, transfers
+        and agreements; by default a new
+        :class:`~httk.serve.dsp.state.SingleProcessMemoryStateHandler`, which
+        serves one process.
     :param allow_private_callback_addresses: Admit callback addresses whose
         host is a private, loopback or other rejected address literal,
         ``localhost`` or a numeric IPv4 shorthand, and let the default callback
@@ -350,6 +360,7 @@ class DspProvider:
         utc_clock: UtcClock | None = None,
         expiry_sweep_interval: timedelta = timedelta(minutes=1),
         limits: DspLimits | None = None,
+        state: DspStateHandler | None = None,
         allow_private_callback_addresses: bool = False,
     ) -> None:
         if not isinstance(config, DspProviderConfig):
@@ -373,6 +384,8 @@ class DspProvider:
             raise TypeError("expiry_sweep_interval must be a timedelta")
         if expiry_sweep_interval <= timedelta(0):
             raise ValueError("expiry_sweep_interval must be positive")
+        if state is not None and not isinstance(state, DspStateHandler):
+            raise TypeError("state must be a DspStateHandler")
         if catalogue_policy is not None and not isinstance(catalogue_policy, DspCataloguePolicy):
             raise TypeError("catalogue_policy must implement DspCataloguePolicy")
         if (store is None) == (publications is None):
@@ -399,7 +412,7 @@ class DspProvider:
         self._store = store
         self._inline_publications = inline
         self._limits = resolved_limits
-        self._state = DspState()
+        self._state: DspStateHandler = SingleProcessMemoryStateHandler() if state is None else state
         # Reservation tokens are minted here, unique to this provider object.
         self._worker = secrets.token_hex(8)
         self._tokens = itertools.count(1)
@@ -496,7 +509,7 @@ class DspProvider:
         now = self._utc_clock()
         if not isinstance(now, datetime) or now.utcoffset() is None:
             raise TypeError("utc_clock must return an aware datetime")
-        return now
+        return now.astimezone(UTC)
 
     def _settled_at(self, kind: ProcessKind, state: str | None) -> datetime | None:
         """Return the time to record for a process settling into ``state``: the clock's, on entry to a terminal state.
@@ -1976,7 +1989,8 @@ class DspProvider:
         never attempted: it raises :class:`DeferredDelivery` and changes
         nothing, releasing a reservation it made itself and keeping one
         ``reserved`` by the caller (a snapshot and token of
-        :meth:`DspState.reserve_negotiation` or :meth:`DspState.reserve_expired`).
+        :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_negotiation` or
+        :meth:`~httk.serve.dsp.state.DspStateHandler.reserve_expired`).
         A non-termination callback that fails is followed by the provider's
         termination of the process (see :meth:`_terminate_after_failure`).
         """

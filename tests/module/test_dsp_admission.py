@@ -33,7 +33,7 @@ from httk.serve.dsp import provider as dsp_provider
 from httk.serve.dsp._scheduler import MAX_DEFERRALS, CallbackScheduler, DeferredDelivery, Delivery
 from httk.serve.dsp.errors import process_not_found
 from httk.serve.dsp.models import AgreementRecord, freeze_json
-from httk.serve.dsp.state import DspState
+from httk.serve.dsp.state import SingleProcessMemoryStateHandler
 from httk.serve.http.webhook import (
     CallbackCapacityError,
     PinnedHttpsJsonPoster,
@@ -233,7 +233,7 @@ def _assert_scheduler_idle(scheduler: CallbackScheduler) -> None:
     assert (scheduler._running_hosts, scheduler._running_background, scheduler._processes) == ({}, 0, {})
 
 
-def _assert_indexes_resolve(state: DspState) -> None:
+def _assert_indexes_resolve(state: SingleProcessMemoryStateHandler) -> None:
     """Every index entry resolves to the record it names, and every record is indexed and counted."""
     for (consumer, agreement_id), pid in state._core._agreements.items():
         negotiation = state._core._negotiations[pid]
@@ -1530,7 +1530,7 @@ def test_a_data_credential_of_an_evicted_transfer_answers_the_uniform_401(tmp_pa
 
 def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
     async def exercise(seed: int) -> None:
-        state = DspState()
+        state = SingleProcessMemoryStateHandler()
         policy = freeze_json({"@id": "offer", "@type": "Offer", "target": "dataset"})
         records: list[NegotiationRecord | TransferRecord] = []
         for index in range(12):

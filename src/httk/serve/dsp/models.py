@@ -1,7 +1,7 @@
 """Immutable records and protocol errors for the Data Space Protocol provider."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from typing import Literal
 
@@ -152,6 +152,22 @@ class CatalogueProfile:
     dcat_data_services: tuple[DcatDataServiceProfile, ...]
 
 
+def _thawed_policy_reduce[R: AgreementRecord | NegotiationRecord](
+    record: R,
+) -> tuple[Callable[..., R], tuple[type[R], JsonValue, dict[str, object]]]:
+    """Return the pickling reduction of a record holding frozen policy JSON, with the policy thawed."""
+    values = {item.name: getattr(record, item.name) for item in fields(record) if item.name != "policy"}
+    return _unpickle_with_policy, (type(record), thaw_json(record.policy), values)
+
+
+def _unpickle_with_policy[R](cls: Callable[..., R], policy: JsonValue, values: dict[str, object]) -> R:
+    """Rebuild a pickled record from its other field values, freezing its thawed policy again."""
+    frozen = freeze_json(policy)
+    if not isinstance(frozen, Mapping):
+        raise TypeError("a record policy must be a JSON object")
+    return cls(policy=frozen, **values)
+
+
 @dataclass(frozen=True, slots=True)
 class AgreementRecord:
     """Record the provider-created agreement associated with a negotiation.
@@ -171,6 +187,10 @@ class AgreementRecord:
     assigner: str
     assignee: str
     timestamp: str
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the policy thawed; unpickling freezes it again."""
+        return _thawed_policy_reduce(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +224,10 @@ class NegotiationRecord:
     pending_transition: str | None = None
     delivery: DeliveryStatus = field(default_factory=DeliveryStatus)
     terminal_at: datetime | None = None
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the policy thawed; unpickling freezes it again."""
+        return _thawed_policy_reduce(self)
 
 
 @dataclass(frozen=True, slots=True)
