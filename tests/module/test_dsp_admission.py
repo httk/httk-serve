@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 from test_dsp_config import PartyAuthenticator, as_party, config, party
 from test_dsp_data_plane import DataHarness
 from test_dsp_identity import CALLBACK, OFFER, ONE, _message, _negotiation_request, _transfer_request
-from test_dsp_state import assert_claims_held
+from test_dsp_state import SERVICE, assert_claims_held
 
 from httk.serve.dsp import (
     DeliveryStatus,
@@ -123,7 +123,7 @@ def _provider(
         "callback_sender": sender,
         "utc_clock": clock or Clock(),
         "limits": limits or None,
-        "state": state,
+        "state": SingleProcessMemoryStateHandler() if state is None else state,
     }
     return DspProvider(config(), **values)  # type: ignore[arg-type]
 
@@ -1002,6 +1002,7 @@ def test_with_the_default_sender_a_tarpit_flood_does_not_delay_another_hosts_cal
             config(),
             publications=(DspPublicationRecord(dataset=ONE),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             utc_clock=Clock(),
         )
         per_host = provider.limits["callback_concurrency_per_host"]
@@ -1553,7 +1554,7 @@ def test_a_data_credential_of_an_evicted_transfer_answers_the_uniform_401(tmp_pa
 def test_every_index_resolves_after_any_sequence_of_evictions() -> None:
     async def exercise(seed: int) -> None:
         state = SingleProcessMemoryStateHandler()
-        await state.register("w", os.getpid())
+        await state.register("w", os.getpid(), provider=SERVICE)
         policy = freeze_json({"@id": "offer", "@type": "Offer", "target": "dataset"})
         records: list[NegotiationRecord | TransferRecord] = []
         for index in range(12):
@@ -1680,6 +1681,7 @@ def test_scheduler_and_state_accounting_returns_to_zero_after_any_sequence_of_op
             config(),
             publications=(DspPublicationRecord(dataset=ONE),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             callback_sender=sender,
             utc_clock=clock,
             limits=limits,  # type: ignore[arg-type]

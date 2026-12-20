@@ -13,6 +13,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspPublicationRecord,
     DspTransitionSuperseded,
+    SingleProcessMemoryStateHandler,
     callback_url,
 )
 from httk.serve.dsp.callbacks import DefaultCallbackSender, _CallbackTarget, _ResolvedAddress, _validate_callback_url
@@ -78,6 +79,7 @@ def test_provider_rejects_callback_bases_with_query_components() -> None:
             config(),
             publications=(DspPublicationRecord(dataset=publication()),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             automatic_progression=False,
         )
         message = request()
@@ -346,6 +348,7 @@ def test_callback_failure_retries_then_acknowledges_termination_only() -> None:
             config(),
             publications=(DspPublicationRecord(dataset=publication()),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,
@@ -382,6 +385,7 @@ def test_injected_sender_can_raise_transport_error() -> None:
             config(),
             publications=(DspPublicationRecord(dataset=publication()),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,
@@ -414,6 +418,7 @@ def test_superseded_termination_does_not_mask_callback_delivery_error(monkeypatc
             config(),
             publications=(DspPublicationRecord(dataset=publication()),),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation"]).__next__,

@@ -19,6 +19,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspProviderConfig,
     DspPublicationRecord,
+    SingleProcessMemoryStateHandler,
     create_data_plane_app,
     create_dsp_app,
 )
@@ -87,6 +88,8 @@ def create_app(
             ),
         ),
         authenticator=sessions,
+        # One server process, whose agreement prepare_app seeds through the Python API before serving.
+        state=SingleProcessMemoryStateHandler(),
         callback_sender=callback_sender,
         utc_clock=sessions.clock,
         # The TCK's callback listener is https://localhost:8443, a loopback address.

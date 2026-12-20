@@ -25,7 +25,7 @@ from test_dsp_sessions import (
 )
 
 from httk.serve import ASGIAppMount, compose_asgi_apps
-from httk.serve.dsp import DspProvider, DspPublicationRecord, create_dsp_app
+from httk.serve.dsp import DspProvider, DspPublicationRecord, SingleProcessMemoryStateHandler, create_dsp_app
 
 
 def _check_error(
@@ -185,6 +185,7 @@ def test_gate_failures_answer_the_json_500(caplog: pytest.LogCaptureFixture) -> 
         config(dsp_mount="/dsp"),
         publications=(DspPublicationRecord(dataset=ONE),),
         authenticator=_Misbehaving(identity="urn:uuid:party"),  # type: ignore[arg-type]  # deliberately malformed
+        state=SingleProcessMemoryStateHandler(),
     )
     app = compose_asgi_apps([ASGIAppMount("/dsp", create_dsp_app(provider))])
     with (

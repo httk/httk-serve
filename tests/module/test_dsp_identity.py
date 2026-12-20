@@ -19,6 +19,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspPublicationRecord,
     JsonValue,
+    SingleProcessMemoryStateHandler,
     create_dsp_app,
 )
 from httk.serve.dsp.validation import dsp_contract
@@ -73,6 +74,7 @@ def _provider(sender: Recorder | None = None, **changes: object) -> DspProvider:
     values: dict[str, object] = {
         "publications": (DspPublicationRecord(dataset=ONE),),
         "authenticator": PartyAuthenticator(),
+        "state": SingleProcessMemoryStateHandler(),
         "automatic_progression": False,
         "callback_sender": sender or Recorder(),
     }

@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 import pytest
 from test_dsp_config import PartyAuthenticator, config, party, publication
 
-from httk.serve.dsp import DSP_CONTEXT, DspProtocolError, DspProvider, DspPublicationRecord
+from httk.serve.dsp import (
+    DSP_CONTEXT,
+    DspProtocolError,
+    DspProvider,
+    DspPublicationRecord,
+    SingleProcessMemoryStateHandler,
+)
 
 
 class Sender:
@@ -42,6 +48,7 @@ def test_negotiation_selects_current_publication_and_requires_its_transfer_forma
             config(),
             publications=tuple(DspPublicationRecord(dataset=item) for item in (first, second)),
             authenticator=PartyAuthenticator(),
+            state=SingleProcessMemoryStateHandler(),
             automatic_progression=False,
             callback_sender=sender,
             uuid_factory=iter(["negotiation", "agreement", "transfer"]).__next__,

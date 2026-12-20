@@ -35,6 +35,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspPublicationRecord,
     JsonValue,
+    SingleProcessMemoryStateHandler,
     create_dsp_app,
 )
 from httk.serve.dsp import provider as dsp_provider
@@ -52,7 +53,7 @@ def _provider(**options: object) -> DspProvider:
     return DspProvider(
         config(dsp_mount="/dsp"),
         publications=(DspPublicationRecord(dataset=ONE), DspPublicationRecord(dataset=TWO)),
-        **options,  # type: ignore[arg-type]
+        **{"state": SingleProcessMemoryStateHandler(), **options},  # type: ignore[arg-type]
     )
 
 
@@ -244,6 +245,7 @@ def test_a_configured_body_limit_applies_to_every_dsp_area() -> None:
         config(dsp_mount="/dsp"),
         publications=(DspPublicationRecord(dataset=ONE),),
         authenticator=harness.sessions,
+        state=SingleProcessMemoryStateHandler(),
         callback_sender=_RecordingSender(),
         limits={"request_body_bytes": 512},
     )

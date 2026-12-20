@@ -39,8 +39,10 @@ _EXIT_SECONDS = 10.0
 
 _LOST = "DSP state manager connection lost"
 _NOT_OPEN = (
-    "the MultiprocessMemoryStateHandler is not open: the application lifespan (`--lifespan on`) "
-    "opens it, connecting to the DspStateManager"
+    "the MultiprocessMemoryStateHandler is not open: the DSP application's lifespan opens it, connecting to "
+    "the DspStateManager, so the lifespan must run: compose the application with compose_asgi_apps (a "
+    "Starlette Mount does not run it) and keep the server's lifespan on; or pass "
+    "state=SingleProcessMemoryStateHandler() for a server of one process"
 )
 
 _secret_errors: list[str] = []
@@ -254,8 +256,11 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
     waits for the result and then re-raises the cancellation. A hung manager
     hangs the calls.
 
-    The handler connects at :meth:`open`, which the application lifespan
-    (``--lifespan on``) calls; it raises :class:`RuntimeError` before. A
+    The handler connects at :meth:`open`, which the lifespan of the
+    application of :func:`~httk.serve.dsp.api.create_dsp_app` calls, so that
+    lifespan must run (a Starlette ``Mount`` does not run it;
+    :func:`~httk.serve.compose_asgi_apps` does); a call raises
+    :class:`RuntimeError` before. A
     connection lost later calls ``on_lost`` once and raises
     :class:`RuntimeError` from that call and every later one.
 
@@ -345,7 +350,8 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
                 directory = self._manager_directory()
                 if directory is None:
                     raise RuntimeError(
-                        f"{DSP_STATE_MANAGER_VARIABLE} is not set: run the server inside `with DspStateManager():`"
+                        f"{DSP_STATE_MANAGER_VARIABLE} is not set: run the server inside `with DspStateManager():`, "
+                        "or pass state=SingleProcessMemoryStateHandler() for a server of one process"
                     )
                 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="httk-dsp-state")
                 connecting = self._connecting = (os.getpid(), executor, executor.submit(self._connect, directory))
@@ -646,9 +652,9 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
         """Clear a process's claim if it is still ``claim``."""
         return await self._call("disown", kind, provider_pid, claim)
 
-    async def register(self, worker: str, pid: int) -> None:
+    async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership."""
-        await self._call("register", worker, pid)
+        await self._call("register", worker, pid, provider=provider)
 
     async def retire(self, worker: str) -> None:
         """End a worker lifetime; its reservations and claims are orphaned from now on."""

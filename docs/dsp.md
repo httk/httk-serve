@@ -113,13 +113,18 @@ at `POST <DSP root>/session`, which `create_dsp_app` serves through its
 `endpoints` argument:
 
 ```python
-from httk.serve.dsp import DspProvider, create_dsp_app
+from httk.serve.dsp import DspProvider, MultiprocessMemoryStateHandler, create_dsp_app
 from httk.serve.http import AnonymousSessions, create_anonymous_session_app
 
-sessions = AnonymousSessions()
+key = MultiprocessMemoryStateHandler.from_environment().shared_secret("anonymous-sessions")
+sessions = AnonymousSessions(key=key)
 provider = DspProvider(config, store=store, authenticator=sessions)
 app = create_dsp_app(provider, endpoints={"session": create_anonymous_session_app(sessions)})
 ```
+
+Each worker process of the server builds this application; see
+[State and worker processes](#state-and-worker-processes) for the state
+handler and the session key.
 
 Each `endpoints` key is one route-relative path segment below the DSP root
 (not `.well-known`, not the DSP version, without `/` or control characters),
@@ -219,6 +224,64 @@ previous credential stays valid and the new one is dropped. A
 repeated request for a transfer that is `SUSPENDED`, `COMPLETED`, `TERMINATED`
 or out of sync is only answered: it still gets `201` with the transfer's
 document, and nothing is sent.
+
+### State and worker processes
+
+A provider with an authenticator keeps its negotiations, transfers and
+agreements, by default, in a `MultiprocessMemoryStateHandler`: in the memory
+of a `DspStateManager` process that every worker process of the server shares.
+Run the server inside the manager, and build each worker's application in a
+factory (here `create_app`, returning the application above):
+
+```python
+import uvicorn
+
+from httk.serve.dsp import DspStateManager
+
+if __name__ == "__main__":
+    with DspStateManager():
+        uvicorn.run("my.app:create_app", factory=True, workers=4)
+```
+
+- The lifespan of the application of `create_dsp_app` connects the handler to
+  the manager, so it must run. Keep the server's lifespan on (uvicorn's
+  default), and compose the application with `compose_asgi_apps`, which runs
+  the lifespans of what it mounts; a Starlette or FastAPI `Mount` does not. A
+  data plane of `create_data_plane_app` served alone never opens the handler.
+- A setup that cannot work fails the startup, which makes uvicorn stop the
+  whole server: no manager, a shared secret that cannot be read, a
+  `SingleProcessMemoryStateHandler` in a worker of a manager (the
+  `HTTK_SERVE_DSP_STATE_MANAGER` environment variable is set), an
+  `AnonymousSessions` drawing its own key, or a manager already holding the
+  state of a provider with another `service_id`: serve each authenticated
+  provider from a server of its own, with its own `DspStateManager`. These checks run only in the lifespan, and the
+  single-process check only inside a manager: a
+  `SingleProcessMemoryStateHandler` under `--workers N` without a manager is
+  not detected, and each worker then keeps state of its own. After a failed
+  startup, uvicorn with several workers exits with status 0, which a service
+  manager watching the status does not see as a failure; a single process
+  exits with status 3.
+- The manager generates the `anonymous-sessions` key and shares it with every
+  worker, so a token issued by one worker is accepted by all. The key is lost
+  when the manager stops, which ends every anonymous session; to keep sessions
+  across restarts, pass a key of your own as `AnonymousSessions(key=...)`.
+- The manager runs as `python -P -m httk.serve.dsp._state_server`: `-P` keeps
+  the working directory off `sys.path`, so *httk-serve* must be importable
+  without it (installed, or on `PYTHONPATH`).
+- A server of one process, and a provider called directly as a library
+  without the application lifespan, pass
+  `state=SingleProcessMemoryStateHandler()`; without the lifespan, the default
+  handler refuses every call. The lifespan opens a handler passed as `state`
+  but never closes it, since it may serve other providers too: its caller
+  closes it. The default handler is closed when the provider's last running
+  application stops.
+- The process limits are shared by the workers. The callback limits
+  (`callback_concurrency`, `callback_concurrency_per_host`,
+  `pending_callbacks` and `pending_callbacks_per_party`) are per worker, so
+  the effective bounds, also the outbound bound per callback host, are the
+  limit times the number of workers.
+- A hung manager hangs the DSP calls of every worker: only the manager's exit
+  is detected, which stops the server.
 
 ## Untrusted input: limits, identifiers and no echo
 
@@ -732,7 +795,7 @@ the authenticator and the provider disagree on the time. To keep them agreeing,
 give both the same clock:
 
 ```python
-sessions = AnonymousSessions(clock=clock)
+sessions = AnonymousSessions(key=key, clock=clock)
 provider = DspProvider(config, store=store, authenticator=sessions, utc_clock=sessions.clock)
 ```
 

@@ -20,7 +20,7 @@ from multiprocessing.managers import RemoteError
 from types import MappingProxyType
 
 import pytest
-from test_dsp_state import NO_LIMITS, NOW, negotiation, transfer
+from test_dsp_state import NO_LIMITS, NOW, SERVICE, negotiation, transfer
 
 from httk.serve.dsp import multiprocess
 from httk.serve.dsp.models import AgreementRecord, DeliveryStatus, freeze_json
@@ -226,7 +226,7 @@ def test_a_handler_is_used_only_once_opened_and_opening_needs_a_reachable_manage
 ) -> None:
     monkeypatch.delenv(DSP_STATE_MANAGER_VARIABLE, raising=False)
     handler = MultiprocessMemoryStateHandler.from_environment()
-    with pytest.raises(RuntimeError, match=r"the application lifespan \(`--lifespan on`\)"):
+    with pytest.raises(RuntimeError, match="the DSP application.s lifespan opens it"):
         asyncio.run(handler.negotiation("provider"))
     with pytest.raises(RuntimeError, match="DspStateManager"):
         asyncio.run(handler.open())
@@ -241,7 +241,7 @@ def test_a_handler_is_used_only_once_opened_and_opening_needs_a_reachable_manage
 def test_a_lost_connection_is_reported_once_and_refuses_every_later_call(manager: DspStateManager, loss: str) -> None:
     lost: list[bool] = []
     handler = _opened(manager, on_lost=lambda: lost.append(True))
-    asyncio.run(handler.register("w", os.getpid()))
+    asyncio.run(handler.register("w", os.getpid(), provider=SERVICE))
 
     async def in_flight() -> None:
         server = _server_pid(manager)
@@ -262,7 +262,7 @@ def test_a_lost_connection_is_reported_once_and_refuses_every_later_call(manager
         with pytest.raises(RuntimeError, match="DSP state manager connection lost"):
             asyncio.run(handler.negotiation("provider"))
     with pytest.raises(RuntimeError, match="connection lost"):
-        asyncio.run(handler.register("w", os.getpid()))
+        asyncio.run(handler.register("w", os.getpid(), provider=SERVICE))
     assert lost == [True]
 
 
@@ -314,7 +314,7 @@ def test_exceptions_and_records_cross_unchanged(manager: DspStateManager) -> Non
     )
 
     async def outcomes(handler: DspStateHandler) -> list[object]:
-        await handler.register("w", os.getpid())
+        await handler.register("w", os.getpid(), provider=SERVICE)
         stored = await handler.create_negotiation(record, **NO_LIMITS)
         assert stored == record == await handler.negotiation("provider")
         assert isinstance((await handler.negotiation("provider")).policy, MappingProxyType)
@@ -352,7 +352,7 @@ from httk.serve.dsp.models import NegotiationRecord, freeze_json
 async def work() -> None:
     handler = MultiprocessMemoryStateHandler(sys.argv[1])
     await handler.open()
-    await handler.register("c", os.getpid())
+    await handler.register("c", os.getpid(), provider="https://provider.example/services/one")
     record = NegotiationRecord("child", "c", "https://consumer.example/callback", "REQUESTED", freeze_json({}), "party", None)
     await handler.create_negotiation(record, processes_per_party=None, processes=None, claim="c:1:agreement")
 
@@ -378,7 +378,7 @@ def test_worker_processes_share_the_state_and_a_dead_workers_claim_is_recovered(
     }
     try:
         assert worker.stdout is not None and worker.stdout.readline() == b"done\n"
-        asyncio.run(handler.register("a", os.getpid()))
+        asyncio.run(handler.register("a", os.getpid(), provider=SERVICE))
         assert asyncio.run(handler.negotiation("child")).claim == "c:1:agreement"
         assert asyncio.run(handler.recover("a", **recover)) == ()  # type: ignore[arg-type]
     finally:
@@ -467,7 +467,7 @@ def test_concurrent_opens_make_one_connection(manager: DspStateManager, monkeypa
 
     async def exercise() -> None:
         await asyncio.gather(*(handler.open() for _open in range(5)))
-        await handler.register("w", os.getpid())
+        await handler.register("w", os.getpid(), provider=SERVICE)
 
     asyncio.run(exercise())
     assert len(connections) == 1
@@ -478,7 +478,7 @@ def test_a_closed_handler_lets_its_calls_complete_and_reopens(manager: DspStateM
     server = _server_pid(manager)
 
     async def close_in_flight() -> None:
-        await handler.register("w", os.getpid())
+        await handler.register("w", os.getpid(), provider=SERVICE)
         _stop(server)
         calls = [
             asyncio.ensure_future(handler.create_negotiation(negotiation(), **NO_LIMITS)),

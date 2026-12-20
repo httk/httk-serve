@@ -28,6 +28,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspPublicationRecord,
     JsonValue,
+    SingleProcessMemoryStateHandler,
     create_data_plane_app,
     create_dsp_app,
 )
@@ -136,6 +137,7 @@ class DataHarness(Harness):
             config(dsp_mount="/dsp"),
             publications=tuple(DspPublicationRecord(dataset=item) for item in (ONE, SECRET, OTHER, TABLE)),
             authenticator=self.sessions,
+            state=SingleProcessMemoryStateHandler(),
             callback_sender=sender,
             utc_clock=lambda: self.now,
         )
@@ -313,6 +315,7 @@ def test_companion_services_serve_only_downloadable_datasets_unless_listed() -> 
             DspPublicationRecord(service=listed),
         ),
         authenticator=AnonymousSessions(key=KEY),
+        state=SingleProcessMemoryStateHandler(),
     )
     services = {item.id: item.serves_dataset_ids for item in provider.profile.dcat_data_services}
     assert services == {default.id: (ONE.dataset.id,), listed.id: (ONE.dataset.id, SECRET.dataset.id)}
@@ -344,6 +347,7 @@ def test_unsupported_protected_publications_fail_at_snapshot(publication: DspDat
         config(),
         publications=(DspPublicationRecord(dataset=ONE), DspPublicationRecord(dataset=publication)),
         authenticator=AnonymousSessions(key=KEY),
+        state=SingleProcessMemoryStateHandler(),
     )
     with pytest.raises(ValueError, match=message):
         _ = provider.profile
@@ -940,6 +944,7 @@ def test_content_negotiation_needs_a_catalogue_service_listing_the_protected_dat
                 DspPublicationRecord(service=service),
             ),
             authenticator=AnonymousSessions(key=KEY),
+            state=SingleProcessMemoryStateHandler(),
         )
 
     with pytest.raises(ValueError, match="protected datasets must be listed"):

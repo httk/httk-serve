@@ -44,6 +44,7 @@ from httk.serve.dsp.state import (
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
     _MemoryStateCore,
+    _ProviderMismatch,
     assert_transition,
 )
 
@@ -51,6 +52,9 @@ ALICE = "urn:example:party:alice"
 BOB = "urn:example:party:bob"
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 NO_LIMITS: dict[str, int | None] = {"processes_per_party": None, "processes": None}
+
+SERVICE = config().service_id
+"""Identity of the test providers, which register on the handlers that tests register workers on directly."""
 
 
 class SuspendingHandler(SingleProcessMemoryStateHandler):
@@ -176,7 +180,7 @@ def handler(request: pytest.FixtureRequest) -> Iterator[DspStateHandler]:
 
         async def register() -> None:
             for worker in WORKERS:
-                await handler.register(worker, os.getpid())
+                await handler.register(worker, os.getpid(), provider=SERVICE)
 
         asyncio.run(register())
         yield handler
@@ -935,6 +939,21 @@ def _recover(handler: DspStateHandler, worker: str = "a", **options: object) -> 
     return handler.recover(worker, **arguments)  # type: ignore[arg-type]
 
 
+def test_the_first_registration_binds_the_state_to_its_provider(handler: DspStateHandler) -> None:
+    """The fixture registered workers of ``SERVICE``: no other provider's worker may register."""
+
+    async def exercise() -> None:
+        await handler.register("same", os.getpid(), provider=SERVICE)
+        # A ValueError of its own class, also across the manager, so that only it gets the remedy.
+        with pytest.raises(_ProviderMismatch, match="already holds the processes of provider 'https://provider"):
+            await handler.register("other", os.getpid(), provider="https://provider.example/services/two")
+        with pytest.raises(ValueError, match="provider must be a non-empty string"):
+            await handler.register("other", os.getpid(), provider="")
+        await handler.retire("same")
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.usefixtures("liveness")
 def test_a_worker_is_alive_from_its_registration_until_retired(handler: DspStateHandler) -> None:
     async def exercise() -> None:
@@ -943,10 +962,10 @@ def test_a_worker_is_alive_from_its_registration_until_retired(handler: DspState
         reserve = handler.reserve_negotiation
         with pytest.raises(ValueError, match="not registered"):
             await reserve("provider", expected_states=expected, transition="offer", token="x:1:offer")
-        await handler.register("x", os.getpid())
-        await handler.register("x", os.getpid())  # again, for the same process: nothing changes
+        await handler.register("x", os.getpid(), provider=SERVICE)
+        await handler.register("x", os.getpid(), provider=SERVICE)  # again, for the same process: nothing changes
         with pytest.raises(ValueError, match="another process"):
-            await handler.register("x", os.getpid() + 1)
+            await handler.register("x", os.getpid() + 1, provider=SERVICE)
         await reserve("provider", expected_states=expected, transition="offer", token="x:2:offer")
         await handler.retire("x")
         await handler.retire("x")  # a worker no longer registered: nothing changes
@@ -955,10 +974,10 @@ def test_a_worker_is_alive_from_its_registration_until_retired(handler: DspState
         with pytest.raises(ValueError, match="not registered"):
             await reserve("provider", expected_states=expected, transition="offer", token="x:3:offer")
         with pytest.raises(ValueError, match="exited"):
-            await handler.register("gone", _exited_child())
+            await handler.register("gone", _exited_child(), provider=SERVICE)
         for worker, pid in (("", os.getpid()), ("a:b", os.getpid()), ("y", 0), ("y", -1), ("y", 2**31), ("y", True)):
             with pytest.raises(ValueError, match="worker must|pid must"):
-                await handler.register(worker, pid)
+                await handler.register(worker, pid, provider=SERVICE)
 
     asyncio.run(exercise())
 
@@ -973,7 +992,7 @@ def test_without_a_pidfd_a_process_signalled_without_permission_is_alive(monkeyp
         raise PermissionError(pid, signal)
 
     try:
-        asyncio.run(handler.register("c", child.pid))
+        asyncio.run(handler.register("c", child.pid, provider=SERVICE))
         monkeypatch.setattr(os, "kill", refused)
         asyncio.run(handler.create_negotiation(negotiation(), **NO_LIMITS, claim="c:1:agreement"))
         assert set(handler._core._workers) == {"c"}
@@ -988,12 +1007,12 @@ def test_without_a_pidfd_a_process_signalled_without_permission_is_alive(monkeyp
 def test_a_worker_whose_process_exited_is_not_registered_again(handler: DspStateHandler) -> None:
     """Not even for the process id it was registered with."""
     child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
-    asyncio.run(handler.register("ended", child.pid))
+    asyncio.run(handler.register("ended", child.pid, provider=SERVICE))
     assert child.stdin is not None
     child.stdin.close()
     child.wait()
     with pytest.raises(ValueError, match="exited"):
-        asyncio.run(handler.register("ended", child.pid))
+        asyncio.run(handler.register("ended", child.pid, provider=SERVICE))
 
 
 @pytest.mark.usefixtures("liveness")
@@ -1003,7 +1022,7 @@ def test_a_worker_whose_process_exits_is_dead(handler: DspStateHandler) -> None:
     child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
 
     async def claim_as_child() -> None:
-        await handler.register("c", child.pid)
+        await handler.register("c", child.pid, provider=SERVICE)
         await handler.create_negotiation(negotiation(), **NO_LIMITS, claim="c:1:agreement")
 
     try:
@@ -1029,7 +1048,7 @@ def test_every_operation_creating_ownership_refuses_a_dead_worker_and_changes_no
         expired = replace(negotiation(), consumer_expires_at=NOW - timedelta(seconds=1))
         await handler.create_negotiation(expired, **NO_LIMITS)
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
-        await handler.register("x", os.getpid())
+        await handler.register("x", os.getpid(), provider=SERVICE)
         await handler.retire("x")
         snapshot = (await handler.negotiation("provider"), await handler.transfer("transfer"))
         expected = frozenset({"REQUESTED"})
@@ -1076,7 +1095,7 @@ def test_recovery_gives_a_terminal_process_no_claim(handler: DspStateHandler) ->
     async def exercise() -> None:
         terminated = replace(negotiation(), state="TERMINATED", terminal_at=NOW)
         await handler.create_negotiation(terminated, **NO_LIMITS)
-        await handler.register("x", os.getpid())
+        await handler.register("x", os.getpid(), provider=SERVICE)
         await handler.reserve_negotiation(
             "provider", expected_states=frozenset({"TERMINATED"}), transition="agreement", token="x:1:agreement"
         )
@@ -1094,7 +1113,7 @@ async def _owed_by_d(handler: DspStateHandler) -> None:
     Every process belongs to ALICE; ``b`` stays alive.
     """
     requested, started = frozenset({"REQUESTED"}), frozenset({"STARTED"})
-    await handler.register("d", os.getpid())
+    await handler.register("d", os.getpid(), provider=SERVICE)
     claims = {
         "agreement": "d:1:agreement",
         "termination": "d:4:termination",
@@ -1253,7 +1272,7 @@ def test_recovery_hands_over_steps_within_its_limits_and_settles_the_rest_regard
 ) -> None:
     async def exercise() -> None:
         requested = frozenset({"REQUESTED"})
-        await handler.register("d", os.getpid())
+        await handler.register("d", os.getpid(), provider=SERVICE)
         for index, consumer in enumerate((ALICE, ALICE, ALICE, BOB, BOB)):
             pid = f"claimed{index}"
             await handler.create_negotiation(
@@ -1506,7 +1525,7 @@ def test_single_process_credential_index_holds_only_live_digests() -> None:
 
     async def exercise() -> None:
         handler = SingleProcessMemoryStateHandler()
-        await handler.register("w", os.getpid())
+        await handler.register("w", os.getpid(), provider=SERVICE)
         indexed = handler._core._data_credentials
         started = frozenset({"REQUESTED", "STARTED"})
         await handler.get_or_create_transfer_for_consumer(transfer(), **NO_LIMITS)
@@ -1554,10 +1573,10 @@ def test_single_process_core_forgets_dead_workers_at_once(liveness: str) -> None
     ]
 
     async def setup() -> None:
-        await handler.register("a", os.getpid())
-        await handler.register("e", children[2].pid)  # owns nothing
+        await handler.register("a", os.getpid(), provider=SERVICE)
+        await handler.register("e", children[2].pid, provider=SERVICE)  # owns nothing
         for name, child in zip("cd", children, strict=False):
-            await handler.register(name, child.pid)
+            await handler.register(name, child.pid, provider=SERVICE)
             await handler.create_negotiation(
                 replace(negotiation(), provider_pid=name), **NO_LIMITS, claim=f"{name}:1:agreement"
             )

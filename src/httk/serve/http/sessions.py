@@ -115,7 +115,8 @@ class AnonymousSessions:
     continuity, not by any external identity.
 
     :param key: HMAC key of at least 32 bytes. By default a random key is drawn
-        for this object, so tokens do not survive a restart.
+        for this object (see :attr:`key_is_generated`), so tokens do not survive
+        a restart and are not accepted by another process.
     :param lifetime: Token lifetime in whole seconds, from 1 second to 366 days.
     :param clock: Optional source of the current time, returning an aware
         datetime. It is called once here to check that it does.
@@ -133,6 +134,7 @@ class AnonymousSessions:
         lifetime: timedelta = timedelta(hours=24),
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        self._key_is_generated = key is None
         if key is None:
             key = secrets.token_bytes(_MINIMUM_KEY_BYTES)
         elif not isinstance(key, bytes):
@@ -154,6 +156,11 @@ class AnonymousSessions:
     def auth(self) -> dict[str, str]:
         """Return the ``auth`` object naming this protocol, as a DSP version-discovery entry carries it."""
         return {"protocol": ANONYMOUS_SESSION_PROTOCOL, "version": ANONYMOUS_SESSION_VERSION}
+
+    @property
+    def key_is_generated(self) -> bool:
+        """Whether the key was drawn for this object, no ``key`` being given, so that only this object accepts its tokens."""
+        return self._key_is_generated
 
     @property
     def clock(self) -> Callable[[], datetime]:

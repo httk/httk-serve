@@ -59,6 +59,7 @@ from .models import (
     freeze_json,
     thaw_json,
 )
+from .multiprocess import DSP_STATE_MANAGER_VARIABLE, MultiprocessMemoryStateHandler
 from .serializers import (
     serialize_agreement,
     serialize_negotiation,
@@ -71,6 +72,7 @@ from .state import (
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
     TransitionRejected,
+    _ProviderMismatch,
     assert_transition,
 )
 
@@ -355,9 +357,24 @@ class DspProvider:
     :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
         keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
     :param state: State handler holding the provider's negotiations, transfers
-        and agreements; by default a new
-        :class:`~httk.serve.dsp.state.SingleProcessMemoryStateHandler`, which
-        serves one process.
+        and agreements. By default, with ``authenticator``, a
+        :class:`~httk.serve.dsp.multiprocess.MultiprocessMemoryStateHandler`
+        of the :class:`~httk.serve.dsp.multiprocess.DspStateManager` that
+        :data:`~httk.serve.dsp.multiprocess.DSP_STATE_MANAGER_VARIABLE` names,
+        which the application lifespan of
+        :func:`~httk.serve.dsp.api.create_dsp_app` connects to; a server of one
+        process, and a provider used as a library without that lifespan, pass
+        a :class:`~httk.serve.dsp.state.SingleProcessMemoryStateHandler`.
+        Without ``authenticator`` the provider holds no process state, and the
+        default is a single-process handler. The lifespan opens the handler at
+        every start; it closes a default handler when the provider's last
+        running application has stopped, but never one given here, which may
+        serve other providers and which its caller closes. The state of a
+        handler, and so of a manager, belongs to one provider: the binding is
+        by ``service_id`` and is enforced when a worker registers, at
+        lifespan startup. Serve each authenticated provider from a server of
+        its own, with its own
+        :class:`~httk.serve.dsp.multiprocess.DspStateManager`.
     :param allow_private_callback_addresses: Admit callback addresses whose
         host is a private, loopback or other rejected address literal,
         ``localhost`` or a numeric IPv4 shorthand, and let the default callback
@@ -441,7 +458,14 @@ class DspProvider:
         self._store = store
         self._inline_publications = inline
         self._limits = resolved_limits
-        self._state: DspStateHandler = SingleProcessMemoryStateHandler() if state is None else state
+        self._owns_state = state is None
+        if state is None:
+            state = (
+                SingleProcessMemoryStateHandler()
+                if authenticator is None
+                else MultiprocessMemoryStateHandler.from_environment()
+            )
+        self._state: DspStateHandler = state
         # Reservation and claim tokens are minted here, unique to this provider object.
         # The worker id names one registration lifetime in the state handler, registered
         # lazily before its first token; ended lifetimes wait in _retiring to be retired.
@@ -481,6 +505,52 @@ class DspProvider:
     def _application_started(self) -> None:
         """Count one more running serving application of this provider."""
         self._running_applications += 1
+
+    async def _open_state(self) -> None:
+        """Open the state handler at an application's startup, refusing a deployment that cannot serve the DSP.
+
+        A provider with an authenticator also registers its worker lifetime,
+        which binds the handler's state to this provider.
+
+        :raises RuntimeError: If the handler cannot open; if an explicit
+            single-process handler of a provider with an authenticator runs in
+            a worker among several, which
+            :data:`~httk.serve.dsp.multiprocess.DSP_STATE_MANAGER_VARIABLE`
+            shows; if a multiprocess handler could not read a shared secret,
+            or its provider's authenticator reports ``key_is_generated``, a
+            key of the worker's own; or if the state belongs to another
+            provider.
+        """
+        state = self._state
+        await state.open()
+        if (
+            self._authenticator is not None
+            and isinstance(state, SingleProcessMemoryStateHandler)
+            and DSP_STATE_MANAGER_VARIABLE in os.environ
+        ):
+            raise RuntimeError(
+                f"{DSP_STATE_MANAGER_VARIABLE} is set, so this process is one of several workers of a "
+                "DspStateManager, but the DSP provider keeps its state in a SingleProcessMemoryStateHandler "
+                "of its own: use the default MultiprocessMemoryStateHandler"
+            )
+        if isinstance(state, MultiprocessMemoryStateHandler):
+            state.raise_recorded_error()
+            if getattr(self._authenticator, "key_is_generated", False):
+                raise RuntimeError(
+                    "the DSP provider's authenticator drew a key of this worker's own, so another worker rejects "
+                    "its tokens: pass AnonymousSessions(key=MultiprocessMemoryStateHandler.from_environment()"
+                    '.shared_secret("anonymous-sessions")) or a key of your own'
+                )
+        if self._authenticator is not None:
+            try:
+                await self._lifetime()
+            except _ProviderMismatch as error:
+                remedy = (
+                    "serve each authenticated provider from a server of its own, with its own DspStateManager"
+                    if isinstance(state, MultiprocessMemoryStateHandler)
+                    else "give each provider a state handler of its own"
+                )
+                raise RuntimeError(f"cannot register this DSP provider: {error}; {remedy}") from error
 
     def _application_stopping(self) -> bool:
         """Count one more serving application beginning to stop; return whether it is the last still running."""
@@ -648,7 +718,7 @@ class DspProvider:
         # Until the current lifetime is registered: one ended meanwhile is retired by a later call.
         while not self._registered:
             worker = self._worker
-            await self._state.register(worker, os.getpid())
+            await self._state.register(worker, os.getpid(), provider=self.config.service_id)
             self._registered = worker == self._worker
 
     def _mint(self, purpose: str) -> str:

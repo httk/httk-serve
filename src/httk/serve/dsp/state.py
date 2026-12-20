@@ -29,6 +29,10 @@ class ProcessLimitReached(RuntimeError):
     """Report that storing a new process would exceed a process limit; nothing was stored."""
 
 
+class _ProviderMismatch(ValueError):
+    """Report that a worker of one provider registers on state bound to another provider."""
+
+
 class ClaimUnchanged(Enum):
     """Marker for the ``claim`` argument of a failure or release that leaves the process's claim as it is.
 
@@ -123,6 +127,8 @@ class _MemoryStateCore:
         self._records_by_party: dict[str, int] = {}
         # Registered worker lifetimes: their process id, and a pidfd of that process where one is open.
         self._workers: dict[str, tuple[int, int | None]] = {}
+        # The provider the first registration bound the state to; no other may register.
+        self._provider: str | None = None
 
     def _alive(self, worker: str) -> bool:
         """Return whether ``worker`` is registered and its process has not exited, under the lock.
@@ -157,13 +163,17 @@ class _MemoryStateCore:
         if entry is not None and entry[1] is not None:
             os.close(entry[1])
 
-    def register(self, worker: str, pid: int) -> None:
-        """Register a worker lifetime running in process ``pid``."""
+    def register(self, worker: str, pid: int, *, provider: str) -> None:
+        """Register a worker lifetime of ``provider`` running in process ``pid``."""
         if not isinstance(worker, str) or not worker or ":" in worker:
             raise ValueError("worker must be a non-empty string without ':'")
         if not isinstance(pid, int) or isinstance(pid, bool) or not 0 < pid < 2**31:
             raise ValueError("pid must be a positive process id")
+        if not isinstance(provider, str) or not provider:
+            raise ValueError("provider must be a non-empty string")
         with self._lock:
+            if self._provider is not None and self._provider != provider:
+                raise _ProviderMismatch(f"the DSP state already holds the processes of provider {self._provider!r}")
             entry = self._workers.get(worker) if self._alive(worker) else None
             if entry is not None:
                 if entry[0] != pid:
@@ -182,6 +192,7 @@ class _MemoryStateCore:
             if pidfd is None and not _process_exists(pid):
                 raise ValueError("the worker's process has exited")
             self._workers[worker] = (pid, pidfd)
+            self._provider = provider
 
     def retire(self, worker: str) -> None:
         """End a worker lifetime."""
@@ -1333,7 +1344,7 @@ class DspStateHandler(ABC):
         """
 
     @abstractmethod
-    async def register(self, worker: str, pid: int) -> None:
+    async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership.
 
         Registering a registered worker again with the same process changes
@@ -1344,12 +1355,18 @@ class DspStateHandler(ABC):
         elsewhere it asks ``os.kill(pid, 0)``, which takes a zombie, or a new
         process reusing the pid, for the worker's.
 
+        The first registration binds the state to its ``provider``: the
+        processes of one provider are never mixed with another's.
+
         :param worker: Worker identifier: the text before the first ``:`` of
             every claim and reservation token the lifetime mints. A fresh one
             for every lifetime.
         :param pid: Process the worker runs in.
+        :param provider: Identity of the provider the worker serves, its
+            ``service_id``.
         :raises ValueError: If ``worker`` is empty or contains ``:``, ``pid``
-            is not a positive 32-bit process id, the worker is registered for
+            is not a positive 32-bit process id, ``provider`` is empty, the
+            state is bound to another provider, the worker is registered for
             another process, or the process has exited.
         """
 
@@ -1655,9 +1672,9 @@ class SingleProcessMemoryStateHandler(DspStateHandler):
         """Clear a process's claim if it is still ``claim``."""
         return self._core.disown(kind, provider_pid, claim)
 
-    async def register(self, worker: str, pid: int) -> None:
+    async def register(self, worker: str, pid: int, *, provider: str) -> None:
         """Register a worker lifetime, before it creates any ownership."""
-        self._core.register(worker, pid)
+        self._core.register(worker, pid, provider=provider)
 
     async def retire(self, worker: str) -> None:
         """End a worker lifetime; its reservations and claims are orphaned from now on."""

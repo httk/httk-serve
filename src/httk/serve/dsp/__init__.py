@@ -47,8 +47,15 @@ from .models import (
     OfferProfile,
     TransferRecord,
 )
+from .multiprocess import DSP_STATE_MANAGER_VARIABLE, DspStateManager, MultiprocessMemoryStateHandler
 from .provider import DspProvider, UtcClock, UuidFactory, catalogue_fingerprint
-from .state import TransitionRejected
+from .state import (
+    ClaimUnchanged,
+    DspStateHandler,
+    ProcessLimitReached,
+    SingleProcessMemoryStateHandler,
+    TransitionRejected,
+)
 
 __all__ = [
     "DATA_PLANE_REALM",
@@ -62,6 +69,7 @@ __all__ = [
     "DSP_2025_1_SPECIFICATIONS",
     "DSP_CONTEXT",
     "DSP_MINIMAL_PROFILE",
+    "DSP_STATE_MANAGER_VARIABLE",
     "DSP_VERSION",
     "EU_FILE_TYPE_CSV",
     "EU_FILE_TYPE_JSON",
@@ -75,6 +83,7 @@ __all__ = [
     "CallbackSender",
     "CallbackTransportError",
     "CatalogueProfile",
+    "ClaimUnchanged",
     "ConsumerAuthenticator",
     "DataServiceProfile",
     "DatasetProfile",
@@ -91,11 +100,16 @@ __all__ = [
     "DspProviderConfig",
     "DspPublicationEntry",
     "DspPublicationRecord",
+    "DspStateHandler",
+    "DspStateManager",
     "DspTransitionSuperseded",
     "JsonValue",
     "MinimalDspCataloguePolicy",
+    "MultiprocessMemoryStateHandler",
     "NegotiationRecord",
     "OfferProfile",
+    "ProcessLimitReached",
+    "SingleProcessMemoryStateHandler",
     "TransferRecord",
     "TransitionRejected",
     "UtcClock",

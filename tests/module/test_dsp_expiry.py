@@ -11,7 +11,14 @@ from test_dsp_config import PartyAuthenticator, as_party, config, party
 from test_dsp_identity import ALICE, CALLBACK, ONE, _message, _negotiation_request, _transfer_request
 from test_dsp_state import assert_claims_held
 
-from httk.serve.dsp import DspProtocolError, DspProvider, DspPublicationRecord, JsonValue, create_dsp_app
+from httk.serve.dsp import (
+    DspProtocolError,
+    DspProvider,
+    DspPublicationRecord,
+    JsonValue,
+    SingleProcessMemoryStateHandler,
+    create_dsp_app,
+)
 
 BOB, CAROL = party("bob"), party("carol")
 EXPIRY = datetime(2026, 12, 2, tzinfo=UTC)
@@ -55,6 +62,7 @@ def _provider(sender: Sender, clock: Clock, **changes: object) -> DspProvider:
     values: dict[str, object] = {
         "publications": (DspPublicationRecord(dataset=ONE),),
         "authenticator": PartyAuthenticator(),
+        "state": SingleProcessMemoryStateHandler(),
         "automatic_progression": False,
         "callback_sender": sender,
         "utc_clock": clock,

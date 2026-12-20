@@ -526,6 +526,25 @@ def create_dsp_app(
     automatic callbacks of a response that fails or is never sent are not
     scheduled, and their admission is given back.
 
+    Each startup of the application's lifespan first opens the provider's
+    state handler, connecting a
+    :class:`~httk.serve.dsp.multiprocess.MultiprocessMemoryStateHandler` to its
+    :class:`~httk.serve.dsp.multiprocess.DspStateManager`. The startup fails,
+    which stops a uvicorn server rather than respawning the worker, when the
+    handler cannot open; when a provider with an authenticator keeps its state
+    in a :class:`~httk.serve.dsp.state.SingleProcessMemoryStateHandler` while
+    :data:`~httk.serve.dsp.multiprocess.DSP_STATE_MANAGER_VARIABLE` is set, so
+    that the process is one worker among several; and, with a multiprocess
+    handler, when a shared secret could not be read, or the authenticator
+    reports :attr:`~httk.serve.http.AnonymousSessions.key_is_generated`. A
+    provider with an authenticator then registers its worker, which fails
+    when the handler, or its manager, holds the state of a provider with
+    another ``service_id``. The shutdown of the provider's last running
+    application closes the handler, unless the caller supplied it. The
+    application's lifespan must therefore run: compose the application with
+    :func:`~httk.serve.compose_asgi_apps`, since a Starlette ``Mount`` does
+    not run the lifespan of what it mounts. These checks run only there.
+
     In provider mode, while the application runs, its lifespan runs
     :meth:`~httk.serve.dsp.provider.DspProvider.sweep_expired`, which terminates
     the open processes of parties whose authentication has expired, and takes
@@ -593,9 +612,12 @@ def create_dsp_app(
     async def lifespan(_app: ServeApp):
         provider._application_started()
         sweep: asyncio.Task[None] | None = None
+        started = False
         try:
+            await provider._open_state()
             if provider.authenticator is not None:
                 sweep = asyncio.create_task(provider.sweep_expired())
+            started = True
             yield
         finally:
             last = provider._application_stopping()
@@ -606,10 +628,15 @@ def create_dsp_app(
                         await sweep
                 if sweep is not None and last:
                     await provider._shut_down()
-                else:
+                elif started or last:  # a failed start leaves a running application's callbacks alone
                     await provider.cancel_automatic()
             finally:
-                provider._application_stopped()
+                try:
+                    provider._application_stopped()
+                finally:
+                    # Decided only now: an application may have started while this one stopped.
+                    if provider._running_applications == 0 and provider._owns_state:
+                        await provider._state.close()
 
     contract = dsp_contract()
     operations = {

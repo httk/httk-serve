@@ -34,7 +34,7 @@ from test_dsp_admission import (
 )
 from test_dsp_config import PartyAuthenticator, config
 from test_dsp_identity import OFFER, ONE, _message, _negotiation_request, _transfer_request
-from test_dsp_state import ServedHandler, SuspendingHandler, assert_claims_held, served_handler
+from test_dsp_state import SERVICE, ServedHandler, SuspendingHandler, assert_claims_held, served_handler
 
 from httk.serve.dsp import DspProvider, DspPublicationRecord, create_dsp_app
 from httk.serve.dsp import provider as dsp_provider
@@ -115,7 +115,7 @@ def test_another_provider_takes_over_everything_a_lost_provider_owed(death: str,
     child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
     if death == "process-exited":
         # Its lifetime is registered as the child's, which then exits.
-        asyncio.run(state.register(lost._worker, child.pid))
+        asyncio.run(state.register(lost._worker, child.pid, provider=SERVICE))
         lost._registered = True
     pids: dict[str, str] = {}
 
@@ -418,7 +418,7 @@ def test_recovery_takes_nothing_this_worker_holds_queued_or_in_delivery() -> Non
         assert await provider._recover_orphans() == 0
         assert _records(state, pids) == snapshot
         # A lost worker's claim is taken over and queued behind the running delivery: held from then on.
-        await state.register("lost", os.getpid())
+        await state.register("lost", os.getpid(), provider=SERVICE)
         owed = _negotiation_request("o1")
         await state.create_negotiation(
             NegotiationRecord(
@@ -459,7 +459,7 @@ def test_recovery_takes_over_only_within_the_background_capacity_left() -> None:
         clock.now = EXPIRY
         assert await provider.terminate_expired() == 1
         await _until(lambda: len(tarpit.waiting) == 1)
-        await state.register("lost", os.getpid())
+        await state.register("lost", os.getpid(), provider=SERVICE)
         for index, (pid, party) in enumerate((("ob", BOB), ("oa", ALICE), ("oc", CAROL)), 1):
             await state.create_negotiation(
                 _orphan(pid, party), processes_per_party=None, processes=None, claim=f"lost:{index}:agreement"
@@ -570,7 +570,7 @@ def test_a_recovered_claim_owing_no_known_step_is_logged_and_disowned(caplog: py
         state = SingleProcessMemoryStateHandler()
         provider = _worker(Recorder(), state)
         pid = await _negotiation(provider, ALICE, "n1")
-        await state.register("lost", os.getpid())
+        await state.register("lost", os.getpid(), provider=SERVICE)
         await state.receive_negotiation(
             pid, expected_states=frozenset({"REQUESTED"}), state="REQUESTED", claim="lost:1:unknown"
         )
@@ -961,7 +961,7 @@ def test_a_forked_child_starts_its_own_lifetime_and_leaves_its_parents_alone(
     asyncio.run(start())
     parent = provider._worker
     # The parent also has an ended lifetime still to retire: its own business, not the child's.
-    asyncio.run(state.register("ending", os.getpid()))
+    asyncio.run(state.register("ending", os.getpid(), provider=SERVICE))
     provider._retiring.add("ending")
     child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
     try:

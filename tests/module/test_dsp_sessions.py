@@ -23,6 +23,7 @@ from httk.serve.dsp import (
     DspProvider,
     DspPublicationRecord,
     JsonValue,
+    SingleProcessMemoryStateHandler,
     create_dsp_app,
 )
 from httk.serve.dsp.validation import dsp_contract
@@ -150,6 +151,7 @@ class Harness:
             config(dsp_mount="/dsp"),
             publications=(DspPublicationRecord(dataset=ONE), DspPublicationRecord(dataset=TWO)),
             authenticator=self.sessions,
+            state=SingleProcessMemoryStateHandler(),
             callback_sender=sender,
         )
         self.dsp_app = create_dsp_app(self.provider, endpoints={"session": create_anonymous_session_app(self.sessions)})
@@ -1038,6 +1040,7 @@ def _internal_errors(authenticator: _Misbehaving) -> None:
         config(dsp_mount="/dsp"),
         publications=(DspPublicationRecord(dataset=ONE), DspPublicationRecord(dataset=TWO)),
         authenticator=authenticator,  # type: ignore[arg-type]  # deliberately malformed
+        state=SingleProcessMemoryStateHandler(),
         automatic_progression=False,
     )
     request: dict[str, object] = {

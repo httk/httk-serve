@@ -4,7 +4,14 @@ import pytest
 from starlette.testclient import TestClient
 from test_dsp_config import PartyAuthenticator, as_party, companion, config, party, publication
 
-from httk.serve.dsp import DSP_CONTEXT, EU_FILE_TYPE_JSON, DspProvider, DspPublicationRecord, create_dsp_app
+from httk.serve.dsp import (
+    DSP_CONTEXT,
+    EU_FILE_TYPE_JSON,
+    DspProvider,
+    DspPublicationRecord,
+    SingleProcessMemoryStateHandler,
+    create_dsp_app,
+)
 from httk.serve.dsp.api import DCAT_MEDIA_TYPE, DCAT_PROFILE
 from httk.serve.dsp.validation import dsp_contract
 
@@ -19,6 +26,7 @@ def provider(*, alternate: bool = False, identity: bool = False) -> DspProvider:
             *((DspPublicationRecord(service=companion()),) if alternate else ()),
         ),
         authenticator=PartyAuthenticator() if identity else None,
+        state=SingleProcessMemoryStateHandler(),
         automatic_progression=False,
     )
 
