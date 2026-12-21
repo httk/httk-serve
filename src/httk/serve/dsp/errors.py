@@ -68,6 +68,41 @@ def classify_route(path: str, root_path: str = "") -> DspRoute:
     return DspRoute("catalog", "", False)
 
 
+class _RetryAfter(DspProtocolError):
+    """A ``429`` refusal answered with its own ``Retry-After`` rather than the default 30 seconds.
+
+    :param kind: DSP area whose error document is emitted.
+    :param detail: Fixed human-readable failure reason.
+    :param code: Machine-readable DSP error code.
+    :param retry_after: ``Retry-After`` value, in whole seconds.
+    """
+
+    def __init__(self, kind: ErrorKind, detail: str, *, code: str, retry_after: int) -> None:
+        super().__init__(kind, 429, detail, code=code)
+        self.retry_after = retry_after
+
+
+class _AuthorizationExpired(DspProtocolError):
+    """The ``401`` refusal of a consumer message whose party expired while it waited for a callback in flight.
+
+    The application of :func:`~httk.serve.dsp.api.create_dsp_app` answers it
+    with the authenticator's challenge to the request's authorization, as its
+    gate answers an expired party.
+
+    :param kind: Process area.
+    """
+
+    def __init__(self, kind: ProcessKind) -> None:
+        super().__init__(
+            kind,
+            401,
+            "the consumer's authorization expired",
+            code="authorization-expired",
+            provider_pid="",
+            consumer_pid="",
+        )
+
+
 def _has_control_character(text: str) -> bool:
     """Return whether ``text`` contains a C0 control character or DEL."""
     return any(ord(character) < 0x20 or ord(character) == 0x7F for character in text)

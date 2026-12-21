@@ -9,11 +9,13 @@ import logging
 import os
 import re
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -53,7 +55,7 @@ from .config import (
     DspPublicationRecord,
     _https_url,
 )
-from .errors import ProcessKind, process_not_found
+from .errors import ProcessKind, _AuthorizationExpired, _RetryAfter, process_not_found
 from .limits import DEFAULT_DSP_LIMITS, DspLimits
 from .models import (
     AgreementRecord,
@@ -69,7 +71,7 @@ from .models import (
     freeze_json,
     thaw_json,
 )
-from .multiprocess import DSP_STATE_MANAGER_VARIABLE, MultiprocessMemoryStateHandler, _complete
+from .multiprocess import DSP_STATE_MANAGER_VARIABLE, MultiprocessMemoryStateHandler, _complete, _ConnectionLost
 from .serializers import (
     serialize_agreement,
     serialize_negotiation,
@@ -82,6 +84,7 @@ from .state import (
     ProcessLimitReached,
     SingleProcessMemoryStateHandler,
     TransitionRejected,
+    _CallbackPending,
     _ProviderMismatch,
     assert_transition,
 )
@@ -99,6 +102,12 @@ _CAPACITY_REASON = "callback delivery capacity is exhausted"
 _UNAVAILABLE_REASON = "the provider is restarting its callback worker; retry the request"
 _LOST_REASON = "callback delivery was lost with the provider worker sending it"
 _STORE_REASON = "the agreement store is unavailable; retry later"
+_PENDING_REASON = "a callback of this process is being delivered; retry shortly"
+_WAIT_LIMIT = "pending_callback_wait_seconds"
+_PENDING_RETRY_AFTER = 1
+"""``Retry-After``, in seconds, of a consumer message refused while a callback of its process stays in flight."""
+_PENDING_POLLS = (0.01, 0.2)
+"""First and longest pause, in seconds, between two tries of a consumer message waiting for a callback in flight."""
 _STORE_CODE = "agreement-store-unavailable"
 
 _AGREEMENT_STORE_DELAYS = (10.0, 20.0)
@@ -330,6 +339,24 @@ class DspProvider:
     :meth:`evict_records` removes old terminal processes, and every record of
     a party some time after it expired.
 
+    A consumer message that arrives while a provider callback of the same
+    process is still being delivered, so that its transition is not yet
+    known to be valid, waits for that callback to be committed or to fail,
+    and is then answered as it would have been after it: a consumer may send
+    its next message as soon as it has acknowledged the callback, which the
+    provider commits only once the acknowledgement has arrived. The wait
+    tries the message again with pauses growing from 10 ms to 200 ms, for at
+    most ``pending_callback_wait_seconds``; a message whose process still has
+    a callback in flight then is refused with the retryable ``429
+    service-unavailable``, answered with ``Retry-After: 1``; a bound of ``0``
+    refuses it at once. A verification and a resume may wait twice, before
+    their checks and to commit. A consumer termination that finds the process
+    terminated once it has waited succeeds, and a party that expired while
+    its message waited is refused as an expired party. Each worker lets one
+    message per process and ``pending_callback_waiters_per_party`` per party
+    wait at once, and refuses another one that would wait in the same way at
+    once.
+
     A process created with ``consumer_expires_at`` belongs to a party that can
     no longer authenticate from that time on, and so can no longer reach it.
     :meth:`terminate_expired` then terminates it as the provider: it stops the
@@ -427,7 +454,8 @@ class DspProvider:
         ``store`` lacks the publication family, ``agreement_store`` lacks the
         agreement family or is given without ``authenticator``, ``expiry_sweep_interval`` is
         not positive, ``shutdown_drain`` is negative, or ``limits`` names an
-        unknown limit or a non-positive value.
+        unknown limit or a non-positive value (a negative one for
+        ``pending_callback_wait_seconds``).
     """
 
     def __init__(
@@ -451,7 +479,20 @@ class DspProvider:
     ) -> None:
         if not isinstance(config, DspProviderConfig):
             raise TypeError("config must be a DspProviderConfig")
-        resolved_limits = resolve_limits(limits, DEFAULT_DSP_LIMITS)
+        # The shared resolution admits positive values only; a wait of 0 (none) is resolved here.
+        given: Mapping[str, object] | None = limits
+        wait: int | None = None
+        if isinstance(given, Mapping) and _WAIT_LIMIT in given:
+            value = given[_WAIT_LIMIT]
+            if type(value) is not int:
+                raise TypeError(f"limit {_WAIT_LIMIT!r} must be an int")
+            if value < 0:
+                raise ValueError(f"limit {_WAIT_LIMIT!r} must not be negative")
+            wait = value
+            given = {key: item for key, item in given.items() if key != _WAIT_LIMIT}
+        resolved_limits = resolve_limits(given, DEFAULT_DSP_LIMITS)
+        if wait is not None:
+            resolved_limits = MappingProxyType({**resolved_limits, _WAIT_LIMIT: wait})
         if not isinstance(allow_private_callback_addresses, bool):
             raise TypeError("allow_private_callback_addresses must be a bool")
         if authenticator is not None and (
@@ -548,6 +589,10 @@ class DspProvider:
         self._expiry_sweep_seconds = expiry_sweep_interval.total_seconds()
         self._shutdown_drain_seconds = shutdown_drain.total_seconds()
         self._callback_scheduler: CallbackScheduler | None = None
+        # The consumer messages of this worker waiting for a callback in flight: their processes, and their
+        # number per party (design: one per process and pending_callback_waiters_per_party per party).
+        self._callback_waits: set[tuple[ProcessKind, str]] = set()
+        self._callback_waiters: dict[str, int] = {}
 
     @property
     def limits(self) -> Mapping[str, int]:
@@ -761,6 +806,9 @@ class DspProvider:
         for worker in tuple(self._retiring):
             try:
                 await self._state.retire(worker)
+            except _ConnectionLost as error:  # the handler reported the loss at CRITICAL already
+                _LOGGER.error("retiring an ended DSP worker lifetime failed; it is retried later: %s", error)
+                continue
             except Exception:
                 _LOGGER.exception("retiring an ended DSP worker lifetime failed; it is retried later")
                 continue
@@ -975,6 +1023,8 @@ class DspProvider:
         async def write_voids() -> None:
             try:
                 await self._write_voids()
+            except _ConnectionLost as error:  # the handler reported the loss at CRITICAL already
+                _LOGGER.error("writing the voids of terminated DSP agreements at shutdown failed: %s", error)
             except Exception:
                 _LOGGER.exception("writing the voids of terminated DSP agreements at shutdown failed")
 
@@ -1006,7 +1056,8 @@ class DspProvider:
         provider's or another's, is terminated with code ``authorization-expired``:
         its termination is reserved, in one step for all the processes this run
         takes, so that the process can make no other transition (a request to
-        it answers ``400 invalid-transition``), and then sent through the
+        it waits for the termination, as for any callback in flight, and is
+        then refused), and then sent through the
         provider's callback scheduler, in the expired party's queue. These
         terminations are background deliveries: they never take the live
         pending-callback counts that admit consumers' requests, and they hold
@@ -1350,6 +1401,8 @@ class DspProvider:
             for step, failure in steps:
                 try:
                     await step()
+                except _ConnectionLost as error:
+                    _LOGGER.error("%s: %s", failure, error)  # the handler reported the loss at CRITICAL already
                 except Exception:
                     _LOGGER.exception(failure)
 
@@ -1696,7 +1749,8 @@ class DspProvider:
         :param message: Consumer contract request message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs, policy, or the transition are invalid.
+            process, or PIDs, policy, or the transition are invalid, or a callback
+            of the process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -1712,7 +1766,7 @@ class DspProvider:
                 "counter-request offer must match the negotiation's selected offer",
                 code="invalid-offer",
             )
-        await self._receive_negotiation(provider_pid, frozenset({"OFFERED"}), "REQUESTED")
+        await self._receive_negotiation(record, frozenset({"OFFERED"}), "REQUESTED")
 
     async def negotiation_event(self, provider_pid: str, message: dict[str, object], *, consumer: str) -> None:
         """Receive the only permitted consumer negotiation event, ``ACCEPTED``.
@@ -1721,7 +1775,8 @@ class DspProvider:
         :param message: Contract-negotiation event message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs, event, or transition are invalid.
+            process, or PIDs, event, or transition are invalid, or a callback of
+            the process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -1733,7 +1788,7 @@ class DspProvider:
             raise DspProtocolError(
                 "negotiation", 400, "only consumer ACCEPTED events are accepted", code="invalid-event"
             )
-        await self._receive_negotiation(provider_pid, frozenset({"OFFERED"}), "ACCEPTED")
+        await self._receive_negotiation(record, frozenset({"OFFERED"}), "ACCEPTED")
 
     async def verify_agreement(
         self,
@@ -1760,7 +1815,8 @@ class DspProvider:
         :param consumer: Authenticated party identifier.
         :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs, state, the agreement, or finalization delivery are invalid.
+            process, or PIDs, state, the agreement, or finalization delivery are
+            invalid, or a callback of the process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -1772,10 +1828,7 @@ class DspProvider:
         # The transition is validated first, so that a wrong-state verification is an
         # invalid transition whatever the catalogue holds; the atomic receive below
         # validates it again. ``record`` is fresh: nothing was awaited since it was read.
-        try:
-            assert_transition(record, expected, allow_out_of_sync=False)
-        except TransitionRejected as error:
-            raise self._transition_error("negotiation", provider_pid, error) from error
+        record = await self._admitting("negotiation", record, expected)
         # Only AGREED is accepted, which always carries the agreement this party
         # negotiated, and keeps it; the ``None`` test only narrows the type.
         agreement = record.agreement
@@ -1794,7 +1847,7 @@ class DspProvider:
                 admission.take(record.provider_pid, record.consumer_pid)
                 admission.claim = await self._claim("finalized")
             verified = await self._receive_negotiation(
-                provider_pid, expected, "VERIFIED", claim=None if admission is None else admission.claim
+                record, expected, "VERIFIED", claim=None if admission is None else admission.claim
             )
             if admission is not None and verified.claim == admission.claim:
                 self._schedule(
@@ -1817,7 +1870,8 @@ class DspProvider:
         :param message: Negotiation-termination message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs or the transition are invalid.
+            process, or PIDs or the transition are invalid, or a callback of the
+            process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -1826,9 +1880,7 @@ class DspProvider:
         _validate_common_message(termination, "ContractNegotiationTerminationMessage", "negotiation")
         self._assert_process_pids(record.provider_pid, record.consumer_pid, provider_pid, termination, "negotiation")
         await self._receive_negotiation(
-            provider_pid,
-            frozenset({"REQUESTED", "OFFERED", "ACCEPTED", "AGREED", "VERIFIED"}),
-            "TERMINATED",
+            record, frozenset({"REQUESTED", "OFFERED", "ACCEPTED", "AGREED", "VERIFIED"}), "TERMINATED"
         )
 
     async def get_transfer(self, provider_pid: str, *, consumer: str) -> dict[str, JsonValue]:
@@ -2060,7 +2112,8 @@ class DspProvider:
         :param message: Transfer-start message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs, the transition or the agreement's dataset are invalid.
+            process, or PIDs, the transition or the agreement's dataset are
+            invalid, or a callback of the process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -2081,13 +2134,21 @@ class DspProvider:
         # The transition is validated first, so that a resume in a wrong state is an
         # invalid transition whatever the catalogue holds; the atomic receive below
         # validates it again.
-        snapshot = await self._transfer(provider_pid)
-        try:
-            assert_transition(snapshot, expected, allow_out_of_sync=False)
-        except TransitionRejected as error:
-            raise self._transition_error("transfer", provider_pid, error) from error
+        # A wait for a callback in flight reads the agreement again: it may have been terminated meanwhile.
+
+        async def agreement_still_valid() -> None:
+            found = await self._agreement(
+                record.consumer, record.agreement_id, record.consumer_expires_at, unavailable=self._store_refusal
+            )
+            if found is None:
+                raise process_not_found("transfer")
+            self._live_publication(*found, record)
+
+        snapshot = await self._admitting(
+            "transfer", await self._transfer(provider_pid), expected, agreement_still_valid
+        )
         self._live_publication(*agreement, snapshot)
-        await self._receive_transfer(provider_pid, expected, "STARTED")
+        await self._receive_transfer(snapshot, expected, "STARTED", agreement_still_valid)
 
     async def receive_transfer_suspension(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -2098,7 +2159,8 @@ class DspProvider:
         :param message: Transfer-suspension message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs or the transition are invalid.
+            process, or PIDs or the transition are invalid, or a callback of the
+            process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -2106,7 +2168,7 @@ class DspProvider:
         suspension = _message_object(message, "transfer")
         _validate_common_message(suspension, "TransferSuspensionMessage", "transfer")
         self._assert_process_pids(record.provider_pid, record.consumer_pid, provider_pid, suspension, "transfer")
-        await self._receive_transfer(provider_pid, frozenset({"STARTED"}), "SUSPENDED")
+        await self._receive_transfer(record, frozenset({"STARTED"}), "SUSPENDED")
 
     async def receive_transfer_completion(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -2117,7 +2179,8 @@ class DspProvider:
         :param message: Transfer-completion message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs or the transition are invalid.
+            process, or PIDs or the transition are invalid, or a callback of the
+            process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -2125,7 +2188,7 @@ class DspProvider:
         completion = _message_object(message, "transfer")
         _validate_common_message(completion, "TransferCompletionMessage", "transfer")
         self._assert_process_pids(record.provider_pid, record.consumer_pid, provider_pid, completion, "transfer")
-        await self._receive_transfer(provider_pid, frozenset({"STARTED"}), "COMPLETED")
+        await self._receive_transfer(record, frozenset({"STARTED"}), "COMPLETED")
 
     async def receive_transfer_termination(
         self, provider_pid: str, message: dict[str, object], *, consumer: str
@@ -2136,7 +2199,8 @@ class DspProvider:
         :param message: Transfer-termination message JSON.
         :param consumer: Authenticated party identifier.
         :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
-            process, or PIDs or the transition are invalid.
+            process, or PIDs or the transition are invalid, or a callback of the
+            process stays in flight.
         :raises RuntimeError: If the provider has no authenticator.
         """
         self._require_authenticator()
@@ -2144,7 +2208,7 @@ class DspProvider:
         termination = _message_object(message, "transfer")
         _validate_common_message(termination, "TransferTerminationMessage", "transfer")
         self._assert_process_pids(record.provider_pid, record.consumer_pid, provider_pid, termination, "transfer")
-        await self._receive_transfer(provider_pid, frozenset({"REQUESTED", "STARTED", "SUSPENDED"}), "TERMINATED")
+        await self._receive_transfer(record, frozenset({"REQUESTED", "STARTED", "SUSPENDED"}), "TERMINATED")
 
     async def send_offer(self, provider_pid: str) -> None:
         """Send a provider contract offer and acknowledge ``REQUESTED`` to ``OFFERED``.
@@ -3237,22 +3301,148 @@ class DspProvider:
             return None
         return profile
 
+    async def _waiting_out_callback[R: (NegotiationRecord, TransferRecord)](
+        self,
+        kind: ProcessKind,
+        owned: R,
+        attempt: Callable[[], Awaitable[R]],
+        *,
+        terminating: bool = False,
+        recheck: Callable[[], Awaitable[None]] | None = None,
+    ) -> R:
+        """Run a consumer message's ``attempt``, trying again while a callback of its process is in flight.
+
+        ``owned`` is the party's process as read for the message. Each try is
+        the whole atomic step again, and the state handler is polled from the
+        event loop, never waited on inside a call, since the callback may be
+        another worker's; a verification keeps its finalization's admission
+        and claim meanwhile. Before each try after a pause the party's expiry
+        is checked again, as the provider's clock reads it (a failing clock is
+        logged once and skips that check), and so is what
+        ``recheck`` checks, which raises to refuse the message. A ``terminating``
+        message that waited and then finds the process terminated succeeds,
+        as a repeated termination. See the class description for the bound
+        and the caps.
+        """
+        try:
+            return await attempt()
+        except _CallbackPending:
+            pass
+        bound = self._limits[_WAIT_LIMIT]
+        key: tuple[ProcessKind, str] = (kind, owned.provider_pid)
+        consumer = owned.consumer
+        if (
+            not bound
+            or key in self._callback_waits
+            or self._callback_waiters.get(consumer, 0) >= self._limits["pending_callback_waiters_per_party"]
+        ):
+            raise self._callback_in_flight(kind)
+        self._callback_waits.add(key)
+        self._callback_waiters[consumer] = self._callback_waiters.get(consumer, 0) + 1
+        try:
+            deadline = time.monotonic() + bound
+            pause, longest = _PENDING_POLLS
+            clock_failed = False
+            while True:
+                await asyncio.sleep(max(0.0, min(pause, deadline - time.monotonic())))
+                expires_at = owned.consumer_expires_at
+                if expires_at is not None:
+                    try:
+                        expired = not self._now() < expires_at
+                    except Exception:
+                        if not clock_failed:
+                            _LOGGER.exception(
+                                "utc_clock failed while a DSP %s message waited for a callback in flight; "
+                                "its party's expiry is not checked on that try",
+                                kind,
+                            )
+                        clock_failed, expired = True, False
+                    if expired:
+                        raise _AuthorizationExpired(kind)
+                if recheck is not None:
+                    await recheck()
+                try:
+                    return await attempt()
+                except _CallbackPending as error:
+                    if time.monotonic() >= deadline:
+                        raise self._callback_in_flight(kind) from error
+                except TransitionRejected:
+                    if terminating:
+                        current = await self._read_again(owned)
+                        if current.state == "TERMINATED":
+                            return current
+                    raise
+                pause = min(2 * pause, longest)
+        finally:
+            self._callback_waits.discard(key)
+            self._callback_waiters[consumer] -= 1
+            if not self._callback_waiters[consumer]:
+                del self._callback_waiters[consumer]
+
+    async def _read_again[R: (NegotiationRecord, TransferRecord)](self, record: R) -> R:
+        """Read ``record``'s process again."""
+        if isinstance(record, NegotiationRecord):
+            return await self._negotiation(record.provider_pid)
+        return await self._transfer(record.provider_pid)
+
+    @staticmethod
+    def _callback_in_flight(kind: ErrorKind) -> DspProtocolError:
+        """Return the retryable ``429`` refusal of a consumer message whose process has a callback in flight."""
+        return _RetryAfter(kind, _PENDING_REASON, code="service-unavailable", retry_after=_PENDING_RETRY_AFTER)
+
+    async def _admitting[R: (NegotiationRecord, TransferRecord)](
+        self,
+        kind: ProcessKind,
+        record: R,
+        expected_states: frozenset[str],
+        recheck: Callable[[], Awaitable[None]] | None = None,
+    ) -> R:
+        """Return a snapshot of ``record``'s process admitting a consumer transition, waiting out a callback in flight.
+
+        ``record`` is the snapshot just read; it is read again only while a
+        callback is in flight, and then ``recheck`` runs once the transition
+        is admitted again. A transition the snapshot does not admit is an
+        invalid transition.
+        """
+
+        async def admitted() -> R:
+            current = await self._read_again(record)
+            assert_transition(current, expected_states, allow_out_of_sync=False)
+            if recheck is not None:
+                await recheck()
+            return current
+
+        try:
+            try:
+                assert_transition(record, expected_states, allow_out_of_sync=False)
+            except _CallbackPending:
+                return await self._waiting_out_callback(kind, record, admitted)
+        except TransitionRejected as error:
+            raise self._transition_error(kind, record.provider_pid, error) from error
+        return record
+
     async def _receive_negotiation(
         self,
-        provider_pid: str,
+        owned: NegotiationRecord,
         expected_states: frozenset[str],
         state: str,
         *,
         claim: str | None = None,
     ) -> NegotiationRecord:
-        """Atomically accept an inbound negotiation transition, setting ``claim`` if the process holds none."""
+        """Atomically accept a party's inbound negotiation transition, setting ``claim`` if the process holds none.
+
+        ``owned`` is the party's negotiation as read for the message.
+        """
+        provider_pid = owned.provider_pid
+        now = self._settled_at("negotiation", state)
         try:
-            return await self._state.receive_negotiation(
-                provider_pid,
-                expected_states=expected_states,
-                state=state,
-                now=self._settled_at("negotiation", state),
-                claim=claim,
+            return await self._waiting_out_callback(
+                "negotiation",
+                owned,
+                lambda: self._state.receive_negotiation(
+                    provider_pid, expected_states=expected_states, state=state, now=now, claim=claim
+                ),
+                terminating=state == "TERMINATED",
             )
         except KeyError as error:
             raise process_not_found("negotiation") from error
@@ -3266,17 +3456,26 @@ class DspProvider:
 
     async def _receive_transfer(
         self,
-        provider_pid: str,
+        owned: TransferRecord,
         expected_states: frozenset[str],
         state: str,
+        recheck: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        """Atomically accept an inbound transfer transition."""
+        """Atomically accept a party's inbound transfer transition; ``owned`` is its transfer as read for the message.
+
+        ``recheck`` runs again before each try after waiting for a callback in flight.
+        """
+        provider_pid = owned.provider_pid
+        now = self._settled_at("transfer", state)
         try:
-            await self._state.receive_transfer(
-                provider_pid,
-                expected_states=expected_states,
-                state=state,
-                now=self._settled_at("transfer", state),
+            await self._waiting_out_callback(
+                "transfer",
+                owned,
+                lambda: self._state.receive_transfer(
+                    provider_pid, expected_states=expected_states, state=state, now=now
+                ),
+                terminating=state == "TERMINATED",
+                recheck=recheck,
             )
         except KeyError as error:
             raise process_not_found("transfer") from error

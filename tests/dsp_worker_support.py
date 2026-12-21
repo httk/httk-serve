@@ -119,6 +119,7 @@ def create_app() -> ASGIApp:
         shutdown_drain=timedelta(seconds=10),
         agreement_store=agreement_store(os.environ[STORE_VARIABLE]),
         allow_private_callback_addresses=True,
+        limits={"pending_callback_wait_seconds": 10},  # a loaded test machine may be slow to answer a callback
     )
     dsp = create_dsp_app(provider, endpoints={"session": create_anonymous_session_app(sessions)})
     return _reporting_pid(compose_asgi_apps([ASGIAppMount("/dsp", dsp)]))

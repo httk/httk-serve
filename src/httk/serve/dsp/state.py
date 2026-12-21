@@ -25,6 +25,14 @@ class TransitionRejected(RuntimeError):
     """
 
 
+class _CallbackPending(TransitionRejected):
+    """Report that a callback transition of the process is pending, a refusal that may clear once it settles.
+
+    ``assert_transition`` raises it, and it crosses a state manager with
+    its type, so that the provider can wait out a consumer message it refuses.
+    """
+
+
 class ProcessLimitReached(RuntimeError):
     """Report that storing a new process would exceed a process limit; nothing was stored."""
 
@@ -60,7 +68,7 @@ def assert_transition(
         sync and that is not allowed, or its state is not expected.
     """
     if record.pending_transition is not None:
-        raise TransitionRejected("a callback transition is already pending")
+        raise _CallbackPending("a callback transition is already pending")
     if record.delivery.out_of_sync and not allow_out_of_sync:
         raise TransitionRejected("process is out of sync; termination is required")
     if record.state not in expected_states:
@@ -871,7 +879,9 @@ class DspStateHandler(ABC):
     outside it. A handler reads no clock: callers pass ``now``. A method
     raises only :class:`KeyError`, :class:`ValueError`,
     :class:`TransitionRejected` and :class:`ProcessLimitReached`, except
-    :meth:`open` and :meth:`close`.
+    :meth:`open` and :meth:`close`. A transition is checked with
+    ``assert_transition``, whose refusal of a process with a pending
+    callback the provider tells apart, by type, from other refusals.
 
     Callback transitions are reserved under a unique pending token the caller
     mints, sent by the provider in between calls, then committed only when

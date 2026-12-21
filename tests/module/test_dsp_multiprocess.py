@@ -26,7 +26,12 @@ from test_dsp_state import NO_LIMITS, NOW, SERVICE, negotiation, transfer
 
 from httk.serve.dsp import multiprocess
 from httk.serve.dsp.models import AgreementRecord, DeliveryStatus, freeze_json
-from httk.serve.dsp.multiprocess import DSP_STATE_MANAGER_VARIABLE, DspStateManager, MultiprocessMemoryStateHandler
+from httk.serve.dsp.multiprocess import (
+    DSP_STATE_MANAGER_VARIABLE,
+    DspStateManager,
+    MultiprocessMemoryStateHandler,
+    _ConnectionLost,
+)
 from httk.serve.dsp.state import (
     DspStateHandler,
     ProcessLimitReached,
@@ -253,7 +258,7 @@ def test_a_lost_connection_is_reported_once_and_refuses_every_later_call(manager
         manager._disarmed.set()  # this process is not to be stopped for it
         os.kill(server, signal.SIGKILL)
         for call in calls:
-            with pytest.raises(RuntimeError, match="DSP state manager connection lost"):
+            with pytest.raises(_ConnectionLost, match="DSP state manager connection lost"):
                 await call
 
     if loss == "shutdown":
@@ -261,11 +266,11 @@ def test_a_lost_connection_is_reported_once_and_refuses_every_later_call(manager
     else:
         asyncio.run(in_flight())
     for _call in range(2):
-        with pytest.raises(RuntimeError, match="DSP state manager connection lost"):
+        with pytest.raises(_ConnectionLost, match="DSP state manager connection lost"):
             asyncio.run(handler.negotiation("provider"))
-    with pytest.raises(RuntimeError, match="connection lost"):
+    with pytest.raises(_ConnectionLost, match="connection lost"):
         asyncio.run(handler.register("w", os.getpid(), provider=SERVICE))
-    assert lost == [True]
+    assert lost == [True]  # reported once: what it raises is the typed loss, which the sweep logs briefly
 
 
 def test_a_cancelled_call_completes_before_the_cancellation_is_raised(

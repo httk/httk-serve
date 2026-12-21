@@ -19,6 +19,7 @@ from httk.serve.dsp import (
     SingleProcessMemoryStateHandler,
     create_dsp_app,
 )
+from httk.serve.dsp.multiprocess import _ConnectionLost
 
 BOB, CAROL = party("bob"), party("carol")
 EXPIRY = datetime(2026, 12, 2, tzinfo=UTC)
@@ -230,7 +231,8 @@ def test_an_expired_process_is_reserved_before_terminate_expired_returns(caplog:
                 _message("ContractNegotiationTerminationMessage", providerPid=pid, consumerPid="c1"),
                 consumer=ALICE,
             )
-        assert (refused.value.status_code, refused.value.code) == (400, "invalid-transition")
+        # It waited for the expiry termination, and then its party is expired.
+        assert (refused.value.status_code, refused.value.code) == (401, "authorization-expired")
         await provider.drain_automatic()
         assert [document["providerPid"] for _url, document in sender.terminations()] == [pid]
         record = await provider._state.negotiation(pid)
@@ -267,6 +269,8 @@ def test_an_expired_process_with_a_callback_in_flight_waits_for_a_later_run() ->
 def test_expired_processes_stop_at_once_and_terminations_hold_at_most_half_the_callback_slots() -> None:
     """Reservations precede the scheduler's slots, so a waiting process refuses consumer transitions meanwhile.
 
+    A consumer transition waits for the termination, and its party is refused as expired after its first pause.
+
     Expiry terminations are background deliveries: of 8 slots they hold at most 4.
     """
 
@@ -294,7 +298,7 @@ def test_expired_processes_stop_at_once_and_terminations_hold_at_most_half_the_c
                 ),
                 consumer=ALICE,
             )
-        assert (refused.value.status_code, refused.value.code) == (400, "invalid-transition")
+        assert (refused.value.status_code, refused.value.code) == (401, "authorization-expired")
         sender.hold.set()
         await provider.drain_automatic()
         assert sender.peak == 4
@@ -435,7 +439,17 @@ def test_the_sweep_survives_a_failing_run_and_stops_on_cancellation(caplog: pyte
                 raise RuntimeError("sweep failed")
             return await real()
 
+        recover = provider._recover_orphans
+        lost: list[bool] = []
+
+        async def recover_orphans() -> int:
+            if not lost:
+                lost.append(True)
+                raise _ConnectionLost("DSP state manager connection lost")
+            return await recover()
+
         provider.terminate_expired = terminate_expired  # type: ignore[method-assign]
+        provider._recover_orphans = recover_orphans  # type: ignore[method-assign]
         sweep = asyncio.create_task(provider.sweep_expired())
         deadline = time.monotonic() + 10
         while not sender.terminations() and time.monotonic() < deadline:
@@ -450,8 +464,36 @@ def test_the_sweep_survives_a_failing_run_and_stops_on_cancellation(caplog: pyte
 
     with caplog.at_level(logging.ERROR, logger="httk.serve.dsp.provider"):
         asyncio.run(exercise())
-    assert "terminating the processes of expired consumers failed" in caplog.text
-    assert "sweep failed" in caplog.text
+    (failed,) = [record for record in caplog.records if record.getMessage().startswith("terminating the processes")]
+    assert failed.exc_info is not None and "sweep failed" in caplog.text
+    # A lost state manager is reported by its handler at CRITICAL: the sweep adds no traceback.
+    (lost,) = [record for record in caplog.records if record.getMessage().startswith("recovering the automatic")]
+    assert lost.getMessage().endswith("failed: DSP state manager connection lost")
+    assert (lost.levelno, lost.exc_info) == (logging.ERROR, None)
+
+
+def test_a_shutdown_without_the_state_manager_logs_its_failures_without_tracebacks(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def exercise() -> None:
+        provider = _provider(Sender(), Clock())
+        await provider._lifetime()
+
+        async def lost(*_args: object) -> int:
+            raise _ConnectionLost("DSP state manager connection lost")
+
+        provider._write_voids = lost  # type: ignore[method-assign]
+        provider._state.retire = lost  # type: ignore[method-assign]
+        await provider._shut_down()
+
+    with caplog.at_level(logging.ERROR, logger="httk.serve.dsp.provider"):
+        asyncio.run(exercise())
+    messages = [(record.getMessage(), record.exc_info) for record in caplog.records]
+    assert messages == [
+        ("writing the voids of terminated DSP agreements at shutdown failed: DSP state manager connection lost", None),
+        ("writing the voids of terminated DSP agreements at shutdown failed: DSP state manager connection lost", None),
+        ("retiring an ended DSP worker lifetime failed; it is retried later: DSP state manager connection lost", None),
+    ]
 
 
 def test_the_provider_application_sweeps_while_it_runs() -> None:

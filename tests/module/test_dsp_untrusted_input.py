@@ -72,6 +72,8 @@ def test_the_default_dsp_limits_are_the_documented_values() -> None:
         "pending_callbacks": 1024,
         "callback_concurrency": 32,
         "callback_concurrency_per_host": 4,
+        "pending_callback_wait_seconds": 2,
+        "pending_callback_waiters_per_party": 16,
         "terminal_retention_seconds": 604_800,
         "agreement_retention_seconds": 2_592_000,
         "expired_party_grace_seconds": 3600,

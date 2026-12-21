@@ -10,6 +10,7 @@ import asyncio
 import http.client
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -62,7 +63,11 @@ class Receiver(ThreadingHTTPServer):
 
     A callback that ``hold`` selects waits until :meth:`close`, and one that
     ``slow`` selects is answered after 0.5 s; one that ``refuse`` selects is
-    answered ``500``, every other ``200``.
+    answered ``500``, every other ``200``. A callback whose ``@type`` and
+    ``consumerPid`` key one of the ``reactions`` first starts that reaction,
+    the consumer's next message, on a thread of its own, and is answered 0.2 s
+    later: the message reaches the provider while the callback is in flight, as
+    that of a consumer sending it while it acknowledges the callback.
     """
 
     daemon_threads = True
@@ -74,6 +79,7 @@ class Receiver(ThreadingHTTPServer):
         self.hold: Callable[[Document], bool] = lambda _document: False
         self.refuse: Callable[[Document], bool] = lambda _document: False
         self.slow: Callable[[Document], bool] = lambda _document: False
+        self.reactions: dict[tuple[str, str], Callable[[Document], None]] = {}
         self.released = threading.Event()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -109,6 +115,10 @@ class _Callback(BaseHTTPRequestHandler):
         with receiver.changed:
             receiver.calls.append((document, int(self.headers[PID_HEADER])))
             receiver.changed.notify_all()
+        reaction = receiver.reactions.pop((document.get("@type"), document.get("consumerPid")), None)
+        if reaction is not None:
+            threading.Thread(target=reaction, args=(document,), daemon=True).start()
+            time.sleep(0.2)  # the callback is still in flight, not a synchronization
         if receiver.hold(document):
             receiver.released.wait(60)
         elif receiver.slow(document):
@@ -265,13 +275,51 @@ def _serving(tmp_path: Path, receiver: Receiver, max_requests: int | None = None
         server.stop()
 
 
+def _after(
+    receiver: Receiver, type_name: str, consumer_pid: str, send: Callable[[str], tuple[int, int, Any]]
+) -> queue.Queue[tuple[int, int, Any] | BaseException]:
+    """Have the receiver call ``send`` with the ``providerPid`` of the first ``type_name`` callback to ``consumer_pid``.
+
+    It is called while that callback is in flight; its answer, or what it raised, is put in the queue returned.
+    """
+    answers: queue.Queue[tuple[int, int, Any] | BaseException] = queue.Queue()
+
+    def react(document: Document) -> None:
+        try:
+            answers.put(send(str(document["providerPid"])))
+        except BaseException as error:  # handed to the test thread
+            answers.put(error)
+
+    receiver.reactions[(type_name, consumer_pid)] = react
+    return answers
+
+
+def _answer(answers: queue.Queue[tuple[int, int, Any] | BaseException]) -> tuple[int, int, Any]:
+    """Return the answer :func:`_after` put in ``answers``, raising what its request raised."""
+    answer = answers.get(timeout=30)
+    if isinstance(answer, BaseException):
+        raise answer
+    return answer
+
+
 def _negotiate(
     server: Server, receiver: Receiver, consumer_pid: str, authorization: str = ALICE
 ) -> tuple[str, str, int]:
-    """Request a negotiation of dataset ``one`` and verify its agreement.
+    """Request a negotiation of dataset ``one`` and verify its agreement while it is being acknowledged.
+
+    The verification, sent before the worker that sent the agreement has committed it, waits for that.
 
     :return: The ``providerPid``, the agreement id, and the pid of the worker that created the negotiation.
     """
+
+    def verify(provider_pid: str) -> tuple[int, int, Any]:
+        verification = _message(
+            "ContractAgreementVerificationMessage", providerPid=provider_pid, consumerPid=consumer_pid
+        )
+        path = f"/dsp/2025-1/negotiations/{provider_pid}/agreement/verification"
+        return server.call("POST", path, verification, authorization)
+
+    verified = _after(receiver, AGREEMENT, consumer_pid, verify)
     request = _message(
         "ContractRequestMessage", consumerPid=consumer_pid, callbackAddress=receiver.callback, offer=OFFER
     )
@@ -279,11 +327,7 @@ def _negotiate(
     assert status == 201, body
     provider_pid = str(body["providerPid"])
     agreement, _sender = receiver.wait(_is(AGREEMENT, provider_pid))
-    # The provider commits the agreement once our receiver acknowledged it; a verification before that is refused.
-    _until(lambda: server.state("negotiations", provider_pid, authorization) == "AGREED")
-    verification = _message("ContractAgreementVerificationMessage", providerPid=provider_pid, consumerPid=consumer_pid)
-    path = f"/dsp/2025-1/negotiations/{provider_pid}/agreement/verification"
-    status, _worker, body = server.call("POST", path, verification, authorization)
+    status, _worker, body = _answer(verified)
     assert status == 200, body
     return provider_pid, str(agreement["agreement"]["@id"]), creator
 
@@ -363,6 +407,18 @@ def test_one_flow_served_by_several_workers_shares_its_state_and_session(tmp_pat
         _answered_elsewhere(server, f"/dsp/2025-1/negotiations/{negotiation}", "FINALIZED", token, {creator, issuer})
         transfer, creator = _transfer(server, receiver, agreement, "t1", token)
         _answered_elsewhere(server, f"/dsp/2025-1/transfers/{transfer}", "STARTED", token, {creator})
+
+        def complete(provider_pid: str) -> tuple[int, int, Any]:
+            completion = _message("TransferCompletionMessage", providerPid=provider_pid, consumerPid="t2")
+            return server.call("POST", f"/dsp/2025-1/transfers/{provider_pid}/completion", completion, token)
+
+        # A completion sent while the start is being acknowledged waits for the start to be committed.
+        completed = _after(receiver, START, "t2", complete)
+        status, _creator, body = _request_transfer(server, receiver, agreement, "t2", token)
+        assert status == 201, body
+        status, _worker, answer = _answer(completed)
+        assert status == 200, answer
+        assert server.state("transfers", body["providerPid"], token) == "COMPLETED"
         assert _errors(server.log()) == []
 
 
@@ -398,10 +454,13 @@ def test_workers_recycled_with_callbacks_in_flight_drain_them_and_complete_every
     tmp_path: Path, receiver: Receiver
 ) -> None:
     # Each worker stops after one request, while the callback that request scheduled is still being answered.
+    # A worker may serve the requests that arrive within one tick of its main loop (0.1 s) before it stops: the
+    # verification, the transfer request and the next negotiation request follow one another closely, so three
+    # rounds make at least four recycles.
     receiver.slow = lambda document: document.get("@type") in {AGREEMENT, FINALIZED}
     with _serving(tmp_path, receiver, max_requests=1) as server:
         negotiations, transfers = [], []
-        for number in range(2):
+        for number in range(3):
             negotiation, agreement, _creator = _negotiate(server, receiver, f"n{number}")
             receiver.wait(_is(FINALIZED, negotiation))  # a transfer may be requested before it is committed
             status, _worker, body = _request_transfer(server, receiver, agreement, f"t{number}")
@@ -416,7 +475,7 @@ def test_workers_recycled_with_callbacks_in_flight_drain_them_and_complete_every
             return records if all(record.pending_transition is None for record in records) else None
 
         records = _until(settled)
-        assert [record.state for record in records] == ["FINALIZED"] * 2 + ["STARTED"] * 2
+        assert [record.state for record in records] == ["FINALIZED"] * 3 + ["STARTED"] * 3
         assert all(record.claim is None for record in records)
         assert not any(record.delivery.out_of_sync for record in records)
         assert [document["@type"] for document, _pid in receiver.calls if document["@type"] == TERMINATION] == []

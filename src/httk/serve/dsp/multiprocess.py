@@ -48,6 +48,11 @@ _NOT_OPEN = (
     "state=SingleProcessMemoryStateHandler() for a server of one process"
 )
 
+
+class _ConnectionLost(RuntimeError):
+    """Report that the handler's connection to the manager is lost, which ``on_lost`` has already been told."""
+
+
 _secret_errors: list[str] = []
 """Why :meth:`MultiprocessMemoryStateHandler.shared_secret` returned a random key, for any handler to report."""
 
@@ -352,7 +357,7 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
             the connection was lost, or the handler was closed meanwhile.
         """
         if self._lost:
-            raise RuntimeError(_LOST)
+            raise _ConnectionLost(_LOST)
         with self._lock():
             if self._executor is not None and self._pid == os.getpid():
                 return
@@ -422,14 +427,14 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
     def _remote(self, proxy: BaseProxy, name: str, args: tuple[object, ...], kwargs: dict[str, object]) -> Any:
         """Call the core's method ``name`` through ``proxy``, on the handler's thread."""
         if self._lost:
-            raise RuntimeError(_LOST)
+            raise _ConnectionLost(_LOST)
         try:
             return proxy._callmethod(name, args, kwargs)
         # BrokenPipeError, ConnectionRefusedError, ConnectionResetError; RemoteError: the manager failed.
         except (EOFError, OSError, RemoteError) as error:
             self._lost = True
             self._on_lost()
-            raise RuntimeError(_LOST) from error
+            raise _ConnectionLost(_LOST) from error
 
     async def _call(self, name: str, *args: object, **kwargs: object) -> Any:
         """Submit one call to the handler's thread before any suspension, then await its completion."""

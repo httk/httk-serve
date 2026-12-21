@@ -18,7 +18,8 @@ class DspLimits(HttpLimits, total=False):
     """Limits of a DSP provider, extending the shared :class:`~httk.serve.http.limits.HttpLimits`.
 
     Every key is optional; an omitted key takes its value from
-    :data:`DEFAULT_DSP_LIMITS`. Every value must be a positive ``int``.
+    :data:`DEFAULT_DSP_LIMITS`. Every value must be a positive ``int``;
+    ``pending_callback_wait_seconds`` may also be ``0``.
 
     ``request_body_bytes``
         Largest accepted request body of the DSP application, in bytes; a larger
@@ -60,6 +61,22 @@ class DspLimits(HttpLimits, total=False):
         once. The terminations the provider sends after a failed callback are
         counted with the latter but never refused, and never count against
         the former.
+    ``pending_callback_wait_seconds``
+        Longest wait, in seconds, of a consumer message that arrives while a
+        provider callback of the same process is being delivered, for that
+        callback to settle; a message still refused then answers the
+        retryable ``429 service-unavailable`` with ``Retry-After: 1``, and
+        ``0`` answers it at once. An agreement verification and a resume
+        wait at most twice as long: once before their checks and once to
+        commit. Keep it well below the callback timeout (the default
+        sender's 20 s), so that a consumer that sends the message before it
+        answers the callback is refused in time to answer it.
+    ``pending_callback_waiters_per_party``
+        Consumer messages of one party waiting, in one provider worker, for a
+        callback to settle; a message of that party beyond it, or a second
+        one for the same process, answers that retryable ``429`` at once. One
+        consumer host may have ``callback_concurrency_per_host`` callbacks in
+        flight in each worker.
     ``terminal_retention_seconds``
         Seconds a terminated or completed process is retained after it became terminal.
     ``agreement_retention_seconds``
@@ -83,6 +100,8 @@ class DspLimits(HttpLimits, total=False):
     pending_callbacks: int
     callback_concurrency: int
     callback_concurrency_per_host: int
+    pending_callback_wait_seconds: int
+    pending_callback_waiters_per_party: int
     terminal_retention_seconds: int
     agreement_retention_seconds: int
     expired_party_grace_seconds: int
@@ -100,6 +119,8 @@ DEFAULT_DSP_LIMITS: Mapping[str, int] = MappingProxyType(
         "pending_callbacks": 1024,
         "callback_concurrency": 32,
         "callback_concurrency_per_host": 4,
+        "pending_callback_wait_seconds": 2,
+        "pending_callback_waiters_per_party": 16,
         "terminal_retention_seconds": 7 * 24 * 3600,
         "agreement_retention_seconds": 30 * 24 * 3600,
         "expired_party_grace_seconds": 3600,
@@ -110,7 +131,8 @@ DEFAULT_DSP_LIMITS: Mapping[str, int] = MappingProxyType(
 A 1 MiB request body, JSON nesting depth 64, identifiers of at most 1024 and
 callback addresses of at most 2048 characters, 32 concurrent callback
 deliveries and 4 per host, 1000 processes per party and 100 000 in total, 16
-pending callbacks per party and 1024 in total, 7 days' retention of terminal
+pending callbacks per party and 1024 in total, waits of at most 2 seconds for
+a callback in flight by at most 16 messages per party, 7 days' retention of terminal
 processes, 30 days' retention of agreements and a 1 hour grace period for
 expired parties.
 """

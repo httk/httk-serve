@@ -1677,6 +1677,8 @@ def test_scheduler_and_state_accounting_returns_to_zero_after_any_sequence_of_op
             "processes": 120,
             "terminal_retention_seconds": 1,
             "expired_party_grace_seconds": 2,
+            # Operations run one after another, so a message waiting for a held callback could only time out.
+            "pending_callback_wait_seconds": 0,
         }
         provider = DspProvider(
             config(),

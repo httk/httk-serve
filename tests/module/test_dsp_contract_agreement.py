@@ -56,7 +56,7 @@ def test_error_kind_agrees_with_every_contract_declared_error_schema() -> None:
     # forces the mapping (and this test) to be extended, rather than silently
     # covering only a subset of the kinds that exist.
     assert schema_kinds == {"catalog", "negotiation", "transfer"}
-    assert assertions == 57  # non-trivial and exact: pins the contract's declared error-status count too
+    assert assertions == 63  # non-trivial and exact: pins the contract's declared error-status count too
 
     # version_discovery declares NO error response at all, so the loop above contributes
     # zero assertions for it. _error_kind classifies it with the catalogue operations,
@@ -312,18 +312,31 @@ def test_every_body_operation_declares_the_statuses_the_adapter_can_emit() -> No
             ], (operation.operation_id, status)
 
 
-def test_exactly_the_operations_that_store_or_schedule_declare_429_with_retry_after() -> None:
-    """A provider limit answers 429 with ``Retry-After`` only where a process is stored or a callback scheduled.
+def test_exactly_the_operations_that_store_schedule_or_wait_declare_429_with_retry_after() -> None:
+    """A 429 with ``Retry-After`` answers only where a process is stored, a callback scheduled or one waited for.
 
     These are the two creation operations (process limits and the first automatic
     callback) and the agreement verification (the finalization callback). No other
     operation schedules an automatic callback. A transfer request and a consumer's
     resume (``transfer_start``) also answer 429 when the agreement store cannot be
-    read; no other operation reads it, so none other may answer 429.
+    read. Every consumer message to an existing process answers 429 when a provider
+    callback of the process is still in flight after a bounded wait; the remaining
+    operations (discovery, catalogue, dataset and state reads) answer none.
     """
     contract = dsp_contract()
     declaring = {operation.operation_id for operation in contract.operations if operation.response_contracts(429)}
-    assert declaring == {"negotiation_request", "agreement_verification", "transfer_request", "transfer_start"}
+    assert declaring == {
+        "negotiation_request",
+        "negotiation_counter_request",
+        "negotiation_event",
+        "agreement_verification",
+        "negotiation_termination",
+        "transfer_request",
+        "transfer_start",
+        "transfer_suspension",
+        "transfer_completion",
+        "transfer_termination",
+    }
     for operation_id in declaring:
         operation = contract.operation(operation_id)
         kind = _error_kind(operation_id)

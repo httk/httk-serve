@@ -150,6 +150,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
         '413': {$ref: '#/components/responses/NegotiationTooLarge'}
+        '429': {$ref: '#/components/responses/NegotiationTooManyRequests'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/events:
@@ -167,6 +168,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
         '413': {$ref: '#/components/responses/NegotiationTooLarge'}
+        '429': {$ref: '#/components/responses/NegotiationTooManyRequests'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/negotiations/{providerPid}/agreement/verification:
@@ -203,6 +205,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/NegotiationBadRequest'}
         '413': {$ref: '#/components/responses/NegotiationTooLarge'}
+        '429': {$ref: '#/components/responses/NegotiationTooManyRequests'}
         '401': {$ref: '#/components/responses/NegotiationUnauthenticated'}
         '404': {$ref: '#/components/responses/NegotiationError'}
   /2025-1/transfers/{providerPid}:
@@ -275,6 +278,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
         '413': {$ref: '#/components/responses/TransferTooLarge'}
+        '429': {$ref: '#/components/responses/TransferTooManyRequests'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/completion:
@@ -292,6 +296,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
         '413': {$ref: '#/components/responses/TransferTooLarge'}
+        '429': {$ref: '#/components/responses/TransferTooManyRequests'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
   /2025-1/transfers/{providerPid}/termination:
@@ -309,6 +314,7 @@ paths:
         '200': {$ref: '#/components/responses/EmptyOk'}
         '400': {$ref: '#/components/responses/TransferBadRequest'}
         '413': {$ref: '#/components/responses/TransferTooLarge'}
+        '429': {$ref: '#/components/responses/TransferTooManyRequests'}
         '401': {$ref: '#/components/responses/TransferUnauthenticated'}
         '404': {$ref: '#/components/responses/TransferError'}
 components:
@@ -359,8 +365,8 @@ components:
             $ref: https://w3id.org/dspace/2025/1/negotiation/contract-negotiation-error-schema.json
     NegotiationTooManyRequests:
       description: >-
-        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks) and
-        nothing was stored.
+        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks), or
+        a provider callback of the process was still in flight after a bounded wait, and nothing was stored.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -398,8 +404,8 @@ components:
             $ref: https://w3id.org/dspace/2025/1/transfer/transfer-error-schema.json
     TransferTooManyRequests:
       description: >-
-        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks) and
-        nothing was stored.
+        A limit of the provider refuses the request (too many retained processes, or too many pending callbacks), or
+        a provider callback of the process was still in flight after a bounded wait, and nothing was stored.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'

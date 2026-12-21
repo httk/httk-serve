@@ -208,6 +208,37 @@ publication source without any dataset counts as having withdrawn them all.
 Rejected state transitions raise `TransitionRejected` inside the state
 repository and answer `400 invalid-transition` over HTTP.
 
+The provider commits each of its callbacks (an offer, the agreement, the
+finalization, a start, a suspension, a termination) only once the consumer
+has acknowledged it, so a consumer that sends its next message right after
+acknowledging (its verification after the `ContractAgreementMessage`, its
+completion after the `TransferStartMessage`) may find the callback not yet
+committed. Such a message waits, in the worker that received it, until the
+callback is committed or has failed, trying its step again with pauses
+growing from 10 ms to 200 ms, and is then answered as it would have been after
+it. A failed callback usually leaves the process out of sync or terminated,
+so the message is then an invalid transition, `400`; a consumer termination
+is still accepted on an out-of-sync process, and one that finds the process
+terminated once it has waited succeeds, as a repeated termination. Before
+each try the party's expiry is checked again against the provider's clock: a
+party that expired meanwhile gets the authenticator's challenge, as an expired
+party does. If the provider's clock and the authenticator's disagree, that
+challenge may give a misleading reason, such as an invalid rather than an
+expired token; a failing provider clock is logged and skips the check for
+that try. A message whose process still has a callback in flight after
+`pending_callback_wait_seconds` (2 s by default; `0` waits not at all) answers
+the retryable `429 service-unavailable` with `Retry-After: 1`, as does, at
+once, a second message for a process that already has one waiting, or a
+message of a party that already has `pending_callback_waiters_per_party` (16)
+waiting in that worker. An agreement verification and a resume can wait
+twice: before their checks of the agreement and the catalogue, which they
+then make again, and to commit. This covers every consumer message to an
+existing process: counter-request, `ACCEPTED` event, agreement verification
+and termination of a negotiation; resume, suspension, completion and
+termination of a transfer. Keep the bound well below the callback timeout
+(20 s for the default sender), so that a consumer that sends its next message
+before it answers the callback is refused in time to answer it.
+
 An identical repeated transfer request (same party, `consumerPid`, agreement,
 callback and format) answers `201` with the transfer's current state. With
 automatic progression it also repeats the provider's start, which the
@@ -298,7 +329,9 @@ their workers this way, without an agreement store.
   `pending_callbacks` and `pending_callbacks_per_party`; see
   [Process and callback limits](#process-and-callback-limits)) are per worker,
   so the effective bounds, also the outbound bound per callback host, are the
-  limit times the number of workers.
+  limit times the number of workers. So are the waits for a callback in
+  flight: each worker lets one message per process and
+  `pending_callback_waiters_per_party` per party wait.
 
 ### Agreements in a store
 
@@ -425,6 +458,8 @@ than ten levels):
 | `processes` | 100 000 | retained negotiations and transfers in total; a creation beyond it answers `429` |
 | `pending_callbacks_per_party` | 16 | automatic callbacks of one party admitted and not yet delivered (waiting or being delivered); a request that would schedule one more answers `429`. Expiry terminations of one party are bounded by the same number, counted separately |
 | `pending_callbacks` | 1024 | automatic callbacks admitted and not yet delivered in total; a request that would schedule one more answers `429`. Expiry terminations are bounded by the same number, counted separately |
+| `pending_callback_wait_seconds` | 2 | longest wait of a consumer message for a provider callback of its process in flight (twice that for a verification or resume); a message still refused then answers `429 service-unavailable` with `Retry-After: 1`. `0` answers it at once. Keep it well below the callback timeout |
+| `pending_callback_waiters_per_party` | 16 | consumer messages of one party waiting for a callback in flight, per worker; one more, or a second one for the same process, answers that retryable `429` at once |
 | `terminal_retention_seconds` | 604 800 (7 days) | how long a terminated or completed process is retained after it became terminal |
 | `agreement_retention_seconds` | 2 592 000 (30 days) | how long a finalized negotiation and its agreement are retained after finalization, for a party that never expires; with an agreement store, the agreement itself stays valid from the store afterwards |
 | `expired_party_grace_seconds` | 3600 (1 hour) | how long the records of an expired party are retained after its expiry |
@@ -548,7 +583,8 @@ Every process a party creates is retained, and every automatic callback it
 causes is sent by the provider, so both are bounded per party and in total.
 A refused request answers `429` with the DSP error document of its area, a
 fixed reason, `providerPid` and `consumerPid` only of the party's own process
-(otherwise `""`), and `Retry-After: 30`; it stores and schedules nothing.
+(otherwise `""`), and `Retry-After: 30` (`Retry-After: 1` for a callback in
+flight, below); it stores and schedules nothing.
 
 - **Processes.** `negotiations/request` and a `transfers/request` for a new
   transfer are refused with code `too-many-processes` when the party already
@@ -573,8 +609,15 @@ fixed reason, `providerPid` and `consumerPid` only of the party's own process
   follows, so a refused request leaves the process as it was. Every other
   consumer message (a counter-request, an `ACCEPTED` event, a resume,
   suspension, completion or termination) schedules nothing and is never
-  refused for these limits; a resume answers `429 service-unavailable` only
+  refused for these limits; a resume also answers `429 service-unavailable`
   when the [agreement store](#agreements-in-a-store) cannot be read.
+- **Callbacks in flight.** Any consumer message to an existing process
+  answers `429 service-unavailable` with `Retry-After: 1` when a provider
+  callback of the process is still in flight after
+  `pending_callback_wait_seconds`, or at once when the process already has a
+  message waiting in that worker, or the party
+  `pending_callback_waiters_per_party` (see
+  [Provider modes and consumer identity](#provider-modes-and-consumer-identity)).
 
 Automatic callbacks are delivered by a scheduler that the provider owns:
 pending callbacks wait in one queue per party, and whenever one of the
@@ -911,8 +954,10 @@ harmless.
 
 `terminate_expired()` reserves every termination it takes at once, before any
 waits for a delivery slot. With many expired processes, a request for a process
-whose termination is still waiting therefore answers `400 invalid-transition`
-until the termination has been sent. Its party can no longer authenticate by then, unless
+whose termination is still waiting therefore waits for it, and is refused as
+its expired party is, with the authenticator's challenge, once the provider's
+clock has passed the party's expiry; `400 invalid-transition` once the
+termination has been sent. Its party can no longer authenticate by then, unless
 the authenticator and the provider disagree on the time. To keep them agreeing,
 give both the same clock:
 

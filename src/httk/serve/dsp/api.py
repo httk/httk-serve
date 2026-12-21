@@ -32,10 +32,14 @@ from httk.serve.http.openapi import (
     operation,
 )
 
+from .authentication import ConsumerAuthenticator
 from .catalogue import DCAT_MEDIA_TYPE, DCAT_PROFILE, DspCatalogueRepresentation
 from .config import DSP_VERSION
 from .errors import (
+    ProcessKind,
+    _AuthorizationExpired,
     _has_control_character,
+    _RetryAfter,
     authentication_failed,
     classify_route,
     process_error_document,
@@ -52,7 +56,7 @@ _PROCESS = ("consumer",)
 _CREATION = ("_automatic_batch", "consumer", "consumer_expires_at")
 
 _RETRY_AFTER_SECONDS = 30
-"""``Retry-After`` value, in seconds, of a ``429`` answered when a limit of the provider refuses a request."""
+"""``Retry-After`` value, in seconds, of a ``429`` that carries none of its own (see ``_RetryAfter``)."""
 
 _OPERATIONS: Mapping[str, OperationBinding] = {
     "version_discovery": operation(DspProvider.version_document),
@@ -190,16 +194,33 @@ def _request_error(error: OpenAPIRequestError) -> OpenAPIResponse:
 
 def _protocol_error(error: DspProtocolError, _request: OpenAPIRequest) -> OpenAPIResponse:
     """Convert a DSP protocol exception to the neutral response contract; a ``429`` carries ``Retry-After``."""
-    headers = {"Retry-After": str(_RETRY_AFTER_SECONDS)} if error.status_code == 429 else {}
+    retry_after = error.retry_after if isinstance(error, _RetryAfter) else _RETRY_AFTER_SECONDS
+    headers = {"Retry-After": str(retry_after)} if error.status_code == 429 else {}
     return OpenAPIResponse(
         error.status_code, _complete_error_document(error), media_type="application/json", headers=headers
     )
 
 
-def _adapt_protocol_error(error: Exception, request: OpenAPIRequest) -> OpenAPIResponse:
-    """Narrow the generic exception hook to DSP protocol exceptions."""
+def _adapt_protocol_error(provider: DspProvider, error: Exception, request: OpenAPIRequest) -> OpenAPIResponse:
+    """Narrow the generic exception hook to DSP protocol exceptions.
+
+    A party that expired while its message waited is answered as the gate
+    answers an expired party: with the authenticator's challenge to the
+    request's authorization.
+    """
     if not isinstance(error, DspProtocolError):
         raise TypeError("DSP exception adapter received a non-DSP exception")
+    authenticator = provider.authenticator
+    if isinstance(error, _AuthorizationExpired) and authenticator is not None:
+        authorization = request.header("authorization")
+        kind: ProcessKind = "negotiation" if error.kind == "negotiation" else "transfer"
+        refusal, www_authenticate = _challenge(authenticator, () if authorization is None else (authorization,), kind)
+        return OpenAPIResponse(
+            refusal.status_code,
+            refusal.as_document(),
+            media_type="application/json",
+            headers={"WWW-Authenticate": www_authenticate},
+        )
     return _protocol_error(error, request)
 
 
@@ -257,6 +278,38 @@ def _party(consumer: object) -> _Party:
     return _Party(party, expires_at)
 
 
+def _challenge(
+    authenticator: ConsumerAuthenticator, authorizations: tuple[str, ...], kind: ProcessKind
+) -> tuple[DspProtocolError, str]:
+    """Return the authenticator's challenge to ``authorizations``: the area's error and its ``WWW-Authenticate`` value.
+
+    :param authenticator: The provider's consumer authenticator.
+    :param authorizations: The request's ``Authorization`` field values.
+    :param kind: Process area of the request.
+    :return: The error, with empty process identifiers, and the challenge.
+    :raises RuntimeError: If the authenticator returned a malformed challenge.
+    """
+    challenge = authenticator.challenge(authorizations)
+    status_code = getattr(challenge, "status_code", None)
+    www_authenticate = getattr(challenge, "www_authenticate", None)
+    code = getattr(challenge, "code", None)
+    reason = getattr(challenge, "reason", None)
+    if (
+        type(status_code) is not int
+        or status_code not in (400, 401)
+        or not isinstance(www_authenticate, str)
+        or not _FIELD_VALUE.fullmatch(www_authenticate)
+        or not isinstance(code, str)
+        or not isinstance(reason, str)
+        or not code
+        or not reason
+        or not is_json_encodable_text(code)
+        or not is_json_encodable_text(reason)
+    ):
+        raise RuntimeError("the consumer authenticator returned a malformed challenge")
+    return authentication_failed(kind, status_code=status_code, code=code, reason=reason), www_authenticate
+
+
 class _ConsumerGate:
     """Authenticate negotiation and transfer requests before anything else reads them.
 
@@ -304,27 +357,9 @@ class _ConsumerGate:
         ]
         consumer = authenticator.authenticate(authorizations[0]) if len(authorizations) == 1 else None
         if consumer is None:
-            challenge = authenticator.challenge(tuple(authorizations))
-            status_code = getattr(challenge, "status_code", None)
-            www_authenticate = getattr(challenge, "www_authenticate", None)
-            code = getattr(challenge, "code", None)
-            reason = getattr(challenge, "reason", None)
-            if (
-                type(status_code) is not int
-                or status_code not in (400, 401)
-                or not isinstance(www_authenticate, str)
-                or not _FIELD_VALUE.fullmatch(www_authenticate)
-                or not isinstance(code, str)
-                or not isinstance(reason, str)
-                or not code
-                or not reason
-                or not is_json_encodable_text(code)
-                or not is_json_encodable_text(reason)
-            ):
-                raise RuntimeError("the consumer authenticator returned a malformed challenge")
-            error = authentication_failed(kind, status_code=status_code, code=code, reason=reason)
+            error, www_authenticate = _challenge(authenticator, tuple(authorizations), kind)
             response = JSONResponse(
-                error.as_document(), status_code=status_code, headers={"WWW-Authenticate": www_authenticate}
+                error.as_document(), status_code=error.status_code, headers={"WWW-Authenticate": www_authenticate}
             )
             await response(scope, receive, send_no_store)
             return
@@ -522,7 +557,10 @@ def create_dsp_app(
     body is examined; the ``endpoints`` applications are served ahead of it. A request that the
     provider's process or pending-callback limits refuse answers ``429`` with
     ``Retry-After: 30`` (see
-    :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`); the
+    :meth:`~httk.serve.dsp.provider.DspProvider.request_negotiation`), and
+    a consumer message still refused once it has waited for a provider
+    callback of its process in flight answers ``429`` with ``Retry-After: 1``
+    (see :class:`~httk.serve.dsp.provider.DspProvider`); the
     automatic callbacks of a response that fails or is never sent are not
     scheduled, and their admission is given back.
 
@@ -646,7 +684,7 @@ def create_dsp_app(
         ),
     }
     exception_handlers: Mapping[type[Exception], Callable[[Exception, OpenAPIRequest], OpenAPIResponse]] = {
-        DspProtocolError: _adapt_protocol_error
+        DspProtocolError: partial(_adapt_protocol_error, provider)
     }
     limits: HttpLimits = {
         "request_body_bytes": provider.limits["request_body_bytes"],
