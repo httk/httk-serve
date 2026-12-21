@@ -232,7 +232,8 @@ def _default_on_lost() -> None:
 async def _complete[T](future: Future[T] | asyncio.Future[T]) -> T:
     """Await a call already submitted to a thread; once started, it completes even if cancelled.
 
-    The call runs on a handler's thread, or in a task of :func:`asyncio.to_thread`.
+    The call runs on a handler's thread, or on the event loop's default executor,
+    as a plain future of :meth:`~asyncio.loop.run_in_executor` that no task wraps.
 
     Design S1 (cancellation): if the awaiting task is cancelled meanwhile, keep
     waiting until the call is done and then re-raise the cancellation, so that a

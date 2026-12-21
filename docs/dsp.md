@@ -123,8 +123,8 @@ app = create_dsp_app(provider, endpoints={"session": create_anonymous_session_ap
 ```
 
 Each worker process of the server builds this application; see
-[State and worker processes](#state-and-worker-processes) for the state
-handler and the session key.
+[Deploying](#deploying) for the state handler, the session key and the
+agreement store.
 
 Each `endpoints` key is one route-relative path segment below the DSP root
 (not `.well-known`, not the DSP version, without `/` or control characters),
@@ -225,75 +225,19 @@ repeated request for a transfer that is `SUSPENDED`, `COMPLETED`, `TERMINATED`
 or out of sync is only answered: it still gets `201` with the transfer's
 document, and nothing is sent.
 
-### State and worker processes
+## Deploying
 
 A provider with an authenticator keeps its negotiations, transfers and
 agreements, by default, in a `MultiprocessMemoryStateHandler`: in the memory
 of a `DspStateManager` process that every worker process of the server shares.
-Run the server inside the manager, and build each worker's application in a
-factory (here `create_app`, returning the application above):
+Finalized agreements can also be kept in an *httk-store* store, which outlives
+the server. Run the server inside the manager, create the agreement store in
+the parent first, and build each worker's application in a factory:
 
 ```python
 import uvicorn
 
-from httk.serve.dsp import DspStateManager
-
-if __name__ == "__main__":
-    with DspStateManager():
-        uvicorn.run("my.app:create_app", factory=True, workers=4)
-```
-
-- The lifespan of the application of `create_dsp_app` connects the handler to
-  the manager, so it must run. Keep the server's lifespan on (uvicorn's
-  default), and compose the application with `compose_asgi_apps`, which runs
-  the lifespans of what it mounts; a Starlette or FastAPI `Mount` does not. A
-  data plane of `create_data_plane_app` served alone never opens the handler.
-- A setup that cannot work fails the startup, which makes uvicorn stop the
-  whole server: no manager, a shared secret that cannot be read, a
-  `SingleProcessMemoryStateHandler` in a worker of a manager (the
-  `HTTK_SERVE_DSP_STATE_MANAGER` environment variable is set), an
-  `AnonymousSessions` drawing its own key, or a manager already holding the
-  state of a provider with another `service_id`: serve each authenticated
-  provider from a server of its own, with its own `DspStateManager`. These checks run only in the lifespan, and the
-  single-process check only inside a manager: a
-  `SingleProcessMemoryStateHandler` under `--workers N` without a manager is
-  not detected, and each worker then keeps state of its own. After a failed
-  startup, uvicorn with several workers exits with status 0, which a service
-  manager watching the status does not see as a failure; a single process
-  exits with status 3.
-- The manager generates the `anonymous-sessions` key and shares it with every
-  worker, so a token issued by one worker is accepted by all. The key is lost
-  when the manager stops, which ends every anonymous session; to keep sessions
-  across restarts, pass a key of your own as `AnonymousSessions(key=...)`.
-- The manager runs as `python -P -m httk.serve.dsp._state_server`: `-P` keeps
-  the working directory off `sys.path`, so *httk-serve* must be importable
-  without it (installed, or on `PYTHONPATH`).
-- A server of one process, and a provider called directly as a library
-  without the application lifespan, pass
-  `state=SingleProcessMemoryStateHandler()`; without the lifespan, the default
-  handler refuses every call. The lifespan opens a handler passed as `state`
-  but never closes it, since it may serve other providers too: its caller
-  closes it. The default handler is closed when the provider's last running
-  application stops.
-- The process limits are shared by the workers. The callback limits
-  (`callback_concurrency`, `callback_concurrency_per_host`,
-  `pending_callbacks` and `pending_callbacks_per_party`) are per worker, so
-  the effective bounds, also the outbound bound per callback host, are the
-  limit times the number of workers.
-- A hung manager hangs the DSP calls of every worker: only the manager's exit
-  is detected, which stops the server.
-
-### Agreements in a store
-
-The manager's state is lost when the server stops. To keep finalized
-agreements across restarts, pass a writable *httk-store* store holding the
-`DspAgreementEntry` family as `agreement_store`. Construct (or upgrade) it in
-the parent process before the workers start, which creates its metadata; each
-worker then constructs it on the existing file, and the record table is
-created at the first save:
-
-```python
-from httk.serve.dsp import DspAgreementEntry, DspAgreementRecord
+from httk.serve.dsp import DspAgreementEntry, DspAgreementRecord, DspStateManager
 from httk.store import Backend, SqlStore
 
 AGREEMENTS = {DspAgreementEntry: DspAgreementRecord}
@@ -303,9 +247,66 @@ if __name__ == "__main__":
     with DspStateManager():
         uvicorn.run("my.app:create_app", factory=True, workers=4)
 
-# in create_app, in every worker:
+# my/app.py: create_app() builds the application shown above, in every worker, with
 #     DspProvider(..., agreement_store=SqlStore(Backend.sqlite("agreements.sqlite"), entry_records=AGREEMENTS))
 ```
+
+`examples/dsp_provider.py` and `examples/dsp_store_catalogue/server.py` run
+their workers this way, without an agreement store.
+
+### State and worker processes
+
+- The lifespan of the application of `create_dsp_app` connects the handler to
+  the manager, so it must run. Keep the server's lifespan on (uvicorn's
+  default), and compose the application with `compose_asgi_apps`, which runs
+  the lifespans of what it mounts; a Starlette or FastAPI `Mount` does not. A
+  data plane of `create_data_plane_app` served alone never opens the handler.
+- The manager runs as `python -P -m httk.serve.dsp._state_server`: `-P` keeps
+  the working directory off `sys.path`, so *httk-serve* must be importable
+  without it (installed, or on `PYTHONPATH`). Its private directory (`0700`,
+  under the temporary directory, `TMPDIR`) holds its socket, connection key
+  and the session key, each readable by the server's user only. It is removed
+  when the manager stops, also when either the parent or the manager is
+  killed. If both are killed at once (`SIGKILL`), the directory and its
+  secrets are left behind under the temporary directory. Gunicorn is not
+  supported.
+- A setup that cannot work fails the startup, which makes uvicorn stop the
+  whole server: no manager, a shared secret that cannot be read, a
+  `SingleProcessMemoryStateHandler` in a worker of a manager (the
+  `HTTK_SERVE_DSP_STATE_MANAGER` environment variable is set), an
+  `AnonymousSessions` drawing its own key (the check reads
+  `key_is_generated` on the provider's authenticator itself, so an
+  authenticator wrapping `AnonymousSessions` must expose it, or be given the
+  shared key), or a manager already holding the
+  state of a provider with another `service_id`: serve each authenticated
+  provider from a server of its own, with its own `DspStateManager`. These
+  checks run only in the lifespan, and the single-process check only inside a
+  manager: a `SingleProcessMemoryStateHandler` under `--workers N` without a
+  manager is not detected, and each worker then keeps state of its own.
+- After a failed startup, uvicorn with several workers exits with status 0,
+  which a service manager watching the status does not see as a failure; a
+  single process exits with status 3.
+- A server of one process, and a provider called directly as a library
+  without the application lifespan, pass
+  `state=SingleProcessMemoryStateHandler()`; without the lifespan, the default
+  handler refuses every call. The lifespan opens a handler passed as `state`
+  but never closes it, since it may serve other providers too: its caller
+  closes it. The default handler is closed when the provider's last running
+  application stops.
+- The process limits are shared by the workers. The callback limits
+  (`callback_concurrency`, `callback_concurrency_per_host`,
+  `pending_callbacks` and `pending_callbacks_per_party`; see
+  [Process and callback limits](#process-and-callback-limits)) are per worker,
+  so the effective bounds, also the outbound bound per callback host, are the
+  limit times the number of workers.
+
+### Agreements in a store
+
+Pass a writable *httk-store* store holding the `DspAgreementEntry` family as
+`agreement_store`. Construct (or upgrade) it in the parent process before the
+workers start, as above, which creates its metadata; each worker then
+constructs it on the existing file, and the record table is created at the
+first save.
 
 - Only the agreements of parties that never expire (`consumer_expires_at` is
   `None`) are stored; an anonymous session's agreements are lost with it, and
@@ -332,8 +333,71 @@ if __name__ == "__main__":
   still honoured; a failing void is logged as an error and written again by
   every sweep. A graceful shutdown also writes the voids due, before and
   after it drains the callbacks, within `shutdown_drain`. A finalized agreement is never voided.
-- A hung store delays finalizations and voids, and a worker's shutdown waits
-  for a store write already started; reads are abandoned when their request is.
+
+### Sessions and restarts
+
+The manager generates the `anonymous-sessions` key and shares it with every
+worker, so a token issued by one worker is accepted by all. The key is lost
+when the manager stops, which ends every anonymous session. To keep sessions
+across restarts, keep a key of at least 32 bytes yourself and pass it as
+`AnonymousSessions(key=...)` in every worker.
+
+A full restart loses the manager's state:
+
+| Lost | Effect | Recovery |
+| --- | --- | --- |
+| Open negotiations and transfers | status queries answer not found | the consumer starts again, the same answer as after termination and eviction |
+| Data-credential digests | an old credential is refused | a new transfer under the stored agreement |
+| Session key, unless the application supplies one | anonymous sessions and their agreements end | a new session and a new negotiation |
+| Agreements of expiring parties | with an application-supplied key, sessions survive but their agreements do not | a new negotiation |
+| Agreements of non-expiring parties, without an agreement store | they are no longer valid | a new negotiation |
+| Agreements of non-expiring parties, with an agreement store | nothing | — |
+
+Every anonymous session is a new party, so the per-party limits do not bound a
+client that takes many sessions. A deployment that issues sessions freely
+should rate-limit `POST <DSP root>/session` per client at its reverse proxy,
+which alone knows the client's address.
+
+### Worker and manager loss
+
+- **A worker that dies** (killed, crashed, out of memory) leaves its
+  automatic steps owed in the manager. The next sweep of any other worker
+  (every `expiry_sweep_interval`) settles them by purpose:
+  - a step it owed but had not started sending is handed over and sent by
+    that worker;
+  - a repeated transfer start or an expiry termination it was sending is
+    released: the transfer stays started, and a later expiry run sends the
+    termination again;
+  - a termination it was sending leaves its process out of sync and not
+    terminated;
+  - any other callback it was sending (an agreement, a finalization, a
+    transfer start), whose outcome is unknown, ends in a termination with code
+    `callback-failed`, out of sync. An agreement whose finalization was being
+    sent is then voided in the store.
+
+  uvicorn starts a replacement worker. A worker counts as dead once
+  its process has exited, which the manager sees through a `pidfd` on Linux
+  (elsewhere through `os.kill(pid, 0)`, which a reused pid can fool); a
+  stalled worker is not dead.
+- **A worker that stops** (`limit_max_requests`, the server's shutdown)
+  waits up to `shutdown_drain`, 45 s by default, for its queued and running
+  callbacks, then cancels the rest and leaves them to the other
+  workers' recovery. At a full shutdown nothing recovers them: they are lost
+  with the state. Give the service manager a stop timeout longer than
+  `shutdown_drain`. A stopping worker closes the connections it accepted but
+  has not read a request from, so clients may see a dropped connection when a
+  worker recycles: retry idempotent requests.
+- **The manager that dies** stops the server: the parent logs it as
+  critical, removes the manager's directory and sends itself `SIGTERM`, so
+  uvicorn shuts the workers down and exits, with status 0 as for any stop.
+  Have the service manager restart the server on every exit (systemd's
+  `Restart=always`), not only on failure. A worker whose connection to the
+  manager is lost logs it as critical and stops.
+- **A hung manager** hangs the DSP calls of every worker: only the manager's
+  exit is detected.
+- **A hung store** delays finalizations and voids, and a worker's shutdown
+  waits for a store write already started; reads are abandoned when their
+  request is.
 
 ## Untrusted input: limits, identifiers and no echo
 
@@ -508,8 +572,9 @@ fixed reason, `providerPid` and `consumerPid` only of the party's own process
   sent schedules nothing more and needs no admission. The admission is taken atomically with the state change it
   follows, so a refused request leaves the process as it was. Every other
   consumer message (a counter-request, an `ACCEPTED` event, a resume,
-  suspension, completion or termination) schedules nothing and never answers
-  `429`.
+  suspension, completion or termination) schedules nothing and is never
+  refused for these limits; a resume answers `429 service-unavailable` only
+  when the [agreement store](#agreements-in-a-store) cannot be read.
 
 Automatic callbacks are delivered by a scheduler that the provider owns:
 pending callbacks wait in one queue per party, and whenever one of the
@@ -575,13 +640,14 @@ slot while a timed-out name resolution of it still runs in the resolver thread
 callback to that host can also wait for the system resolver to return. A provider method called directly
 (such as `send_offer()`) is not scheduled and uses the default sender's slots
 alongside the scheduler. A deployment that issues sessions freely should
-rate-limit session issuance per client at its reverse proxy, which alone knows
-the client's address.
+rate-limit session issuance at its reverse proxy (see
+[Sessions and restarts](#sessions-and-restarts)).
 
 ### Retention and eviction
 
 Process state is in memory only: a restart loses every process, and every
-agreement not kept in an [agreement store](#agreements-in-a-store). Each run of the expiry sweep (see
+agreement not kept in an [agreement store](#agreements-in-a-store) (see
+[Sessions and restarts](#sessions-and-restarts)). Each run of the expiry sweep (see
 [Expired consumers](#expired-consumers)) also calls
 `DspProvider.evict_records()`, which evicts, by the provider's `utc_clock`:
 
