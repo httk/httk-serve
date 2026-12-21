@@ -375,8 +375,10 @@ class MultiprocessMemoryStateHandler(DspStateHandler):
         waiting = asyncio.wrap_future(future)
         waiting.add_done_callback(lambda done: done.cancelled() or done.exception())  # retrieved, if nobody waits
         try:
-            # Shielded: a waiter cancelled leaves the connection to the others; it changes no state.
-            proxy = await asyncio.shield(waiting)
+            # Shielded: a waiter cancelled leaves the connection to the others; it changes no state. Not
+            # asyncio.shield, which since Python 3.14.7 logs a failure that ends a future after its waiter left.
+            await asyncio.wait((waiting,))
+            proxy = waiting.result()
         except asyncio.CancelledError:
             raise
         except BaseException as error:
