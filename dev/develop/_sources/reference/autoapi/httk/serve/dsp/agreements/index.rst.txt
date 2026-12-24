@@ -1,0 +1,100 @@
+httk.serve.dsp.agreements
+=========================
+
+.. py:module:: httk.serve.dsp.agreements
+
+.. autoapi-nested-parse::
+
+   Durable records of the finalized DSP agreements a provider keeps in an httk store.
+
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.agreements.DspAgreementRecord
+   httk.serve.dsp.agreements.DspAgreementEntry
+
+
+Module Contents
+---------------
+
+.. py:class:: DspAgreementRecord
+
+   Store one agreement a DSP provider finalized, or the void of one whose negotiation was terminated.
+
+   Every row of one agreement carries the same agreement fields and differs
+   only in ``void``. The agreement is valid while a row for it exists and none
+   is void.
+
+   :param agreement_id: Agreement identifier, shared by the agreement's rows.
+   :param policy_json: The agreement's policy as canonical JSON text: sorted
+       keys, no insignificant whitespace, unescaped Unicode.
+   :param target: Dataset identifier covered by the agreement.
+   :param assigner: Provider participant identifier.
+   :param assignee: Authenticated identifier of the consumer party that
+       negotiated the agreement.
+   :param timestamp: Aware time at which the agreement was created, normalized to UTC.
+   :param provider_pid: Provider process identifier of the negotiation.
+   :param consumer_pid: Consumer process identifier of the negotiation.
+   :param void: Whether this row voids the agreement.
+   :raises TypeError: If a field has the wrong type.
+   :raises ValueError: If a text field is empty, ``policy_json`` is not the
+       canonical JSON text of an object, or ``timestamp`` is naive.
+
+
+   .. py:attribute:: agreement_id
+      :type:  Annotated[str, Indexed()]
+
+
+   .. py:attribute:: policy_json
+      :type:  str
+
+
+   .. py:attribute:: target
+      :type:  str
+
+
+   .. py:attribute:: assigner
+      :type:  str
+
+
+   .. py:attribute:: assignee
+      :type:  str
+
+
+   .. py:attribute:: timestamp
+      :type:  datetime.datetime
+
+
+   .. py:attribute:: provider_pid
+      :type:  str
+
+
+   .. py:attribute:: consumer_pid
+      :type:  str
+
+
+   .. py:attribute:: void
+      :type:  bool
+      :value: False
+
+
+
+.. py:class:: DspAgreementEntry
+
+   Non-OPTIMADE logical family for the durable records of finalized DSP agreements.
+
+
+   .. py:attribute:: type
+      :value: 'dsp-agreements'
+
+
+
+   .. py:attribute:: definition_id
+      :value: None
+
+
+

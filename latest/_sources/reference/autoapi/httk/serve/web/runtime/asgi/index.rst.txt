@@ -1,0 +1,101 @@
+httk.serve.web.runtime.asgi
+===========================
+
+.. py:module:: httk.serve.web.runtime.asgi
+
+.. autoapi-nested-parse::
+
+   Adapt a site engine to Starlette request and lifecycle handling.
+
+   Every request is untrusted. A response never carries text taken from the
+   request: errors answer fixed plain text, a missing route answers the site's
+   own ``404`` page (rendered without request data) or ``Not Found``, and the
+   full diagnostics of a failure go only to the ``logging`` channel and to
+   ``httk serve --check``.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.web.runtime.asgi.MAX_POST_BODY_BYTES
+   httk.serve.web.runtime.asgi.MAX_TABLE_POST_BODY_BYTES
+   httk.serve.web.runtime.asgi.MAX_FORM_FIELDS
+   httk.serve.web.runtime.asgi.MAX_FORM_FILES
+   httk.serve.web.runtime.asgi.DEFAULT_WEB_LIMITS
+   httk.serve.web.runtime.asgi.DEFAULT_PAGE_HEADERS
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.web.runtime.asgi.create_app
+
+
+Module Contents
+---------------
+
+.. py:data:: MAX_POST_BODY_BYTES
+   :value: 1000000
+
+
+   Default largest accepted page POST body in bytes (the ``request_body_bytes`` limit).
+
+.. py:data:: MAX_TABLE_POST_BODY_BYTES
+   :value: 64000
+
+
+   Largest accepted table pagination request body, further capped by ``request_body_bytes``.
+
+.. py:data:: MAX_FORM_FIELDS
+   :value: 1000
+
+
+   Most fields accepted in an urlencoded or multipart page POST body.
+
+.. py:data:: MAX_FORM_FILES
+   :value: 100
+
+
+   Most file parts accepted in a multipart page POST body.
+
+.. py:data:: DEFAULT_WEB_LIMITS
+   :type:  collections.abc.Mapping[str, int]
+
+   Default :class:`~httk.serve.http.limits.HttpLimits` of a site application.
+
+   The keys are those of :data:`~httk.serve.http.limits.DEFAULT_HTTP_LIMITS`; a
+   page POST body defaults to :data:`MAX_POST_BODY_BYTES`.
+
+.. py:data:: DEFAULT_PAGE_HEADERS
+   :type:  collections.abc.Mapping[str, str]
+
+   Headers added to every page, static file and error response of a site application.
+
+.. py:function:: create_app(*, engine, debug = False, limits = None, headers = None)
+
+   Create the Starlette application for a site engine.
+
+   Pages, static files and the application's own fixed-text answers carry
+   :data:`~httk.serve.web.runtime.asgi.DEFAULT_PAGE_HEADERS` merged with
+   ``headers``; a page that holds an expiring continuation token or was built
+   from the request body or headers, and every answer to a request other than
+   ``GET`` or ``HEAD``, also carries ``Cache-Control: no-store``.
+
+   :param engine: Site engine owned by the ASGI application lifecycle.
+   :param debug: Whether to enable Starlette debug responses.
+   :param limits: Partial request limits merged onto
+       :data:`~httk.serve.web.runtime.asgi.DEFAULT_WEB_LIMITS`.
+   :param headers: Response headers to add or override on pages, static
+       files and the application's fixed-text answers; a ``None`` value
+       removes a default header.
+   :return: Configured Starlette application.
+   :raises TypeError: If ``limits`` or ``headers`` has a value of the wrong type.
+   :raises ValueError: If ``limits`` names an unknown key or a non-positive
+       value, or ``headers`` holds an invalid or framing header.
+
+

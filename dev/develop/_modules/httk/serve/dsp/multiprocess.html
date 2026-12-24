@@ -1,0 +1,1112 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><link rel="index" title="Index" href="../../../../genindex.html"><link rel="search" title="Search" href="../../../../search.html">
+
+    <!-- Generated with Sphinx 9.1.1 and Furo 2025.12.19 -->
+        <title>httk.serve.dsp.multiprocess - httk-serve dev:develop documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/mystnb.11b39860a7a0cbfd473a3ad8a317855267ff0bd372690045ca344a6b62be495e.css" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/graphviz.css?v=4ae1632d" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/selector.css?v=626bada3" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+<div class="announcement">
+  <aside class="announcement-content">
+     Development documentation (dev:develop) — built from the GitHub develop branch; content may differ from any release. 
+  </aside>
+</div>
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../../../index.html"><div class="brand">httk-serve dev:develop documentation</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../../../index.html">
+  
+  <span class="sidebar-brand-text">httk-serve dev:develop documentation</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../../dsp.html">DSP minimal and DCAT-AP minimal public catalogues</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../http/index.html">HTTP application helpers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../web/index.html">Web guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../optimade/index.html">OPTIMADE guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../combined/index.html">Combined server</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../reference/index.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../reference/autoapi/index.html">API Reference</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <h1>Source code for httk.serve.dsp.multiprocess</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""DSP state shared by the worker processes of one server through a state manager process."""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">secrets</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">select</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">shutil</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">signal</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">stat</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">subprocess</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">tempfile</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Mapping</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">concurrent.futures</span><span class="w"> </span><span class="kn">import</span> <span class="n">Future</span><span class="p">,</span> <span class="n">ThreadPoolExecutor</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">datetime</span><span class="p">,</span> <span class="n">timedelta</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multiprocessing</span><span class="w"> </span><span class="kn">import</span> <span class="n">AuthenticationError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multiprocessing.managers</span><span class="w"> </span><span class="kn">import</span> <span class="n">BaseProxy</span><span class="p">,</span> <span class="n">RemoteError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">types</span><span class="w"> </span><span class="kn">import</span> <span class="n">TracebackType</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Self</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">anyio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">anyio.lowlevel</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">._state_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">_StateManager</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.errors</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessKind</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">AgreementRecord</span><span class="p">,</span> <span class="n">NegotiationRecord</span><span class="p">,</span> <span class="n">TransferRecord</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.state</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClaimUnchanged</span><span class="p">,</span> <span class="n">DspStateHandler</span>
+
+<span class="n">_LOGGER</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+<div class="viewcode-block" id="DSP_STATE_MANAGER_VARIABLE">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.DSP_STATE_MANAGER_VARIABLE">[docs]</a>
+<span class="n">DSP_STATE_MANAGER_VARIABLE</span> <span class="o">=</span> <span class="s2">"HTTK_SERVE_DSP_STATE_MANAGER"</span></div>
+
+<span class="sd">"""Environment variable naming the private directory of the running :class:`DspStateManager`."""</span>
+
+<span class="n">_SECRET_NAMES</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"anonymous-sessions"</span><span class="p">})</span>
+<span class="n">_SECRET_BYTES</span> <span class="o">=</span> <span class="mi">32</span>
+<span class="n">_SOCKET_PATH_MAX</span> <span class="o">=</span> <span class="mi">107</span> <span class="k">if</span> <span class="n">sys</span><span class="o">.</span><span class="n">platform</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"linux"</span><span class="p">)</span> <span class="k">else</span> <span class="mi">103</span>
+<span class="sd">"""Longest ``AF_UNIX`` socket path in bytes: ``sun_path`` holds 108 bytes on Linux, 104 elsewhere, with a NUL."""</span>
+<span class="n">_READY_SECONDS</span> <span class="o">=</span> <span class="mf">30.0</span>
+<span class="n">_EXIT_SECONDS</span> <span class="o">=</span> <span class="mf">10.0</span>
+
+<span class="n">_LOST</span> <span class="o">=</span> <span class="s2">"DSP state manager connection lost"</span>
+<span class="n">_NOT_OPEN</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"the MultiprocessMemoryStateHandler is not open: the DSP application's lifespan opens it, connecting to "</span>
+    <span class="s2">"the DspStateManager, so the lifespan must run: compose the application with compose_asgi_apps (a "</span>
+    <span class="s2">"Starlette Mount does not run it) and keep the server's lifespan on; or pass "</span>
+    <span class="s2">"state=SingleProcessMemoryStateHandler() for a server of one process"</span>
+<span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">_ConnectionLost</span><span class="p">(</span><span class="ne">RuntimeError</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Report that the handler's connection to the manager is lost, which ``on_lost`` has already been told."""</span>
+
+
+<span class="n">_secret_errors</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="sd">"""Why :meth:`MultiprocessMemoryStateHandler.shared_secret` returned a random key, for any handler to report."""</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_check_private</span><span class="p">(</span><span class="n">directory</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Require that ``directory`` is a directory of this user that no one else may use.</span>
+
+<span class="sd">    :param directory: Directory to check.</span>
+<span class="sd">    :raises PermissionError: If it is not.</span>
+<span class="sd">    """</span>
+    <span class="n">status</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">lstat</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">stat</span><span class="o">.</span><span class="n">S_ISDIR</span><span class="p">(</span><span class="n">status</span><span class="o">.</span><span class="n">st_mode</span><span class="p">)</span> <span class="ow">or</span> <span class="n">status</span><span class="o">.</span><span class="n">st_uid</span> <span class="o">!=</span> <span class="n">os</span><span class="o">.</span><span class="n">geteuid</span><span class="p">()</span> <span class="ow">or</span> <span class="n">status</span><span class="o">.</span><span class="n">st_mode</span> <span class="o">&amp;</span> <span class="mo">0o077</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">PermissionError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">directory</span><span class="si">!r}</span><span class="s2"> is not a directory private to this user"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_write_secret</span><span class="p">(</span><span class="n">directory</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Create ``directory/name`` readable by its owner only, holding 32 random bytes."""</span>
+    <span class="n">descriptor</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">name</span><span class="p">),</span> <span class="n">os</span><span class="o">.</span><span class="n">O_CREAT</span> <span class="o">|</span> <span class="n">os</span><span class="o">.</span><span class="n">O_EXCL</span> <span class="o">|</span> <span class="n">os</span><span class="o">.</span><span class="n">O_WRONLY</span><span class="p">,</span> <span class="mo">0o600</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">os</span><span class="o">.</span><span class="n">fdopen</span><span class="p">(</span><span class="n">descriptor</span><span class="p">,</span> <span class="s2">"wb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">file</span><span class="p">:</span>
+        <span class="n">file</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">secrets</span><span class="o">.</span><span class="n">token_bytes</span><span class="p">(</span><span class="n">_SECRET_BYTES</span><span class="p">))</span>
+
+
+<div class="viewcode-block" id="DspStateManager">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.DspStateManager">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">DspStateManager</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Run the DSP state manager process that the worker processes of one server share.</span>
+
+<span class="sd">    Use it around the server in the parent process, which then exports</span>
+<span class="sd">    :data:`DSP_STATE_MANAGER_VARIABLE` to the workers it starts::</span>
+
+<span class="sd">        if __name__ == "__main__":</span>
+<span class="sd">            with DspStateManager():</span>
+<span class="sd">                uvicorn.run("my.app:factory", factory=True, workers=10)</span>
+
+<span class="sd">    The manager is a plain subprocess (``python -m httk.serve.dsp._state_server``)</span>
+<span class="sd">    serving one in-memory state core on a Unix socket in a private directory</span>
+<span class="sd">    (``0700``) created with :func:`tempfile.mkdtemp`. The directory holds the</span>
+<span class="sd">    socket, the connection key ``authkey`` and the shared secret</span>
+<span class="sd">    ``anonymous-sessions``, each readable by the server's user only: that user's</span>
+<span class="sd">    processes are trusted, and the traffic is pickles produced only by them.</span>
+<span class="sd">    No secret goes into the environment. Gunicorn is not supported.</span>
+
+<span class="sd">    The manager ignores ``SIGINT``, ``SIGTERM`` and ``SIGHUP``, so that it</span>
+<span class="sd">    outlives the workers draining, and exits, removing the directory, when its</span>
+<span class="sd">    standard input reaches end of file: at :meth:`shutdown`, or when this</span>
+<span class="sd">    process dies. If it exits without a shutdown, this process logs it and</span>
+<span class="sd">    sends itself ``SIGTERM``, so that the server stops rather than serve the DSP</span>
+<span class="sd">    without state. A hung manager hangs the workers' state calls: only its</span>
+<span class="sd">    death is detected.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_process</span><span class="p">:</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">Popen</span><span class="p">[</span><span class="nb">bytes</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_watcher</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_disarmed</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_owner</span> <span class="o">=</span> <span class="mi">0</span>
+
+    <span class="nd">@property</span>
+<div class="viewcode-block" id="DspStateManager.directory">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.DspStateManager.directory">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">directory</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Private directory of the running manager, or ``None`` when it does not run."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span></div>
+
+
+<div class="viewcode-block" id="DspStateManager.start">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.DspStateManager.start">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">start</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Start the manager, wait until it listens, and export its directory to the environment.</span>
+
+<span class="sd">        :raises RuntimeError: If :data:`DSP_STATE_MANAGER_VARIABLE` is already</span>
+<span class="sd">            set, this manager already runs, the socket path would be too long,</span>
+<span class="sd">            or the manager fails to start within 30 s.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_process</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the DSP state manager already runs"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">DSP_STATE_MANAGER_VARIABLE</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="si">}</span><span class="s2"> is already set: a DspStateManager already serves this process"</span>
+            <span class="p">)</span>
+        <span class="n">directory</span> <span class="o">=</span> <span class="n">tempfile</span><span class="o">.</span><span class="n">mkdtemp</span><span class="p">(</span><span class="n">prefix</span><span class="o">=</span><span class="s2">"httk-dsp-state-"</span><span class="p">)</span>
+        <span class="n">process</span><span class="p">:</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">Popen</span><span class="p">[</span><span class="nb">bytes</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">socket</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"socket"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">fsencode</span><span class="p">(</span><span class="n">socket</span><span class="p">))</span> <span class="o">&gt;</span> <span class="n">_SOCKET_PATH_MAX</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"the DSP state manager socket path </span><span class="si">{</span><span class="n">socket</span><span class="si">!r}</span><span class="s2"> exceeds the </span><span class="si">{</span><span class="n">_SOCKET_PATH_MAX</span><span class="si">}</span><span class="s2">-byte limit "</span>
+                    <span class="s2">"of Unix sockets: set TMPDIR to a shorter directory"</span>
+                <span class="p">)</span>
+            <span class="n">_write_secret</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"authkey"</span><span class="p">)</span>
+            <span class="n">_write_secret</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"anonymous-sessions"</span><span class="p">)</span>
+            <span class="n">process</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">Popen</span><span class="p">(</span>
+                <span class="p">[</span><span class="n">sys</span><span class="o">.</span><span class="n">executable</span><span class="p">,</span> <span class="s2">"-P"</span><span class="p">,</span> <span class="s2">"-m"</span><span class="p">,</span> <span class="s2">"httk.serve.dsp._state_server"</span><span class="p">,</span> <span class="n">directory</span><span class="p">],</span>
+                <span class="n">stdin</span><span class="o">=</span><span class="n">subprocess</span><span class="o">.</span><span class="n">PIPE</span><span class="p">,</span>
+                <span class="n">stdout</span><span class="o">=</span><span class="n">subprocess</span><span class="o">.</span><span class="n">PIPE</span><span class="p">,</span>
+            <span class="p">)</span>
+            <span class="k">assert</span> <span class="n">process</span><span class="o">.</span><span class="n">stdout</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="n">ready</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">select</span><span class="o">.</span><span class="n">select</span><span class="p">([</span><span class="n">process</span><span class="o">.</span><span class="n">stdout</span><span class="p">],</span> <span class="p">[],</span> <span class="p">[],</span> <span class="n">_READY_SECONDS</span><span class="p">)</span>
+            <span class="n">line</span> <span class="o">=</span> <span class="n">process</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">readline</span><span class="p">()</span> <span class="k">if</span> <span class="n">ready</span> <span class="k">else</span> <span class="sa">b</span><span class="s2">""</span>
+            <span class="n">process</span><span class="o">.</span><span class="n">stdout</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">line</span> <span class="o">!=</span> <span class="sa">b</span><span class="s2">"ready</span><span class="se">\n</span><span class="s2">"</span><span class="p">:</span>
+                <span class="n">reason</span> <span class="o">=</span> <span class="n">line</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">errors</span><span class="o">=</span><span class="s2">"replace"</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">reason</span><span class="p">:</span>
+                    <span class="n">reason</span> <span class="o">=</span> <span class="s2">"it did not start in time"</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">ready</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"it exited with </span><span class="si">{</span><span class="n">process</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"the DSP state manager failed to start: </span><span class="si">{</span><span class="n">reason</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">process</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">process</span><span class="o">.</span><span class="n">kill</span><span class="p">()</span>
+                <span class="n">process</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>
+            <span class="n">shutil</span><span class="o">.</span><span class="n">rmtree</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">ignore_errors</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">raise</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_process</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_owner</span> <span class="o">=</span> <span class="n">process</span><span class="p">,</span> <span class="n">directory</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_disarmed</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_watcher</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span>
+            <span class="n">target</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_watch</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">process</span><span class="p">,</span> <span class="n">directory</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_disarmed</span><span class="p">),</span> <span class="n">name</span><span class="o">=</span><span class="s2">"httk-dsp-state-watcher"</span><span class="p">,</span> <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_watcher</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="p">]</span> <span class="o">=</span> <span class="n">directory</span></div>
+
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_watch</span><span class="p">(</span><span class="n">process</span><span class="p">:</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">Popen</span><span class="p">[</span><span class="nb">bytes</span><span class="p">],</span> <span class="n">directory</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">disarmed</span><span class="p">:</span> <span class="n">threading</span><span class="o">.</span><span class="n">Event</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Wait for the manager to exit; unless it was shut down, remove its directory and stop this process.</span>
+
+<span class="sd">        The directory goes first: a process stopped by ``SIGTERM`` may never</span>
+<span class="sd">        leave the manager's block.</span>
+<span class="sd">        """</span>
+        <span class="n">code</span> <span class="o">=</span> <span class="n">process</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">disarmed</span><span class="o">.</span><span class="n">is_set</span><span class="p">():</span>
+            <span class="n">_LOGGER</span><span class="o">.</span><span class="n">critical</span><span class="p">(</span><span class="s2">"the DSP state manager exited unexpectedly (status </span><span class="si">%s</span><span class="s2">): stopping this server"</span><span class="p">,</span> <span class="n">code</span><span class="p">)</span>
+            <span class="n">shutil</span><span class="o">.</span><span class="n">rmtree</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">ignore_errors</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">os</span><span class="o">.</span><span class="n">kill</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">(),</span> <span class="n">signal</span><span class="o">.</span><span class="n">SIGTERM</span><span class="p">)</span>
+
+<div class="viewcode-block" id="DspStateManager.shutdown">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.DspStateManager.shutdown">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">shutdown</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Stop the manager, remove its directory and unset the variable; stopping a stopped manager does nothing.</span>
+
+<span class="sd">        The manager is asked to stop by closing its standard input, and is</span>
+<span class="sd">        killed if it has not exited within 10 s. In a process forked from the</span>
+<span class="sd">        one that started it, this only forgets the manager, which stays with</span>
+<span class="sd">        its parent.</span>
+<span class="sd">        """</span>
+        <span class="n">process</span><span class="p">,</span> <span class="n">directory</span><span class="p">,</span> <span class="n">watcher</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_process</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_watcher</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_process</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_watcher</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">process</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">directory</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_owner</span> <span class="o">!=</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+            <span class="k">return</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_disarmed</span><span class="o">.</span><span class="n">set</span><span class="p">()</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">process</span><span class="o">.</span><span class="n">stdin</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">process</span><span class="o">.</span><span class="n">stdin</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+        <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+            <span class="k">pass</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">process</span><span class="o">.</span><span class="n">wait</span><span class="p">(</span><span class="n">_EXIT_SECONDS</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">TimeoutExpired</span><span class="p">:</span>
+            <span class="n">process</span><span class="o">.</span><span class="n">kill</span><span class="p">()</span>
+            <span class="n">process</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">watcher</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">watcher</span><span class="o">.</span><span class="n">join</span><span class="p">()</span>
+        <span class="n">shutil</span><span class="o">.</span><span class="n">rmtree</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">ignore_errors</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="p">)</span> <span class="o">==</span> <span class="n">directory</span><span class="p">:</span>
+            <span class="k">del</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="p">]</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__enter__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Start the manager.</span>
+
+<span class="sd">        :return: This manager.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+        <span class="k">return</span> <span class="bp">self</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="nb">type</span><span class="p">[</span><span class="ne">BaseException</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="ne">BaseException</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">traceback</span><span class="p">:</span> <span class="n">TracebackType</span> <span class="o">|</span> <span class="kc">None</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Shut the manager down.</span>
+
+<span class="sd">        :param exc_type: Exception type leaving the block, if any.</span>
+<span class="sd">        :param exc_value: Exception leaving the block, if any.</span>
+<span class="sd">        :param traceback: Its traceback, if any.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">shutdown</span><span class="p">()</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_default_on_lost</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Log the lost manager and stop this worker with ``SIGTERM``."""</span>
+    <span class="n">_LOGGER</span><span class="o">.</span><span class="n">critical</span><span class="p">(</span><span class="s2">"</span><span class="si">%s</span><span class="s2">: stopping this worker"</span><span class="p">,</span> <span class="n">_LOST</span><span class="p">)</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">kill</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">(),</span> <span class="n">signal</span><span class="o">.</span><span class="n">SIGTERM</span><span class="p">)</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_complete</span><span class="p">[</span><span class="n">T</span><span class="p">](</span><span class="n">future</span><span class="p">:</span> <span class="n">Future</span><span class="p">[</span><span class="n">T</span><span class="p">]</span> <span class="o">|</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">Future</span><span class="p">[</span><span class="n">T</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">T</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Await a call already submitted to a thread; once started, it completes even if cancelled.</span>
+
+<span class="sd">    The call runs on a handler's thread, or on the event loop's default executor,</span>
+<span class="sd">    as a plain future of :meth:`~asyncio.loop.run_in_executor` that no task wraps.</span>
+
+<span class="sd">    Design S1 (cancellation): if the awaiting task is cancelled meanwhile, keep</span>
+<span class="sd">    waiting until the call is done and then re-raise the cancellation, so that a</span>
+<span class="sd">    caller knows the call either did not happen or happened with an unknown result.</span>
+<span class="sd">    The wait is shielded from anyio cancel scopes, whose cancellation is delivered</span>
+<span class="sd">    once the call is done; a native :meth:`asyncio.Task.cancel` passes the shield,</span>
+<span class="sd">    so each one wakes the wait once, and the first is raised once the call is done.</span>
+<span class="sd">    """</span>
+    <span class="n">waiting</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">wrap_future</span><span class="p">(</span><span class="n">future</span><span class="p">)</span>
+    <span class="n">cancellation</span><span class="p">:</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">CancelledError</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">with</span> <span class="n">anyio</span><span class="o">.</span><span class="n">CancelScope</span><span class="p">(</span><span class="n">shield</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+        <span class="k">while</span> <span class="ow">not</span> <span class="n">waiting</span><span class="o">.</span><span class="n">done</span><span class="p">():</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">wait</span><span class="p">((</span><span class="n">waiting</span><span class="p">,))</span>  <span class="c1"># unlike awaiting it, this never cancels ``waiting``</span>
+            <span class="k">except</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">CancelledError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+                <span class="n">cancellation</span> <span class="o">=</span> <span class="n">cancellation</span> <span class="ow">or</span> <span class="n">error</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">waiting</span><span class="o">.</span><span class="n">cancelled</span><span class="p">():</span>
+        <span class="n">waiting</span><span class="o">.</span><span class="n">exception</span><span class="p">()</span>  <span class="c1"># retrieved, so that asyncio does not log it when a cancellation is raised instead</span>
+    <span class="k">if</span> <span class="n">cancellation</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">cancellation</span>
+    <span class="k">await</span> <span class="n">anyio</span><span class="o">.</span><span class="n">lowlevel</span><span class="o">.</span><span class="n">checkpoint_if_cancelled</span><span class="p">()</span>  <span class="c1"># the cancellation of an anyio cancel scope, held meanwhile</span>
+    <span class="k">return</span> <span class="n">waiting</span><span class="o">.</span><span class="n">result</span><span class="p">()</span>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">MultiprocessMemoryStateHandler</span><span class="p">(</span><span class="n">DspStateHandler</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Hold the DSP processes in the :class:`DspStateManager` process that the server's workers share.</span>
+
+<span class="sd">    Each call is one call to the manager, made on a thread of this handler's</span>
+<span class="sd">    own, so that the handler holds one connection. A call that has started</span>
+<span class="sd">    always completes: if its awaiting task is cancelled meanwhile, the handler</span>
+<span class="sd">    waits for the result and then re-raises the cancellation. A hung manager</span>
+<span class="sd">    hangs the calls.</span>
+
+<span class="sd">    The handler connects at :meth:`open`, which the lifespan of the</span>
+<span class="sd">    application of :func:`~httk.serve.dsp.api.create_dsp_app` calls, so that</span>
+<span class="sd">    lifespan must run (a Starlette ``Mount`` does not run it;</span>
+<span class="sd">    :func:`~httk.serve.compose_asgi_apps` does); a call raises</span>
+<span class="sd">    :class:`RuntimeError` before. A</span>
+<span class="sd">    connection lost later calls ``on_lost`` once and raises</span>
+<span class="sd">    :class:`RuntimeError` from that call and every later one.</span>
+
+<span class="sd">    :param directory: Private directory of the manager; ``None`` reads it from</span>
+<span class="sd">        :data:`DSP_STATE_MANAGER_VARIABLE` when it is needed.</span>
+<span class="sd">    :param on_lost: Called once, on the handler's thread, when the connection</span>
+<span class="sd">        is lost; by default it logs at CRITICAL and sends this process ``SIGTERM``.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">directory</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">on_lost</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span> <span class="o">=</span> <span class="n">directory</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_on_lost</span> <span class="o">=</span> <span class="n">on_lost</span> <span class="ow">or</span> <span class="n">_default_on_lost</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span><span class="p">:</span> <span class="n">ThreadPoolExecutor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_proxy</span><span class="p">:</span> <span class="n">BaseProxy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_pid</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_lost</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="c1"># The connection being made: the process making it, its thread and the call; loop-neutral, so shared.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">ThreadPoolExecutor</span><span class="p">,</span> <span class="n">Future</span><span class="p">[</span><span class="n">BaseProxy</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="c1"># Guards opening and closing across threads and event loops; the process owning it, as a fork needs its own.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_opening</span> <span class="o">=</span> <span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">(),</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">())</span>
+
+    <span class="nd">@classmethod</span>
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.from_environment">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.from_environment">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">from_environment</span><span class="p">(</span><span class="bp">cls</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a handler of the manager :data:`DSP_STATE_MANAGER_VARIABLE` names; it reads the variable only later.</span>
+
+<span class="sd">        :return: Unopened handler, which never raises here.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">cls</span><span class="p">()</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_manager_directory</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the manager's directory, given or from the environment."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_directory</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="p">)</span>
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.shared_secret">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.shared_secret">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">shared_secret</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a secret the manager shares with every worker; this never raises.</span>
+
+<span class="sd">        Without the manager's directory, for a missing secret, one shorter</span>
+<span class="sd">        than 32 bytes, or a name other than ``anonymous-sessions``, it returns</span>
+<span class="sd">        a random 32-byte key instead and records the error, so that</span>
+<span class="sd">        :meth:`raise_recorded_error` of any handler raises it.</span>
+
+<span class="sd">        :param name: Secret name: ``anonymous-sessions``.</span>
+<span class="sd">        :return: The secret, or a random key.</span>
+<span class="sd">        """</span>
+        <span class="n">directory</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_manager_directory</span><span class="p">()</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">_SECRET_NAMES</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"unknown shared secret </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">directory</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="si">}</span><span class="s2"> is not set: no DspStateManager serves this process"</span><span class="p">)</span>
+            <span class="n">_check_private</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span>
+            <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">name</span><span class="p">),</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">file</span><span class="p">:</span>
+                <span class="n">secret</span> <span class="o">=</span> <span class="n">file</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">secret</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">_SECRET_BYTES</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"the shared secret </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2"> is shorter than </span><span class="si">{</span><span class="n">_SECRET_BYTES</span><span class="si">}</span><span class="s2"> bytes"</span><span class="p">)</span>
+        <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>  <span class="c1"># PermissionError, for a directory that is not private, too</span>
+            <span class="n">_secret_errors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s2">"cannot read the DSP shared secret </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2">: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">secrets</span><span class="o">.</span><span class="n">token_bytes</span><span class="p">(</span><span class="n">_SECRET_BYTES</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">secret</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.raise_recorded_error">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.raise_recorded_error">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">raise_recorded_error</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Raise the first error :meth:`shared_secret` recorded in this process, by any handler.</span>
+
+<span class="sd">        :raises RuntimeError: If a shared secret was replaced by a random key.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">_secret_errors</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">_secret_errors</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.open">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.open">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">open</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Connect to the manager; opening an open handler does nothing.</span>
+
+<span class="sd">        Concurrent calls, from any event loops, await one connection. A</span>
+<span class="sd">        cancelled call leaves the connection being made for the next call to</span>
+<span class="sd">        take up.</span>
+
+<span class="sd">        :raises RuntimeError: If no manager directory is known, the manager</span>
+<span class="sd">            cannot be reached or its directory is not private to this user,</span>
+<span class="sd">            the connection was lost, or the handler was closed meanwhile.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lost</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">_ConnectionLost</span><span class="p">(</span><span class="n">_LOST</span><span class="p">)</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">():</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pid</span> <span class="o">==</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+                <span class="k">return</span>
+            <span class="n">connecting</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span>
+            <span class="k">if</span> <span class="n">connecting</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">connecting</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>  <span class="c1"># none yet, or one of the process this forked from</span>
+                <span class="n">directory</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_manager_directory</span><span class="p">()</span>
+                <span class="k">if</span> <span class="n">directory</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">DSP_STATE_MANAGER_VARIABLE</span><span class="si">}</span><span class="s2"> is not set: run the server inside `with DspStateManager():`, "</span>
+                        <span class="s2">"or pass state=SingleProcessMemoryStateHandler() for a server of one process"</span>
+                    <span class="p">)</span>
+                <span class="n">executor</span> <span class="o">=</span> <span class="n">ThreadPoolExecutor</span><span class="p">(</span><span class="n">max_workers</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">thread_name_prefix</span><span class="o">=</span><span class="s2">"httk-dsp-state"</span><span class="p">)</span>
+                <span class="n">connecting</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="o">=</span> <span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">(),</span> <span class="n">executor</span><span class="p">,</span> <span class="n">executor</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_connect</span><span class="p">,</span> <span class="n">directory</span><span class="p">))</span>
+        <span class="n">_pid</span><span class="p">,</span> <span class="n">executor</span><span class="p">,</span> <span class="n">future</span> <span class="o">=</span> <span class="n">connecting</span>
+        <span class="n">waiting</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">wrap_future</span><span class="p">(</span><span class="n">future</span><span class="p">)</span>
+        <span class="n">waiting</span><span class="o">.</span><span class="n">add_done_callback</span><span class="p">(</span><span class="k">lambda</span> <span class="n">done</span><span class="p">:</span> <span class="n">done</span><span class="o">.</span><span class="n">cancelled</span><span class="p">()</span> <span class="ow">or</span> <span class="n">done</span><span class="o">.</span><span class="n">exception</span><span class="p">())</span>  <span class="c1"># retrieved, if nobody waits</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="c1"># Shielded: a waiter cancelled leaves the connection to the others; it changes no state. Not</span>
+            <span class="c1"># asyncio.shield, which since Python 3.14.7 logs a failure that ends a future after its waiter left.</span>
+            <span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">wait</span><span class="p">((</span><span class="n">waiting</span><span class="p">,))</span>
+            <span class="n">proxy</span> <span class="o">=</span> <span class="n">waiting</span><span class="o">.</span><span class="n">result</span><span class="p">()</span>
+        <span class="k">except</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">CancelledError</span><span class="p">:</span>
+            <span class="k">raise</span>
+        <span class="k">except</span> <span class="ne">BaseException</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">():</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="ow">is</span> <span class="n">connecting</span><span class="p">:</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="o">=</span> <span class="kc">None</span>
+                    <span class="n">executor</span><span class="o">.</span><span class="n">shutdown</span><span class="p">(</span><span class="n">wait</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="ne">OSError</span> <span class="o">|</span> <span class="ne">EOFError</span> <span class="o">|</span> <span class="n">AuthenticationError</span> <span class="o">|</span> <span class="n">RemoteError</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"cannot reach the DspStateManager: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+            <span class="k">raise</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">():</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="ow">is</span> <span class="n">connecting</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="o">=</span> <span class="kc">None</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_proxy</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pid</span> <span class="o">=</span> <span class="n">executor</span><span class="p">,</span> <span class="n">proxy</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">()</span>
+            <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">executor</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the MultiprocessMemoryStateHandler was closed while it was being opened"</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_lock</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the lock guarding opening and closing, a new one in a process forked from the one that made it."""</span>
+        <span class="n">pid</span><span class="p">,</span> <span class="n">lock</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opening</span>
+        <span class="k">if</span> <span class="n">pid</span> <span class="o">!=</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+            <span class="n">lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_opening</span> <span class="o">=</span> <span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">(),</span> <span class="n">lock</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">lock</span>
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_connect</span><span class="p">(</span><span class="n">directory</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BaseProxy</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Connect to the manager and create the proxy of its core, on the handler's thread."""</span>
+        <span class="n">_check_private</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span>
+        <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"authkey"</span><span class="p">),</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">file</span><span class="p">:</span>
+            <span class="n">authkey</span> <span class="o">=</span> <span class="n">file</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+        <span class="n">manager</span> <span class="o">=</span> <span class="n">_StateManager</span><span class="p">(</span><span class="n">address</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"socket"</span><span class="p">),</span> <span class="n">authkey</span><span class="o">=</span><span class="n">authkey</span><span class="p">)</span>
+        <span class="n">manager</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">manager</span><span class="o">.</span><span class="n">state</span><span class="p">()</span>
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.close">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.close">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Let the calls in flight complete and release the connection; closing a closed handler does nothing."""</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">():</span>
+            <span class="n">executor</span><span class="p">,</span> <span class="n">proxy</span><span class="p">,</span> <span class="n">connecting</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_proxy</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_proxy</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_connecting</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">connecting</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">connecting</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+            <span class="n">connecting</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">shutdown</span><span class="p">(</span><span class="n">wait</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">executor</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">proxy</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pid</span> <span class="o">==</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+            <span class="c1"># Release the manager's reference on the handler's thread, never blocking the event loop.</span>
+            <span class="n">executor</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="n">proxy</span><span class="o">.</span><span class="n">_close</span><span class="p">)</span>  <span class="c1"># type: ignore[attr-defined]</span>
+            <span class="n">executor</span><span class="o">.</span><span class="n">shutdown</span><span class="p">(</span><span class="n">wait</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_remote</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">proxy</span><span class="p">:</span> <span class="n">BaseProxy</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">args</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">object</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="n">kwargs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">object</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Call the core's method ``name`` through ``proxy``, on the handler's thread."""</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lost</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">_ConnectionLost</span><span class="p">(</span><span class="n">_LOST</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">proxy</span><span class="o">.</span><span class="n">_callmethod</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">,</span> <span class="n">kwargs</span><span class="p">)</span>
+        <span class="c1"># BrokenPipeError, ConnectionRefusedError, ConnectionResetError; RemoteError: the manager failed.</span>
+        <span class="k">except</span> <span class="p">(</span><span class="ne">EOFError</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">,</span> <span class="n">RemoteError</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_lost</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_on_lost</span><span class="p">()</span>
+            <span class="k">raise</span> <span class="n">_ConnectionLost</span><span class="p">(</span><span class="n">_LOST</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">_call</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Submit one call to the handler's thread before any suspension, then await its completion."""</span>
+        <span class="n">executor</span><span class="p">,</span> <span class="n">proxy</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_executor</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_proxy</span>
+        <span class="k">if</span> <span class="n">executor</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">proxy</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pid</span> <span class="o">!=</span> <span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">_NOT_OPEN</span><span class="p">)</span>
+        <span class="c1"># Submitted before the first await (design S4, adapter start order): anyio cancels at every await.</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="n">_complete</span><span class="p">(</span><span class="n">executor</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote</span><span class="p">,</span> <span class="n">proxy</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">args</span><span class="p">,</span> <span class="n">kwargs</span><span class="p">))</span>
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.create_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.create_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">create_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">record</span><span class="p">:</span> <span class="n">NegotiationRecord</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">processes_per_party</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">processes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NegotiationRecord</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Store a new negotiation process."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"create_negotiation"</span><span class="p">,</span> <span class="n">record</span><span class="p">,</span> <span class="n">processes_per_party</span><span class="o">=</span><span class="n">processes_per_party</span><span class="p">,</span> <span class="n">processes</span><span class="o">=</span><span class="n">processes</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.get_or_create_transfer_for_consumer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.get_or_create_transfer_for_consumer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">get_or_create_transfer_for_consumer</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">record</span><span class="p">:</span> <span class="n">TransferRecord</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">processes_per_party</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">processes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">TransferRecord</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Atomically recover or store one transfer for a party's consumer process ID."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"get_or_create_transfer_for_consumer"</span><span class="p">,</span>
+            <span class="n">record</span><span class="p">,</span>
+            <span class="n">processes_per_party</span><span class="o">=</span><span class="n">processes_per_party</span><span class="p">,</span>
+            <span class="n">processes</span><span class="o">=</span><span class="n">processes</span><span class="p">,</span>
+            <span class="n">claim</span><span class="o">=</span><span class="n">claim</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.transfer_for_consumer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.transfer_for_consumer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">transfer_for_consumer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">consumer</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">consumer_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">TransferRecord</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a party's transfer identified by its consumer process ID."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"transfer_for_consumer"</span><span class="p">,</span> <span class="n">consumer</span><span class="p">,</span> <span class="n">consumer_pid</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">negotiation</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NegotiationRecord</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return one negotiation snapshot."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"negotiation"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">transfer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">TransferRecord</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return one transfer snapshot."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"transfer"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.agreement">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.agreement">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">agreement</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">consumer</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">agreement_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">AgreementRecord</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a party's acknowledged agreement and whether it is valid."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"agreement"</span><span class="p">,</span> <span class="n">consumer</span><span class="p">,</span> <span class="n">agreement_id</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.reserve_expired">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.reserve_expired">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">reserve_expired</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">token_prefix</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">limit</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">per_party_limit</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">pending</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="n">NegotiationRecord</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="o">...</span><span class="p">],</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="n">TransferRecord</span><span class="p">,</span> <span class="nb">str</span><span class="p">],</span> <span class="o">...</span><span class="p">]]:</span>
+<span class="w">        </span><span class="sd">"""Reserve the termination of the open processes whose consumer can no longer authenticate."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"reserve_expired"</span><span class="p">,</span>
+            <span class="n">now</span><span class="p">,</span>
+            <span class="n">token_prefix</span><span class="o">=</span><span class="n">token_prefix</span><span class="p">,</span>
+            <span class="n">limit</span><span class="o">=</span><span class="n">limit</span><span class="p">,</span>
+            <span class="n">per_party_limit</span><span class="o">=</span><span class="n">per_party_limit</span><span class="p">,</span>
+            <span class="n">pending</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">pending</span><span class="p">),</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.evict_expired">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.evict_expired">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">evict_expired</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">cutoff</span><span class="p">:</span> <span class="n">datetime</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">keep</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="n">ProcessKind</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">()</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="n">ProcessKind</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]]:</span>
+<span class="w">        </span><span class="sd">"""Remove every process, in any state, whose consumer expired at or before ``cutoff``."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"evict_expired"</span><span class="p">,</span> <span class="n">cutoff</span><span class="p">,</span> <span class="n">keep</span><span class="o">=</span><span class="n">keep</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.evict_retained">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.evict_retained">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">evict_retained</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">terminal_retention</span><span class="p">:</span> <span class="n">timedelta</span><span class="p">,</span>
+        <span class="n">agreement_retention</span><span class="p">:</span> <span class="n">timedelta</span><span class="p">,</span>
+        <span class="n">keep</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="n">ProcessKind</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(),</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Remove the terminal processes that their retention no longer keeps."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"evict_retained"</span><span class="p">,</span>
+            <span class="n">now</span><span class="p">,</span>
+            <span class="n">terminal_retention</span><span class="o">=</span><span class="n">terminal_retention</span><span class="p">,</span>
+            <span class="n">agreement_retention</span><span class="o">=</span><span class="n">agreement_retention</span><span class="p">,</span>
+            <span class="n">keep</span><span class="o">=</span><span class="n">keep</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.reserve_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.reserve_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">reserve_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">expected_states</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">transition</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">durable</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">NegotiationRecord</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Reserve an outbound negotiation transition until it is settled."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"reserve_negotiation"</span><span class="p">,</span>
+            <span class="n">provider_pid</span><span class="p">,</span>
+            <span class="n">expected_states</span><span class="o">=</span><span class="n">expected_states</span><span class="p">,</span>
+            <span class="n">transition</span><span class="o">=</span><span class="n">transition</span><span class="p">,</span>
+            <span class="n">token</span><span class="o">=</span><span class="n">token</span><span class="p">,</span>
+            <span class="n">claim</span><span class="o">=</span><span class="n">claim</span><span class="p">,</span>
+            <span class="n">durable</span><span class="o">=</span><span class="n">durable</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.reserve_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.reserve_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">reserve_transfer</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">expected_states</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">transition</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">data_credential_sha256</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">TransferRecord</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Reserve an outbound transfer transition until it is settled."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"reserve_transfer"</span><span class="p">,</span>
+            <span class="n">provider_pid</span><span class="p">,</span>
+            <span class="n">expected_states</span><span class="o">=</span><span class="n">expected_states</span><span class="p">,</span>
+            <span class="n">transition</span><span class="o">=</span><span class="n">transition</span><span class="p">,</span>
+            <span class="n">token</span><span class="o">=</span><span class="n">token</span><span class="p">,</span>
+            <span class="n">data_credential_sha256</span><span class="o">=</span><span class="n">data_credential_sha256</span><span class="p">,</span>
+            <span class="n">claim</span><span class="o">=</span><span class="n">claim</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.data_credential_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.data_credential_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">data_credential_transfer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">data_credential_sha256</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">TransferRecord</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the transfer one of whose data credentials has this digest."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"data_credential_transfer"</span><span class="p">,</span> <span class="n">data_credential_sha256</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.release_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.release_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">release_transfer</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n">ClaimUnchanged</span> <span class="o">=</span> <span class="n">ClaimUnchanged</span><span class="o">.</span><span class="n">UNCHANGED</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""End an outbound transfer reservation that changes nothing, as if it was never made."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"release_transfer"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.release_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.release_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">release_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n">ClaimUnchanged</span> <span class="o">=</span> <span class="n">ClaimUnchanged</span><span class="o">.</span><span class="n">UNCHANGED</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""End an outbound negotiation reservation that changes nothing, as if it was never made."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"release_negotiation"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.commit_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.commit_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">commit_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">state</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">agreement</span><span class="p">:</span> <span class="n">AgreementRecord</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Commit an acknowledged negotiation callback when its token still matches."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"commit_negotiation"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">agreement</span><span class="o">=</span><span class="n">agreement</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.commit_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.commit_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">commit_transfer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Commit an acknowledged transfer callback when its token still matches."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"commit_transfer"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.fail_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.fail_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">fail_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">retries</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">state</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n">ClaimUnchanged</span> <span class="o">=</span> <span class="n">ClaimUnchanged</span><span class="o">.</span><span class="n">UNCHANGED</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Record an unacknowledged negotiation callback failure."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"fail_negotiation"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">retries</span><span class="o">=</span><span class="n">retries</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.fail_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.fail_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">fail_transfer</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">retries</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">state</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n">ClaimUnchanged</span> <span class="o">=</span> <span class="n">ClaimUnchanged</span><span class="o">.</span><span class="n">UNCHANGED</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Record an unacknowledged transfer callback failure."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"fail_transfer"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">retries</span><span class="o">=</span><span class="n">retries</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.receive_negotiation">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.receive_negotiation">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">receive_negotiation</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">expected_states</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">state</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NegotiationRecord</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Commit an inbound negotiation transition atomically."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"receive_negotiation"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">expected_states</span><span class="o">=</span><span class="n">expected_states</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.receive_transfer">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.receive_transfer">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">receive_transfer</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">expected_states</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">state</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">now</span><span class="p">:</span> <span class="n">datetime</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">TransferRecord</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Commit an inbound transfer transition atomically."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"receive_transfer"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">expected_states</span><span class="o">=</span><span class="n">expected_states</span><span class="p">,</span> <span class="n">state</span><span class="o">=</span><span class="n">state</span><span class="p">,</span> <span class="n">now</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">claim</span><span class="o">=</span><span class="n">claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.claim_transfer_replay">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.claim_transfer_replay">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">claim_transfer_replay</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">start_claim</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">repeat_claim</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Claim the start a repeated transfer request is owed, if it is owed one."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"claim_transfer_replay"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">start_claim</span><span class="o">=</span><span class="n">start_claim</span><span class="p">,</span> <span class="n">repeat_claim</span><span class="o">=</span><span class="n">repeat_claim</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.disown">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.disown">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">disown</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="n">ProcessKind</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">claim</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Clear a process's claim if it is still ``claim``."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"disown"</span><span class="p">,</span> <span class="n">kind</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">,</span> <span class="n">claim</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.voids_due">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.voids_due">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">voids_due</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">NegotiationRecord</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Return the negotiations whose stored agreement's void is due."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"voids_due"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.void_done">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.void_done">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">void_done</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Record that the void of a negotiation's stored agreement is written, clearing ``void_due``."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"void_done"</span><span class="p">,</span> <span class="n">provider_pid</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.register">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.register">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">worker</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">pid</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">provider</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Register a worker lifetime, before it creates any ownership."""</span>
+        <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"register"</span><span class="p">,</span> <span class="n">worker</span><span class="p">,</span> <span class="n">pid</span><span class="p">,</span> <span class="n">provider</span><span class="o">=</span><span class="n">provider</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.retire">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.retire">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">retire</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">worker</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""End a worker lifetime; its reservations and claims are orphaned from now on."""</span>
+        <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span><span class="s2">"retire"</span><span class="p">,</span> <span class="n">worker</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="MultiprocessMemoryStateHandler.recover">
+<a class="viewcode-back" href="../../../../reference/autoapi/httk/serve/dsp/multiprocess/index.html#httk.serve.dsp.MultiprocessMemoryStateHandler.recover">[docs]</a>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">recover</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">worker</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">held_tokens</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">held_claims</span><span class="p">:</span> <span class="nb">frozenset</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+        <span class="n">claim_prefix</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">limit</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">per_party_limit</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+        <span class="n">pending</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">NegotiationRecord</span> <span class="o">|</span> <span class="n">TransferRecord</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Settle the orphaned reservations and claims, in one step, handing ``worker`` the automatic steps owed."""</span>
+        <span class="k">return</span> <span class="k">await</span> <span class="bp">self</span><span class="o">.</span><span class="n">_call</span><span class="p">(</span>
+            <span class="s2">"recover"</span><span class="p">,</span>
+            <span class="n">worker</span><span class="p">,</span>
+            <span class="n">held_tokens</span><span class="o">=</span><span class="n">held_tokens</span><span class="p">,</span>
+            <span class="n">held_claims</span><span class="o">=</span><span class="n">held_claims</span><span class="p">,</span>
+            <span class="n">claim_prefix</span><span class="o">=</span><span class="n">claim_prefix</span><span class="p">,</span>
+            <span class="n">limit</span><span class="o">=</span><span class="n">limit</span><span class="p">,</span>
+            <span class="n">per_party_limit</span><span class="o">=</span><span class="n">per_party_limit</span><span class="p">,</span>
+            <span class="n">pending</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">pending</span><span class="p">),</span>
+        <span class="p">)</span></div>
+</div>
+
+
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"DSP_STATE_MANAGER_VARIABLE"</span><span class="p">,</span> <span class="s2">"DspStateManager"</span><span class="p">,</span> <span class="s2">"MultiprocessMemoryStateHandler"</span><span class="p">]</span>
+</pre></div>
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, The httk-serve AUTHORS
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer no-toc">
+      
+      
+      
+    </aside>
+  </div>
+</div><script src="../../../../_static/documentation_options.js?v=952df46a"></script>
+    <script src="../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../../../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../../../_static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../../../_static/selector.js?v=d8e9b3ce"></script>
+    <script>window.HTTK_DOCS_VERSIONING = {"channel":"dev","version":"dev:develop","versionPathDepth":2};</script>
+    </body>
+</html>

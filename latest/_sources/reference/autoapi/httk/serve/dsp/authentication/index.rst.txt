@@ -1,0 +1,133 @@
+httk.serve.dsp.authentication
+=============================
+
+.. py:module:: httk.serve.dsp.authentication
+
+.. autoapi-nested-parse::
+
+   The consumer-authentication interface a DSP provider binds its processes to.
+
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.authentication.AuthenticatedParty
+   httk.serve.dsp.authentication.AuthenticationChallenge
+   httk.serve.dsp.authentication.ConsumerAuthenticator
+
+
+Module Contents
+---------------
+
+.. py:class:: AuthenticatedParty
+
+   Bases: :py:obj:`Protocol`
+
+
+   The party an ``Authorization`` value authenticates, and until when.
+
+
+   .. py:property:: party
+      :type: str
+
+
+      Return the non-empty party identifier, for example an absolute IRI or a URN.
+
+
+   .. py:property:: expires_at
+      :type: datetime.datetime | None
+
+
+      Return the aware time from which the party can no longer authenticate, or ``None`` for never.
+
+      The value must be final for the party, not the expiry of one of several
+      credentials: the provider records it on each process the party creates.
+
+
+.. py:class:: AuthenticationChallenge
+
+   Bases: :py:obj:`Protocol`
+
+
+   How to answer a request whose ``Authorization`` authenticates nobody (RFC 6750, Section 3).
+
+
+   .. py:property:: status_code
+      :type: int
+
+
+      Return ``401``, or ``400`` for a malformed request.
+
+
+   .. py:property:: www_authenticate
+      :type: str
+
+
+      Return the ``WWW-Authenticate`` field value, printable ASCII.
+
+
+   .. py:property:: code
+      :type: str
+
+
+      Return the non-empty error code of the DSP error document.
+
+
+   .. py:property:: reason
+      :type: str
+
+
+      Return the non-empty reason of the DSP error document.
+
+
+.. py:class:: ConsumerAuthenticator
+
+   Bases: :py:obj:`Protocol`
+
+
+   Authenticate the party behind a DSP request from its ``Authorization`` value.
+
+   DSP leaves the semantics of authorization tokens outside the specification.
+   A provider created with an authenticator binds every negotiation, agreement
+   and transfer to the party identifier returned here. A request that needs a
+   party and authenticates none is answered as :meth:`challenge` says, with
+   ``401`` or ``400`` and a ``WWW-Authenticate`` challenge, before anything about
+   the addressed process is looked up; an authenticated party that addresses a
+   process or agreement that is not its own gets ``404``, as DSP requires of a
+   client that is not authorized. The interface is structural: an authenticator
+   need not import or subclass anything from :mod:`httk.serve.dsp`. For
+   example, :class:`httk.serve.http.AnonymousSessions` is one.
+
+
+   .. py:property:: auth
+      :type: collections.abc.Mapping[str, httk.serve.jsondata.JsonValue]
+
+
+      Return the DSP version-discovery ``auth`` object describing the protocol.
+
+
+   .. py:method:: authenticate(authorization)
+
+      Return the party an ``Authorization`` value authenticates.
+
+      :param authorization: The request's one ``Authorization`` field value.
+      :return: The authenticated party, or ``None`` when the value
+          authenticates nobody.
+
+
+
+   .. py:method:: challenge(authorizations)
+
+      Return the answer to a request whose ``Authorization`` values authenticate nobody.
+
+      The answer must depend only on the values, never on what the request
+      addresses, so that it reveals nothing about any process or agreement.
+
+      :param authorizations: Every ``Authorization`` value of the request, in order.
+      :return: The status, challenge, code and reason to answer with.
+
+
+
