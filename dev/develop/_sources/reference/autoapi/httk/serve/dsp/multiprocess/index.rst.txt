@@ -1,0 +1,392 @@
+httk.serve.dsp.multiprocess
+===========================
+
+.. py:module:: httk.serve.dsp.multiprocess
+
+.. autoapi-nested-parse::
+
+   DSP state shared by the worker processes of one server through a state manager process.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.multiprocess.DSP_STATE_MANAGER_VARIABLE
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.multiprocess.DspStateManager
+   httk.serve.dsp.multiprocess.MultiprocessMemoryStateHandler
+
+
+Module Contents
+---------------
+
+.. py:data:: DSP_STATE_MANAGER_VARIABLE
+   :value: 'HTTK_SERVE_DSP_STATE_MANAGER'
+
+
+   Environment variable naming the private directory of the running :class:`DspStateManager`.
+
+.. py:class:: DspStateManager
+
+   Run the DSP state manager process that the worker processes of one server share.
+
+   Use it around the server in the parent process, which then exports
+   :data:`DSP_STATE_MANAGER_VARIABLE` to the workers it starts::
+
+       if __name__ == "__main__":
+           with DspStateManager():
+               uvicorn.run("my.app:factory", factory=True, workers=10)
+
+   The manager is a plain subprocess (``python -m httk.serve.dsp._state_server``)
+   serving one in-memory state core on a Unix socket in a private directory
+   (``0700``) created with :func:`tempfile.mkdtemp`. The directory holds the
+   socket, the connection key ``authkey`` and the shared secret
+   ``anonymous-sessions``, each readable by the server's user only: that user's
+   processes are trusted, and the traffic is pickles produced only by them.
+   No secret goes into the environment. Gunicorn is not supported.
+
+   The manager ignores ``SIGINT``, ``SIGTERM`` and ``SIGHUP``, so that it
+   outlives the workers draining, and exits, removing the directory, when its
+   standard input reaches end of file: at :meth:`shutdown`, or when this
+   process dies. If it exits without a shutdown, this process logs it and
+   sends itself ``SIGTERM``, so that the server stops rather than serve the DSP
+   without state. A hung manager hangs the workers' state calls: only its
+   death is detected.
+
+
+   .. py:property:: directory
+      :type: str | None
+
+
+      Private directory of the running manager, or ``None`` when it does not run.
+
+
+   .. py:method:: start()
+
+      Start the manager, wait until it listens, and export its directory to the environment.
+
+      :raises RuntimeError: If :data:`DSP_STATE_MANAGER_VARIABLE` is already
+          set, this manager already runs, the socket path would be too long,
+          or the manager fails to start within 30 s.
+
+
+
+   .. py:method:: shutdown()
+
+      Stop the manager, remove its directory and unset the variable; stopping a stopped manager does nothing.
+
+      The manager is asked to stop by closing its standard input, and is
+      killed if it has not exited within 10 s. In a process forked from the
+      one that started it, this only forgets the manager, which stays with
+      its parent.
+
+
+
+.. py:class:: MultiprocessMemoryStateHandler(directory = None, *, on_lost = None)
+
+   Bases: :py:obj:`httk.serve.dsp.state.DspStateHandler`
+
+
+   Hold the DSP processes in the :class:`DspStateManager` process that the server's workers share.
+
+   Each call is one call to the manager, made on a thread of this handler's
+   own, so that the handler holds one connection. A call that has started
+   always completes: if its awaiting task is cancelled meanwhile, the handler
+   waits for the result and then re-raises the cancellation. A hung manager
+   hangs the calls.
+
+   The handler connects at :meth:`open`, which the lifespan of the
+   application of :func:`~httk.serve.dsp.api.create_dsp_app` calls, so that
+   lifespan must run (a Starlette ``Mount`` does not run it;
+   :func:`~httk.serve.compose_asgi_apps` does); a call raises
+   :class:`RuntimeError` before. A
+   connection lost later calls ``on_lost`` once and raises
+   :class:`RuntimeError` from that call and every later one.
+
+   :param directory: Private directory of the manager; ``None`` reads it from
+       :data:`DSP_STATE_MANAGER_VARIABLE` when it is needed.
+   :param on_lost: Called once, on the handler's thread, when the connection
+       is lost; by default it logs at CRITICAL and sends this process ``SIGTERM``.
+
+
+   .. py:method:: from_environment()
+      :classmethod:
+
+
+      Return a handler of the manager :data:`DSP_STATE_MANAGER_VARIABLE` names; it reads the variable only later.
+
+      :return: Unopened handler, which never raises here.
+
+
+
+   .. py:method:: shared_secret(name)
+
+      Return a secret the manager shares with every worker; this never raises.
+
+      Without the manager's directory, for a missing secret, one shorter
+      than 32 bytes, or a name other than ``anonymous-sessions``, it returns
+      a random 32-byte key instead and records the error, so that
+      :meth:`raise_recorded_error` of any handler raises it.
+
+      :param name: Secret name: ``anonymous-sessions``.
+      :return: The secret, or a random key.
+
+
+
+   .. py:method:: raise_recorded_error()
+
+      Raise the first error :meth:`shared_secret` recorded in this process, by any handler.
+
+      :raises RuntimeError: If a shared secret was replaced by a random key.
+
+
+
+   .. py:method:: open()
+      :async:
+
+
+      Connect to the manager; opening an open handler does nothing.
+
+      Concurrent calls, from any event loops, await one connection. A
+      cancelled call leaves the connection being made for the next call to
+      take up.
+
+      :raises RuntimeError: If no manager directory is known, the manager
+          cannot be reached or its directory is not private to this user,
+          the connection was lost, or the handler was closed meanwhile.
+
+
+
+   .. py:method:: close()
+      :async:
+
+
+      Let the calls in flight complete and release the connection; closing a closed handler does nothing.
+
+
+
+   .. py:method:: create_negotiation(record, *, processes_per_party, processes, claim = None)
+      :async:
+
+
+      Store a new negotiation process.
+
+
+
+   .. py:method:: get_or_create_transfer_for_consumer(record, *, processes_per_party, processes, claim = None)
+      :async:
+
+
+      Atomically recover or store one transfer for a party's consumer process ID.
+
+
+
+   .. py:method:: transfer_for_consumer(consumer, consumer_pid)
+      :async:
+
+
+      Return a party's transfer identified by its consumer process ID.
+
+
+
+   .. py:method:: negotiation(provider_pid)
+      :async:
+
+
+      Return one negotiation snapshot.
+
+
+
+   .. py:method:: transfer(provider_pid)
+      :async:
+
+
+      Return one transfer snapshot.
+
+
+
+   .. py:method:: agreement(consumer, agreement_id)
+      :async:
+
+
+      Return a party's acknowledged agreement and whether it is valid.
+
+
+
+   .. py:method:: reserve_expired(now, *, token_prefix, limit, per_party_limit, pending)
+      :async:
+
+
+      Reserve the termination of the open processes whose consumer can no longer authenticate.
+
+
+
+   .. py:method:: evict_expired(cutoff, *, keep = frozenset())
+      :async:
+
+
+      Remove every process, in any state, whose consumer expired at or before ``cutoff``.
+
+
+
+   .. py:method:: evict_retained(now, *, terminal_retention, agreement_retention, keep = frozenset())
+      :async:
+
+
+      Remove the terminal processes that their retention no longer keeps.
+
+
+
+   .. py:method:: reserve_negotiation(provider_pid, *, expected_states, transition, token, claim = None, durable = False)
+      :async:
+
+
+      Reserve an outbound negotiation transition until it is settled.
+
+
+
+   .. py:method:: reserve_transfer(provider_pid, *, expected_states, transition, token, data_credential_sha256 = None, claim = None)
+      :async:
+
+
+      Reserve an outbound transfer transition until it is settled.
+
+
+
+   .. py:method:: data_credential_transfer(data_credential_sha256)
+      :async:
+
+
+      Return the transfer one of whose data credentials has this digest.
+
+
+
+   .. py:method:: release_transfer(provider_pid, token, *, claim = ClaimUnchanged.UNCHANGED)
+      :async:
+
+
+      End an outbound transfer reservation that changes nothing, as if it was never made.
+
+
+
+   .. py:method:: release_negotiation(provider_pid, token, *, claim = ClaimUnchanged.UNCHANGED)
+      :async:
+
+
+      End an outbound negotiation reservation that changes nothing, as if it was never made.
+
+
+
+   .. py:method:: commit_negotiation(provider_pid, token, *, state, agreement, now = None)
+      :async:
+
+
+      Commit an acknowledged negotiation callback when its token still matches.
+
+
+
+   .. py:method:: commit_transfer(provider_pid, token, *, state, now = None)
+      :async:
+
+
+      Commit an acknowledged transfer callback when its token still matches.
+
+
+
+   .. py:method:: fail_negotiation(provider_pid, token, *, detail, retries, state = None, now = None, claim = ClaimUnchanged.UNCHANGED)
+      :async:
+
+
+      Record an unacknowledged negotiation callback failure.
+
+
+
+   .. py:method:: fail_transfer(provider_pid, token, *, detail, retries, state = None, now = None, claim = ClaimUnchanged.UNCHANGED)
+      :async:
+
+
+      Record an unacknowledged transfer callback failure.
+
+
+
+   .. py:method:: receive_negotiation(provider_pid, *, expected_states, state, now = None, claim = None)
+      :async:
+
+
+      Commit an inbound negotiation transition atomically.
+
+
+
+   .. py:method:: receive_transfer(provider_pid, *, expected_states, state, now = None, claim = None)
+      :async:
+
+
+      Commit an inbound transfer transition atomically.
+
+
+
+   .. py:method:: claim_transfer_replay(provider_pid, *, start_claim, repeat_claim)
+      :async:
+
+
+      Claim the start a repeated transfer request is owed, if it is owed one.
+
+
+
+   .. py:method:: disown(kind, provider_pid, claim)
+      :async:
+
+
+      Clear a process's claim if it is still ``claim``.
+
+
+
+   .. py:method:: voids_due()
+      :async:
+
+
+      Return the negotiations whose stored agreement's void is due.
+
+
+
+   .. py:method:: void_done(provider_pid)
+      :async:
+
+
+      Record that the void of a negotiation's stored agreement is written, clearing ``void_due``.
+
+
+
+   .. py:method:: register(worker, pid, *, provider)
+      :async:
+
+
+      Register a worker lifetime, before it creates any ownership.
+
+
+
+   .. py:method:: retire(worker)
+      :async:
+
+
+      End a worker lifetime; its reservations and claims are orphaned from now on.
+
+
+
+   .. py:method:: recover(worker, *, held_tokens, held_claims, claim_prefix, limit, per_party_limit, pending)
+      :async:
+
+
+      Settle the orphaned reservations and claims, in one step, handing ``worker`` the automatic steps owed.
+
+
+

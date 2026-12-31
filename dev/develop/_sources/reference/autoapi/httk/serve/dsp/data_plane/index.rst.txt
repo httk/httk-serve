@@ -1,0 +1,83 @@
+httk.serve.dsp.data_plane
+=========================
+
+.. py:module:: httk.serve.dsp.data_plane
+
+.. autoapi-nested-parse::
+
+   The provider's own HTTPS-pull data plane for protected datasets.
+
+   A transfer of a protected dataset, whose distribution has no download URL,
+   starts with a data address carrying a per-transfer credential (endpoint
+   property ``authorization``, ``authType`` ``bearer``). This application serves
+   such a dataset's file to a request presenting that credential as
+   ``Authorization: Bearer <credential>``, while the provider accepts it (see
+   :meth:`~httk.serve.dsp.provider.DspProvider.authorize_data_access`). It is not
+   a DSP endpoint: failures answer as an RFC 6750 protected resource.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.data_plane.DATA_PLANE_REALM
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.dsp.data_plane.create_data_plane_app
+
+
+Module Contents
+---------------
+
+.. py:data:: DATA_PLANE_REALM
+   :value: 'https://schemas.httk.org/protocols/dsp-data-plane'
+
+
+   The ``realm`` of every data-plane challenge, distinct from any session realm.
+
+.. py:function:: create_data_plane_app(provider, files)
+
+   Create the data plane serving the files of ``provider``'s protected datasets.
+
+   Requests are answered by exact path, relative to the mount point; there is
+   no directory listing and no path resolution. Mount the application so that
+   each protected distribution's ``access_url`` is its mount point followed
+   by its path here. ``GET`` and ``HEAD`` need exactly one ``Authorization:
+   Bearer <credential>`` that the provider accepts for the requested dataset
+   (see :meth:`~httk.serve.dsp.provider.DspProvider.authorize_data_access`);
+   the whole regular file is then served, ignoring ``Range``, with exactly the
+   media type named by its distribution's IANA media-type IRI. A WebSocket connection is closed at once (code
+   ``1008``); the application has no lifespan work. Every HTTP response
+   carries ``Cache-Control: no-store``, and failures answer as an RFC 6750
+   protected resource with a ``Bearer`` challenge whose realm is
+   :data:`DATA_PLANE_REALM`:
+
+   - other methods: ``405`` with ``Allow: GET, HEAD``, on every path, before
+     any authentication;
+   - no ``Authorization``, or another scheme: ``401``, no error code;
+   - more than one ``Authorization``, or ``Bearer`` without a credential:
+     ``400`` ``invalid_request``;
+   - a credential the provider does not accept for the path, for any reason,
+     including an unknown path: ``401`` ``invalid_token``, always the same
+     answer, so that it reveals neither why nor which files exist;
+   - a mapped file that is missing or not a regular file, or any other
+     failure before the response starts: a JSON ``500``. A file that
+     disappears or fails after the headers were sent ends the response early.
+
+   :param provider: Provider, with an authenticator, whose transfers issue the credentials.
+   :param files: Mount-relative request paths (such as ``/one.csv``), each
+       mapped to the identifier of the dataset it belongs to and the file served.
+   :return: Mountable serving application.
+   :raises TypeError: If ``provider`` is not a :class:`~httk.serve.dsp.provider.DspProvider`
+       or an entry of ``files`` is malformed.
+   :raises ValueError: If ``provider`` has no authenticator, or a path is not
+       a single absolute path below the mount point.
+
+

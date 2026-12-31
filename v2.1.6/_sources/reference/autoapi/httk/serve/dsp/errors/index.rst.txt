@@ -1,0 +1,147 @@
+httk.serve.dsp.errors
+=====================
+
+.. py:module:: httk.serve.dsp.errors
+
+.. autoapi-nested-parse::
+
+   Route classification and the uniform errors of the DSP negotiation and transfer areas.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.errors.ProcessKind
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.errors.DspRoute
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.dsp.errors.route_path
+   httk.serve.dsp.errors.classify_route
+   httk.serve.dsp.errors.process_error_document
+   httk.serve.dsp.errors.process_not_found
+   httk.serve.dsp.errors.authentication_failed
+
+
+Module Contents
+---------------
+
+.. py:type:: ProcessKind
+   :canonical: Literal['negotiation', 'transfer']
+
+
+   The DSP areas whose endpoints address stateful processes.
+
+.. py:class:: DspRoute
+
+   Bases: :py:obj:`NamedTuple`
+
+
+   The DSP area of a request path, as :func:`classify_route` determines it.
+
+   :param kind: DSP error kind of the route's area.
+   :param provider_pid: For a process area, the segment after the area name,
+       which the router binds as the provider process identifier; ``""`` when
+       absent or outside a process area.
+   :param creation: Whether the path is exactly a process area's creation path,
+       ``/<version>/negotiations/request`` or ``/<version>/transfers/request``.
+
+
+   .. py:attribute:: kind
+      :type:  httk.serve.dsp.models.ErrorKind
+
+
+   .. py:attribute:: provider_pid
+      :type:  str
+
+
+   .. py:attribute:: creation
+      :type:  bool
+
+
+.. py:function:: route_path(path, root_path = '')
+
+   Return a request path relative to the mount prefix of the serving application.
+
+   The prefix is removed only when it ends at a segment boundary of ``path``; a
+   server that already passes the route-relative path keeps it unchanged. A
+   trailing ``/`` of the prefix is ignored: Starlette's ``Mount`` sets one when
+   the path ends in a newline, which its ``$`` pattern anchor admits.
+
+   :param path: Decoded request path.
+   :param root_path: Mount prefix of the serving application.
+   :return: The route-relative path.
+
+
+.. py:function:: classify_route(path, root_path = '')
+
+   Classify a request path by the DSP area its route belongs to.
+
+   The route-relative path (see :func:`route_path`) belongs to a process area
+   when its first segments are exactly the DSP version and ``negotiations`` or
+   ``transfers``.
+
+   :param path: Decoded request path.
+   :param root_path: Mount prefix of the serving application.
+   :return: The route's area, provider process segment and creation flag.
+
+
+.. py:function:: process_error_document(kind, reason, code, provider_pid = '', consumer_pid = '')
+
+   Build a negotiation or transfer error document that echoes nothing from the request.
+
+   ``providerPid`` and ``consumerPid`` may be only the identifiers stored on a
+   process the authenticated party owns, which the server generated or that
+   party chose itself; otherwise they are ``""``.
+
+   :param kind: Process area.
+   :param reason: Fixed human-readable failure reason.
+   :param code: Machine-readable DSP error code.
+   :param provider_pid: Stored ``providerPid`` of the party's own process, or ``""``.
+   :param consumer_pid: Stored ``consumerPid`` of the party's own process, or ``""``.
+   :return: Fresh error document.
+
+
+.. py:function:: process_not_found(kind)
+
+   Return the one uniform not-found error of a negotiation or transfer endpoint.
+
+   The same error answers, for an authenticated party, an unknown process, a
+   process owned by another party, an unknown or foreign agreement, and an
+   unrouted path under a process area, so none of these cases can be told
+   apart. It depends only on the area: ``providerPid`` and ``consumerPid``
+   are both ``""``.
+
+   :param kind: Process area.
+   :return: 404 ``not-found`` error with a fixed reason and empty process identifiers.
+
+
+.. py:function:: authentication_failed(kind, *, status_code, code, reason)
+
+   Return the error of a negotiation or transfer request that authenticates no party.
+
+   Like :func:`process_not_found`, it depends only on the area and the
+   authenticator's answer, so it reveals nothing about whether the process
+   exists, and its process identifiers are ``""``.
+
+   :param kind: Process area.
+   :param status_code: ``401``, or ``400`` for a malformed request.
+   :param code: Authenticator's error code.
+   :param reason: Authenticator's reason.
+   :return: Error with empty process identifiers.
+
+

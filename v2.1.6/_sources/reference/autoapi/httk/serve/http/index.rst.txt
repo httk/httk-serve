@@ -1,0 +1,716 @@
+httk.serve.http
+===============
+
+.. py:module:: httk.serve.http
+
+.. autoapi-nested-parse::
+
+   Public lightweight HTTP application helpers.
+
+
+
+Submodules
+----------
+
+.. toctree::
+   :maxdepth: 1
+
+   /reference/autoapi/httk/serve/http/accept/index
+   /reference/autoapi/httk/serve/http/api/index
+   /reference/autoapi/httk/serve/http/apptypes/index
+   /reference/autoapi/httk/serve/http/fields/index
+   /reference/autoapi/httk/serve/http/identifiers/index
+   /reference/autoapi/httk/serve/http/limits/index
+   /reference/autoapi/httk/serve/http/openapi/index
+   /reference/autoapi/httk/serve/http/sessions/index
+   /reference/autoapi/httk/serve/http/webhook/index
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.JsonDocument
+   httk.serve.http.JsonDocumentFactory
+   httk.serve.http.ResponseHook
+   httk.serve.http.ServeApp
+   httk.serve.http.DEFAULT_HTTP_LIMITS
+   httk.serve.http.ANONYMOUS_SESSION_PROTOCOL
+   httk.serve.http.ANONYMOUS_SESSION_VERSION
+   httk.serve.http.WebhookSender
+
+
+Exceptions
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.CallbackCapacityError
+   httk.serve.http.WebhookTransportError
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.http.MediaRange
+   httk.serve.http.HttpLimits
+   httk.serve.http.AnonymousSessions
+   httk.serve.http.SessionChallenge
+   httk.serve.http.SessionIdentity
+   httk.serve.http.PinnedHttpsJsonPoster
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.http.best_quality_ignoring_parameterised
+   httk.serve.http.best_quality_matching_parameters
+   httk.serve.http.http_parameter_value
+   httk.serve.http.parse_accept
+   httk.serve.http.parse_media_type
+   httk.serve.http.split_http_list
+   httk.serve.http.create_file_map_app
+   httk.serve.http.json_get_app
+   httk.serve.http.jsonld_get_app
+   httk.serve.http.is_field_name
+   httk.serve.http.is_field_value
+   httk.serve.http.validated_headers
+   httk.serve.http.is_json_encodable_text
+   httk.serve.http.is_visible_ascii_identifier
+   httk.serve.http.urn_uuid
+   httk.serve.http.xsd_utc_timestamp
+   httk.serve.http.resolve_limits
+   httk.serve.http.create_anonymous_session_app
+   httk.serve.http.check_callback_url
+   httk.serve.http.deliver_with_retries
+   httk.serve.http.is_public_unicast_address
+   httk.serve.http.join_url_path
+
+
+Package Contents
+----------------
+
+.. py:class:: MediaRange
+
+   One valid media range parsed from an HTTP ``Accept`` header.
+
+   :param major: Lowercase major type, or ``"*"`` for a wildcard.
+   :param minor: Lowercase minor type, or ``"*"`` for a wildcard.
+   :param parameters: Non-``q`` parameters as immutable lowercase name-value pairs.
+   :param quality: The ``q`` weight, defaulting to ``1.0`` when absent.
+
+
+   .. py:attribute:: major
+      :type:  str
+
+
+   .. py:attribute:: minor
+      :type:  str
+
+
+   .. py:attribute:: parameters
+      :type:  tuple[tuple[str, str], ...]
+
+
+   .. py:attribute:: quality
+      :type:  float
+
+
+.. py:function:: best_quality_ignoring_parameterised(ranges, major, minor)
+
+   Select the best range, discarding any range carrying a parameter.
+
+   Any range that carries a parameter is discarded outright. The specificity
+   tiebreak favours a more specific major/minor match, with a constant second
+   component.
+
+   :param ranges: The parsed media ranges to select among.
+   :param major: The response major type to match.
+   :param minor: The response minor type to match.
+   :return: The winning range's quality, or ``None`` when nothing matches.
+
+
+.. py:function:: best_quality_matching_parameters(ranges, major, minor, parameters)
+
+   Select the best range that keeps and matches its parameters.
+
+   A parameterised range is kept only when every one of its parameters is
+   present and equal in ``parameters``. The specificity tiebreak favours a more
+   specific major/minor match and then a range carrying more parameters.
+
+   :param ranges: The parsed media ranges to select among.
+   :param major: The response major type to match.
+   :param minor: The response minor type to match.
+   :param parameters: The response media-type parameters to match against.
+   :return: The winning range's quality, or ``None`` when nothing matches.
+
+
+.. py:function:: http_parameter_value(value)
+
+   Decode one token or quoted-string parameter value.
+
+   :param value: The raw parameter value, possibly a quoted string.
+   :return: The decoded value, or ``None`` when the value is malformed.
+
+
+.. py:function:: parse_accept(header)
+
+   Parse an ``Accept`` header into its valid media ranges.
+
+   :param header: The raw ``Accept`` header value.
+   :return: The valid parsed media ranges, or ``()`` when the header cannot be split.
+
+
+.. py:function:: parse_media_type(value)
+
+   Parse a JSON media type into its major, minor, and parameters.
+
+   :param value: The declared media type; only ``application/json`` and
+       ``application/*+json`` types with unique parameters are accepted.
+   :return: The lowercase major type, lowercase minor type, and parameter mapping.
+
+
+.. py:function:: split_http_list(value, delimiter)
+
+   Split an HTTP field outside quoted strings, rejecting broken quoting.
+
+   :param value: The raw HTTP field value to split.
+   :param delimiter: The single-character separator to split on outside quotes.
+   :return: The delimited parts, or ``None`` when a quoted string is unterminated.
+
+
+.. py:type:: JsonDocument
+   :canonical: Mapping[str, object]
+
+
+.. py:type:: JsonDocumentFactory
+   :canonical: Callable[[], JsonDocument | Awaitable[JsonDocument]]
+
+
+.. py:function:: create_file_map_app(files, *, debug = False)
+
+   Create an application exposing only explicitly mapped files.
+
+   A request for any other path, or for a mapped file that no longer exists,
+   gets the plain-text ``404``; a method other than ``GET`` the plain ``405``.
+   Trailing-slash variants are not redirected, and a decoded path holding a
+   C0 control character or DEL answers the plain ``404`` before routing.
+
+   :param files: Root-relative URL paths mapped to filesystem paths.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared files.
+   :raises TypeError: If ``files`` is not a mapping or a value is not a path.
+   :raises ValueError: If a URL path is not canonical or is repeated.
+
+
+.. py:function:: json_get_app(document, *, path = '/', media_type = 'application/json', profile = None, cache_control = 'public, max-age=60', cors_allow_origin = '*', debug = False)
+
+   Create a lightweight application serving one live JSON document.
+
+   Every response header is built from these settings and the served
+   document, never from the request. Requests that reach no route get
+   Starlette's plain-text ``404``/``405``, an unacceptable ``Accept`` the
+   fixed plain-text ``406``, trailing-slash variants of the route are not
+   redirected, and a decoded path holding a C0 control character or DEL
+   answers the plain ``404`` before routing.
+
+   :param document: JSON mapping or live zero-argument document factory.
+   :param path: Canonical root-relative route, normally ``/`` for mounting.
+   :param media_type: JSON response media type, including optional parameters.
+   :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
+   :param cache_control: Optional ``Cache-Control`` response value.
+   :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared JSON resource.
+   :raises TypeError: If ``document`` is neither a mapping nor a callable.
+   :raises ValueError: If ``path`` is not canonical, ``media_type`` is not a
+       JSON media type, or a header setting is not a valid single-line
+       visible-ASCII header value (``profile`` also without spaces, ``<``,
+       ``>`` or ``"``).
+
+
+.. py:function:: jsonld_get_app(document, *, path = '/', media_type = 'application/ld+json', profile = None, cache_control = 'public, max-age=60', cors_allow_origin = '*', debug = False)
+
+   Create a lightweight application serving one live JSON-LD document.
+
+   :param document: JSON-LD mapping or live zero-argument document factory.
+   :param path: Canonical root-relative route, normally ``/`` for mounting.
+   :param media_type: JSON-LD response media type, including optional parameters.
+   :param profile: Optional profile IRI emitted as an RFC 6906 ``Link`` header.
+   :param cache_control: Optional ``Cache-Control`` response value.
+   :param cors_allow_origin: Optional ``Access-Control-Allow-Origin`` value.
+   :param debug: Whether Starlette debug responses are enabled. Starlette's
+       debug error page renders request headers, bodies and frame locals, so
+       it must never be enabled on a reachable deployment.
+   :return: A mountable application serving the declared JSON-LD resource.
+   :raises ValueError: If ``media_type`` is not ``application/ld+json`` or
+       :func:`json_get_app` rejects a setting.
+
+
+.. py:type:: ResponseHook
+   :canonical: Callable[[], Awaitable[None]]
+
+
+   A zero-argument coroutine callback run once, after the response has been sent.
+
+.. py:type:: ServeApp
+   :canonical: Starlette
+
+
+   The httk-serve serving application type (a Starlette app; branded so consumers need not import Starlette).
+
+   Annotation-only: this is a type alias, not the ``Starlette`` class, so use ``Starlette``
+   itself for ``isinstance``/subclass checks.
+
+.. py:function:: is_field_name(value)
+
+   Report whether a value is a valid RFC 9110 field name.
+
+   :param value: The candidate field name.
+   :return: ``True`` when the value is a string of RFC 9110 ``tchar`` characters.
+
+
+.. py:function:: is_field_value(value)
+
+   Report whether a value is an acceptable HTTP field value.
+
+   :param value: The candidate field value.
+   :return: ``True`` when the value is a non-empty string free of CR and LF.
+
+
+.. py:function:: validated_headers(pairs)
+
+   Validate response header name-value pairs, rejecting duplicate names.
+
+   Names must be RFC 9110 field names and values must be non-empty and free of
+   CR and LF; header names are compared case-insensitively for uniqueness.
+
+   :param pairs: The header name-value pairs to validate.
+   :return: The validated pairs as an immutable tuple.
+
+
+.. py:function:: is_json_encodable_text(value)
+
+   Report whether a string is free of lone UTF-16 surrogate code points.
+
+   :param value: String to test for lone surrogate code points.
+   :return: ``False`` when the string contains a lone surrogate, otherwise ``True``.
+
+
+.. py:function:: is_visible_ascii_identifier(value, max_length)
+
+   Report whether a value is a bounded, non-empty visible-ASCII identifier.
+
+   The rule admits only strings of 1 to ``max_length`` characters drawn from
+   the printable ASCII range ``!`` through ``~``: no whitespace, no control
+   characters and no non-ASCII code points. The length is checked before the
+   content, so an oversized value costs no pattern scan.
+
+   :param value: Untrusted value to test; anything other than a string is refused.
+   :param max_length: Largest admitted length in characters.
+   :return: ``True`` when the value is such an identifier, otherwise ``False``.
+
+
+.. py:function:: urn_uuid(value)
+
+   Normalise a UUID factory result to the required ``urn:uuid:`` URN form.
+
+   :param value: UUID factory output rendered to text before normalisation.
+   :return: The identifier in ``urn:uuid:`` form.
+   :raises RuntimeError: If the rendered value is blank or contains a lone surrogate.
+
+
+.. py:function:: xsd_utc_timestamp(value)
+
+   Render a timezone-aware datetime as an XSD/RFC 3339 UTC timestamp.
+
+   :param value: Timezone-aware datetime to render as a UTC XML Schema date-time.
+   :return: The value in UTC with a ``Z`` suffix.
+   :raises TypeError: If ``value`` is not a :class:`~datetime.datetime`.
+   :raises ValueError: If ``value`` is naive or lacks a UTC offset.
+
+
+.. py:data:: DEFAULT_HTTP_LIMITS
+   :type:  collections.abc.Mapping[str, int]
+
+   a 16 MiB request body and JSON nesting depth 256.
+
+   :type: Default :class:`HttpLimits`
+
+.. py:class:: HttpLimits
+
+   Bases: :py:obj:`TypedDict`
+
+
+   Limits applied by the shared HTTP layer to each request.
+
+   Every key is optional; an omitted key takes its value from
+   :data:`DEFAULT_HTTP_LIMITS`.
+
+   ``request_body_bytes``
+       Largest accepted request body in bytes, whether declared by
+       ``Content-Length`` or received in chunks. A larger body answers ``413``.
+   ``json_depth``
+       Deepest accepted nesting of JSON arrays and objects in a request body; a
+       top-level object or array is depth 1. A deeper document answers ``400``.
+
+
+   .. py:attribute:: request_body_bytes
+      :type:  int
+
+
+   .. py:attribute:: json_depth
+      :type:  int
+
+
+.. py:function:: resolve_limits(limits, defaults)
+
+   Merge caller-supplied limits onto their defaults.
+
+   :param limits: Partial limits mapping such as an :class:`HttpLimits`, or
+       ``None`` to use the defaults alone.
+   :param defaults: Complete mapping of every known limit key to its default value.
+   :return: A read-only mapping holding every key of ``defaults``.
+   :raises TypeError: If ``limits`` is not a mapping, or a value is not an ``int``
+       (``bool`` included).
+   :raises ValueError: If ``limits`` names a key absent from ``defaults``, or a
+       value is not positive.
+
+
+.. py:data:: ANONYMOUS_SESSION_PROTOCOL
+   :value: 'https://schemas.httk.org/protocols/anonymous-session'
+
+
+   Protocol identifier, advertised for example in a DSP version-discovery ``auth`` object.
+
+.. py:data:: ANONYMOUS_SESSION_VERSION
+   :value: '1'
+
+
+   Version of the anonymous-session protocol advertised next to its identifier.
+
+.. py:class:: AnonymousSessions(*, key = None, lifetime = timedelta(hours=24), clock = None)
+
+   Issue and authenticate anonymous-session bearer tokens without stored state.
+
+   A token carries a random session identifier and an expiry time, authenticated
+   with HMAC-SHA256 under a server key. Nothing is stored: there is no session
+   table, revocation or renewal, and a token stays valid until it expires. Holding
+   a token is being that session; the session identifies a party only by its
+   continuity, not by any external identity.
+
+   :param key: HMAC key of at least 32 bytes. By default a random key is drawn
+       for this object, so tokens do not survive a restart.
+   :param lifetime: Token lifetime in whole seconds, from 1 second to 366 days.
+   :param clock: Optional source of the current time, returning an aware
+       datetime. It is called once here to check that it does.
+   :raises TypeError: If ``key`` is not bytes, ``lifetime`` is not a timedelta, or
+       ``clock`` is not callable.
+   :raises ValueError: If ``key`` is shorter than 32 bytes, ``lifetime`` is out
+       of range or not a whole number of seconds, or ``clock`` does not return an
+       aware datetime.
+
+
+   .. py:property:: auth
+      :type: dict[str, str]
+
+
+      Return the ``auth`` object naming this protocol, as a DSP version-discovery entry carries it.
+
+
+   .. py:property:: clock
+      :type: collections.abc.Callable[[], datetime.datetime]
+
+
+      Return the source of the current time that tokens are issued and checked against.
+
+
+   .. py:property:: lifetime_seconds
+      :type: int
+
+
+      Return the token lifetime in seconds, the ``expires_in`` of an issued token.
+
+
+   .. py:method:: issue()
+
+      Issue a token for a new anonymous session.
+
+      The token stays valid for at least :attr:`lifetime_seconds` from now.
+
+      :return: Opaque bearer token.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+   .. py:method:: authenticate(authorization)
+
+      Return the session of an ``Authorization`` value.
+
+      The value must be exactly the ``Bearer`` scheme (case-insensitive), one or
+      more spaces, and one unexpired token issued under this key in its canonical
+      unpadded base64url form. Anything else, including a missing value, yields
+      ``None``; attacker-supplied input never raises, only a misbehaving clock.
+
+      :param authorization: ``Authorization`` header value, or ``None`` when absent.
+      :return: The token's session, or ``None``.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+   .. py:method:: challenge(authorizations)
+
+      Return the RFC 6750 answer to ``Authorization`` values that authenticate no session.
+
+      Every challenge is ``Bearer`` with this protocol as its ``realm``. With no
+      value, or one of another scheme, it carries no error code (RFC 6750,
+      Section 3.1). More than one value, or a ``Bearer`` value without a token,
+      is an ``invalid_request`` (``400``); any other bearer value that is not a
+      token issued under this key, or one that has expired, is an
+      ``invalid_token`` (``401``), the expiry named only for a token whose MAC
+      verifies. The answer never depends on what the request addresses.
+
+      :param authorizations: Every ``Authorization`` value of the request.
+      :return: Status, ``WWW-Authenticate`` value, code and reason to answer with.
+      :raises ValueError: If the clock does not return an aware datetime.
+
+
+
+.. py:class:: SessionChallenge
+
+   The RFC 6750 answer to a request whose authorization is not a valid session token.
+
+   :param status_code: ``401``, or ``400`` when the request is malformed.
+   :param www_authenticate: ``WWW-Authenticate`` field value, a ``Bearer`` challenge.
+   :param code: The RFC 6750 error code, or ``authentication-required`` when
+       the request carries no ``Bearer`` credential at all.
+   :param reason: Human-readable explanation.
+
+
+   .. py:attribute:: status_code
+      :type:  int
+
+
+   .. py:attribute:: www_authenticate
+      :type:  str
+
+
+   .. py:attribute:: code
+      :type:  str
+
+
+   .. py:attribute:: reason
+      :type:  str
+
+
+.. py:class:: SessionIdentity
+
+   The anonymous session an accepted token belongs to.
+
+   :param party: ``urn:uuid:`` identifier of the session.
+   :param expires_at: Aware UTC time from which the session's token is no
+       longer accepted.
+
+
+   .. py:attribute:: party
+      :type:  str
+
+
+   .. py:attribute:: expires_at
+      :type:  datetime.datetime
+
+
+.. py:function:: create_anonymous_session_app(sessions)
+
+   Create the application that issues anonymous-session tokens.
+
+   ``POST`` returns ``200`` with ``{"access_token", "token_type": "Bearer",
+   "expires_in"}`` as ``application/json``; the request body is ignored. The
+   field names are those of an OAuth 2.0 token response, but this is not an
+   OAuth 2.0 token endpoint. Any other method answers ``405`` with ``Allow:
+   POST``, an unexpected failure ``500`` with no detail. Every response carries
+   ``Cache-Control: no-store``, and every error a JSON ``{"error"}`` object.
+
+   The application answers at whatever path it receives, so the caller places it
+   at exactly one path, for example as the endpoint of an exact-path Starlette
+   ``Route``.
+
+   :param sessions: Token issuer whose tokens are handed out.
+   :return: Application serving the token endpoint.
+   :raises TypeError: If ``sessions`` is not :class:`AnonymousSessions`.
+
+
+.. py:exception:: CallbackCapacityError(detail)
+
+   Bases: :py:obj:`WebhookTransportError`
+
+
+   Report that no delivery slot became free within the poster's ``queue_timeout``.
+
+   The delivery was never attempted, so the peer is not at fault.
+
+   :param detail: Safe fixed detail suitable for local process-delivery state.
+
+
+.. py:class:: PinnedHttpsJsonPoster(*, connect_timeout = 5.0, read_timeout = 10.0, dns_timeout = 5.0, total_timeout = 20.0, response_body_limit = 65536, max_concurrency = 8, max_concurrency_per_host = None, queue_timeout = None, allow_private_addresses = False, resolver = None, connector = None)
+
+   Send one HTTPS JSON POST through a validated, pinned socket.
+
+   DNS resolution occurs inside the concurrency cap and produces the exact
+   numeric socket address dialed for the request. TLS SNI and the HTTP
+   ``Host`` header retain the original DNS hostname. The stdlib transport does
+   not consult proxy or environment settings; redirects are not implemented.
+   Both DNS and the complete operation have finite deadlines.
+
+   A delivery first waits for a per-host slot (when
+   ``max_concurrency_per_host`` is set; hosts are keyed by
+   :func:`~httk.serve.http.webhook.callback_host`) and then for one of ``max_concurrency``
+   global slots. That wait does not count against ``total_timeout``, which
+   starts once the slots are held; it is bounded only by ``queue_timeout``.
+   Per-host slot entries exist only while a delivery holds or awaits them.
+
+   URL host literals and every resolved address must pass
+   :func:`is_public_unicast_address`, and the URL host must pass the
+   local-name check of :func:`check_callback_url`, unless
+   ``allow_private_addresses`` is set. Name resolution runs in a pool of ``max_concurrency`` threads owned by
+   the poster. A resolution that overruns its deadline keeps its slots until
+   its thread actually returns, so stalled resolver threads never exceed the
+   slot count; the same holds for a ``resolver`` seam, which is never
+   cancelled. The pool is created on first use and lives as long as the
+   poster; an owner that discards a poster calls :meth:`close`, for example
+   from its application's shutdown, so the pool's idle threads end.
+
+   :param connect_timeout: Maximum seconds for TCP connect and TLS handshake.
+   :param read_timeout: Maximum seconds for reading a complete response body.
+   :param dns_timeout: Maximum seconds for DNS resolution.
+   :param total_timeout: Maximum seconds from the start of resolution, once
+       the slots are held, through response completion.
+   :param response_body_limit: Maximum response bytes consumed before rejection.
+   :param max_concurrency: Maximum simultaneous resolution and send operations,
+       and the size of the resolver thread pool.
+   :param max_concurrency_per_host: Maximum simultaneous operations to one
+       callback host, or ``None`` for no per-host bound.
+   :param queue_timeout: Maximum seconds to wait for the slots, after which
+       :class:`CallbackCapacityError` is raised; ``None`` waits indefinitely.
+   :param allow_private_addresses: Skip the address policy when ``True``; the
+       default rejects private, reserved and other non-public targets.
+   :param resolver: Optional test seam that resolves public pinned addresses.
+   :param connector: Optional test seam that dials a supplied pinned address.
+   :raises ValueError: If a timeout is not positive and finite, or a limit is
+       out of range.
+   :raises TypeError: If ``allow_private_addresses`` is not a boolean.
+
+
+   .. py:method:: close()
+
+      Shut down the resolver thread pool, if this poster created one.
+
+      Queued resolutions are cancelled and running resolver threads are not
+      awaited. Afterwards, a delivery that would resolve through the pool
+      fails with :class:`WebhookTransportError`; a ``resolver`` seam is not
+      affected. Calling it again does nothing.
+
+
+
+.. py:type:: WebhookSender
+   :canonical: Callable[[str, dict[str, JsonValue]], Awaitable[int]]
+
+
+.. py:exception:: WebhookTransportError(detail)
+
+   Bases: :py:obj:`RuntimeError`
+
+
+   Represent an outbound webhook transport or URL-policy failure.
+
+   :param detail: Safe detail suitable for local process-delivery state.
+
+
+   .. py:attribute:: detail
+
+
+.. py:function:: check_callback_url(url, *, allow_private_addresses = False)
+
+   Admit a callback URL from untrusted input without resolving its host.
+
+   The check is the parse :class:`PinnedHttpsJsonPoster` applies before each
+   delivery, so a URL admitted here is one the poster will attempt: an
+   absolute ``https`` URL with no userinfo, no query or fragment (not even an
+   empty ``?`` or ``#``), no empty port, a port in ``1..65535``, an
+   IDNA-encodable host and an ASCII path without spaces or control
+   characters. Unless ``allow_private_addresses`` is set it also refuses a
+   host literal in a rejected network (:func:`is_public_unicast_address`),
+   ``localhost`` and names below it, and numeric IPv4 shorthands such as
+   ``2130706433``, ``0x7f000001`` or ``127.1``. A host name that resolves to a
+   rejected address is refused only when the poster resolves it at delivery
+   time. The function bounds no length; callers cap untrusted input first.
+
+   :param url: Untrusted callback URL.
+   :param allow_private_addresses: Skip the address and local-name policy,
+       for loopback test fixtures only.
+   :raises WebhookTransportError: If the URL is not admissible; the detail is
+       fixed text that never repeats the URL.
+
+
+.. py:function:: deliver_with_retries(sender, url, document, *, attempts = 2)
+   :async:
+
+
+   Deliver a document through a sender at most ``attempts`` times, requiring a 2xx status.
+
+   A ``CallbackCapacityError`` ends delivery at once and propagates
+   unchanged: the sender's own capacity is exhausted, so retrying would only
+   queue again. Once every attempt has failed, the last failure is raised; a
+   ``WebhookTransportError`` from the sender is re-raised as the same object.
+
+   :param sender: Awaitable sender returning a peer HTTP status code.
+   :param url: Complete webhook URL passed to the sender.
+   :param document: Plain JSON message document passed to the sender.
+   :param attempts: Maximum number of delivery attempts before failing.
+   :raises CallbackCapacityError: If the sender found no delivery capacity in time.
+   :raises WebhookTransportError: If no attempt yields a 2xx acknowledgement.
+
+
+.. py:function:: is_public_unicast_address(address)
+
+   Report whether a textual IP address may be the target of an outbound callback.
+
+   The policy is an explicit table of rejected networks rather than the
+   interpreter's ``is_global``, so it is the same on every supported Python
+   version. Rejected are, for IPv4, ``0.0.0.0/8``, ``10.0.0.0/8``,
+   ``100.64.0.0/10``, ``127.0.0.0/8``, ``169.254.0.0/16``, ``172.16.0.0/12``,
+   ``192.0.0.0/24``, ``192.0.2.0/24``, ``192.88.99.0/24``, ``192.168.0.0/16``,
+   ``198.18.0.0/15``, ``198.51.100.0/24``, ``203.0.113.0/24``, ``224.0.0.0/4``
+   and ``240.0.0.0/4``; for IPv6, ``::/128``, ``::1/128``, ``::/96``,
+   ``::ffff:0:0/96``, ``::ffff:0:0:0/96``, ``64:ff9b::/96``,
+   ``64:ff9b:1::/48``, ``100::/64``, ``2001::/32``, ``2001:2::/48``,
+   ``2001:10::/28``, ``2001:20::/28``, ``2001:db8::/32``, ``2002::/16``,
+   ``3fff::/20``, ``5f00::/16``, ``fc00::/7``, ``fe80::/10``, ``fec0::/10``
+   and ``ff00::/8``. An IPv4 address embedded in an IPv6 address (mapped,
+   compatible, translated, NAT64, 6to4 or Teredo) is checked against the table
+   too, and a scoped IPv6 address (``%zone``) is rejected.
+
+   :param address: Textual IPv4 or IPv6 address, without brackets or port.
+   :return: ``True`` only for a parseable, unscoped address outside every
+       rejected network, including any IPv4 address it embeds.
+
+
+.. py:function:: join_url_path(base_url, path)
+
+   Append a fixed absolute path without depending on a trailing slash.
+
+   :param base_url: Base URL from an inbound request.
+   :param path: Absolute path beginning with ``/``.
+   :return: Complete URL.
+   :raises ValueError: If the base or fixed path is malformed.
+
+

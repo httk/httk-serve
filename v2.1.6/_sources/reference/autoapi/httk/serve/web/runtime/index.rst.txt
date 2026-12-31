@@ -1,0 +1,55 @@
+httk.serve.web.runtime
+======================
+
+.. py:module:: httk.serve.web.runtime
+
+.. autoapi-nested-parse::
+
+   Provide ASGI and development-server runtime helpers.
+
+
+
+Submodules
+----------
+
+.. toctree::
+   :maxdepth: 1
+
+   /reference/autoapi/httk/serve/web/runtime/asgi/index
+   /reference/autoapi/httk/serve/web/runtime/devserver/index
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.web.runtime.create_app
+
+
+Package Contents
+----------------
+
+.. py:function:: create_app(*, engine, debug = False, limits = None, headers = None)
+
+   Create the Starlette application for a site engine.
+
+   Pages, static files and the application's own fixed-text answers carry
+   :data:`~httk.serve.web.runtime.asgi.DEFAULT_PAGE_HEADERS` merged with
+   ``headers``; a page that holds an expiring continuation token or was built
+   from the request body or headers, and every answer to a request other than
+   ``GET`` or ``HEAD``, also carries ``Cache-Control: no-store``.
+
+   :param engine: Site engine owned by the ASGI application lifecycle.
+   :param debug: Whether to enable Starlette debug responses.
+   :param limits: Partial request limits merged onto
+       :data:`~httk.serve.web.runtime.asgi.DEFAULT_WEB_LIMITS`.
+   :param headers: Response headers to add or override on pages, static
+       files and the application's fixed-text answers; a ``None`` value
+       removes a default header.
+   :return: Configured Starlette application.
+   :raises TypeError: If ``limits`` or ``headers`` has a value of the wrong type.
+   :raises ValueError: If ``limits`` names an unknown key or a non-positive
+       value, or ``headers`` holds an invalid or framing header.
+
+

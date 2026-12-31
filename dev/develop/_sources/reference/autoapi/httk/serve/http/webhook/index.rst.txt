@@ -1,0 +1,248 @@
+httk.serve.http.webhook
+=======================
+
+.. py:module:: httk.serve.http.webhook
+
+.. autoapi-nested-parse::
+
+   Hardened outbound HTTPS JSON webhook delivery.
+
+   This module is a general-purpose hardened outbound webhook client: strict
+   HTTPS URL parsing (rejecting userinfo, query, fragment, an empty port, control
+   characters, and non-ASCII after IDNA, also offered for admission checks as
+   :func:`check_callback_url`), literal and resolved addresses filtered by an
+   explicit table of rejected networks (:func:`is_public_unicast_address`), a
+   connection pinned to a resolved numeric address with TLS SNI carrying the
+   original logical hostname (a DNS-rebinding defence), a bounded HTTP/1.1
+   request and response cycle with header-size caps and strictly parsed
+   Content-Length / chunked / close-delimited body framing, per-address retry,
+   global and optional per-host concurrency slots, name resolution in a bounded
+   poster-owned thread pool, and layered connect/read/DNS/total timeouts.
+
+   It carries no protocol vocabulary. The Data Space Protocol consumes it through
+   :mod:`httk.serve.dsp.callbacks`, which retains the DSP-facing spelling of these
+   names.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.webhook.WebhookSender
+
+
+Exceptions
+----------
+
+.. autoapisummary::
+
+   httk.serve.http.webhook.WebhookTransportError
+   httk.serve.http.webhook.CallbackCapacityError
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.http.webhook.PinnedHttpsJsonPoster
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.http.webhook.join_url_path
+   httk.serve.http.webhook.is_public_unicast_address
+   httk.serve.http.webhook.check_callback_url
+   httk.serve.http.webhook.callback_host
+   httk.serve.http.webhook.deliver_with_retries
+
+
+Module Contents
+---------------
+
+.. py:type:: WebhookSender
+   :canonical: Callable[[str, dict[str, JsonValue]], Awaitable[int]]
+
+
+.. py:exception:: WebhookTransportError(detail)
+
+   Bases: :py:obj:`RuntimeError`
+
+
+   Represent an outbound webhook transport or URL-policy failure.
+
+   :param detail: Safe detail suitable for local process-delivery state.
+
+
+   .. py:attribute:: detail
+
+
+.. py:exception:: CallbackCapacityError(detail)
+
+   Bases: :py:obj:`WebhookTransportError`
+
+
+   Report that no delivery slot became free within the poster's ``queue_timeout``.
+
+   The delivery was never attempted, so the peer is not at fault.
+
+   :param detail: Safe fixed detail suitable for local process-delivery state.
+
+
+.. py:function:: join_url_path(base_url, path)
+
+   Append a fixed absolute path without depending on a trailing slash.
+
+   :param base_url: Base URL from an inbound request.
+   :param path: Absolute path beginning with ``/``.
+   :return: Complete URL.
+   :raises ValueError: If the base or fixed path is malformed.
+
+
+.. py:function:: is_public_unicast_address(address)
+
+   Report whether a textual IP address may be the target of an outbound callback.
+
+   The policy is an explicit table of rejected networks rather than the
+   interpreter's ``is_global``, so it is the same on every supported Python
+   version. Rejected are, for IPv4, ``0.0.0.0/8``, ``10.0.0.0/8``,
+   ``100.64.0.0/10``, ``127.0.0.0/8``, ``169.254.0.0/16``, ``172.16.0.0/12``,
+   ``192.0.0.0/24``, ``192.0.2.0/24``, ``192.88.99.0/24``, ``192.168.0.0/16``,
+   ``198.18.0.0/15``, ``198.51.100.0/24``, ``203.0.113.0/24``, ``224.0.0.0/4``
+   and ``240.0.0.0/4``; for IPv6, ``::/128``, ``::1/128``, ``::/96``,
+   ``::ffff:0:0/96``, ``::ffff:0:0:0/96``, ``64:ff9b::/96``,
+   ``64:ff9b:1::/48``, ``100::/64``, ``2001::/32``, ``2001:2::/48``,
+   ``2001:10::/28``, ``2001:20::/28``, ``2001:db8::/32``, ``2002::/16``,
+   ``3fff::/20``, ``5f00::/16``, ``fc00::/7``, ``fe80::/10``, ``fec0::/10``
+   and ``ff00::/8``. An IPv4 address embedded in an IPv6 address (mapped,
+   compatible, translated, NAT64, 6to4 or Teredo) is checked against the table
+   too, and a scoped IPv6 address (``%zone``) is rejected.
+
+   :param address: Textual IPv4 or IPv6 address, without brackets or port.
+   :return: ``True`` only for a parseable, unscoped address outside every
+       rejected network, including any IPv4 address it embeds.
+
+
+.. py:function:: check_callback_url(url, *, allow_private_addresses = False)
+
+   Admit a callback URL from untrusted input without resolving its host.
+
+   The check is the parse :class:`PinnedHttpsJsonPoster` applies before each
+   delivery, so a URL admitted here is one the poster will attempt: an
+   absolute ``https`` URL with no userinfo, no query or fragment (not even an
+   empty ``?`` or ``#``), no empty port, a port in ``1..65535``, an
+   IDNA-encodable host and an ASCII path without spaces or control
+   characters. Unless ``allow_private_addresses`` is set it also refuses a
+   host literal in a rejected network (:func:`is_public_unicast_address`),
+   ``localhost`` and names below it, and numeric IPv4 shorthands such as
+   ``2130706433``, ``0x7f000001`` or ``127.1``. A host name that resolves to a
+   rejected address is refused only when the poster resolves it at delivery
+   time. The function bounds no length; callers cap untrusted input first.
+
+   :param url: Untrusted callback URL.
+   :param allow_private_addresses: Skip the address and local-name policy,
+       for loopback test fixtures only.
+   :raises WebhookTransportError: If the URL is not admissible; the detail is
+       fixed text that never repeats the URL.
+
+
+.. py:function:: callback_host(url)
+
+   Return the key under which :class:`PinnedHttpsJsonPoster` counts a URL's host for its per-host slots.
+
+   The key is the canonicalized host: a lowercase IDNA name without trailing
+   dots, or a canonicalized IP address literal. Two URLs share per-host slots
+   exactly when their keys are equal. A scheduler that keeps its own per-host
+   bound, such as the DSP provider's callback scheduler, uses it to count
+   hosts the way the poster does. The address policy is not applied.
+
+   :param url: Callback URL.
+   :return: The host key.
+   :raises WebhookTransportError: If the URL is not one the poster can parse;
+       the detail is fixed text that never repeats the URL.
+
+
+.. py:class:: PinnedHttpsJsonPoster(*, connect_timeout = 5.0, read_timeout = 10.0, dns_timeout = 5.0, total_timeout = 20.0, response_body_limit = 65536, max_concurrency = 8, max_concurrency_per_host = None, queue_timeout = None, allow_private_addresses = False, resolver = None, connector = None)
+
+   Send one HTTPS JSON POST through a validated, pinned socket.
+
+   DNS resolution occurs inside the concurrency cap and produces the exact
+   numeric socket address dialed for the request. TLS SNI and the HTTP
+   ``Host`` header retain the original DNS hostname. The stdlib transport does
+   not consult proxy or environment settings; redirects are not implemented.
+   Both DNS and the complete operation have finite deadlines.
+
+   A delivery first waits for a per-host slot (when
+   ``max_concurrency_per_host`` is set; hosts are keyed by
+   :func:`~httk.serve.http.webhook.callback_host`) and then for one of ``max_concurrency``
+   global slots. That wait does not count against ``total_timeout``, which
+   starts once the slots are held; it is bounded only by ``queue_timeout``.
+   Per-host slot entries exist only while a delivery holds or awaits them.
+
+   URL host literals and every resolved address must pass
+   :func:`is_public_unicast_address`, and the URL host must pass the
+   local-name check of :func:`check_callback_url`, unless
+   ``allow_private_addresses`` is set. Name resolution runs in a pool of ``max_concurrency`` threads owned by
+   the poster. A resolution that overruns its deadline keeps its slots until
+   its thread actually returns, so stalled resolver threads never exceed the
+   slot count; the same holds for a ``resolver`` seam, which is never
+   cancelled. The pool is created on first use and lives as long as the
+   poster; an owner that discards a poster calls :meth:`close`, for example
+   from its application's shutdown, so the pool's idle threads end.
+
+   :param connect_timeout: Maximum seconds for TCP connect and TLS handshake.
+   :param read_timeout: Maximum seconds for reading a complete response body.
+   :param dns_timeout: Maximum seconds for DNS resolution.
+   :param total_timeout: Maximum seconds from the start of resolution, once
+       the slots are held, through response completion.
+   :param response_body_limit: Maximum response bytes consumed before rejection.
+   :param max_concurrency: Maximum simultaneous resolution and send operations,
+       and the size of the resolver thread pool.
+   :param max_concurrency_per_host: Maximum simultaneous operations to one
+       callback host, or ``None`` for no per-host bound.
+   :param queue_timeout: Maximum seconds to wait for the slots, after which
+       :class:`CallbackCapacityError` is raised; ``None`` waits indefinitely.
+   :param allow_private_addresses: Skip the address policy when ``True``; the
+       default rejects private, reserved and other non-public targets.
+   :param resolver: Optional test seam that resolves public pinned addresses.
+   :param connector: Optional test seam that dials a supplied pinned address.
+   :raises ValueError: If a timeout is not positive and finite, or a limit is
+       out of range.
+   :raises TypeError: If ``allow_private_addresses`` is not a boolean.
+
+
+   .. py:method:: close()
+
+      Shut down the resolver thread pool, if this poster created one.
+
+      Queued resolutions are cancelled and running resolver threads are not
+      awaited. Afterwards, a delivery that would resolve through the pool
+      fails with :class:`WebhookTransportError`; a ``resolver`` seam is not
+      affected. Calling it again does nothing.
+
+
+
+.. py:function:: deliver_with_retries(sender, url, document, *, attempts = 2)
+   :async:
+
+
+   Deliver a document through a sender at most ``attempts`` times, requiring a 2xx status.
+
+   A ``CallbackCapacityError`` ends delivery at once and propagates
+   unchanged: the sender's own capacity is exhausted, so retrying would only
+   queue again. Once every attempt has failed, the last failure is raised; a
+   ``WebhookTransportError`` from the sender is re-raised as the same object.
+
+   :param sender: Awaitable sender returning a peer HTTP status code.
+   :param url: Complete webhook URL passed to the sender.
+   :param document: Plain JSON message document passed to the sender.
+   :param attempts: Maximum number of delivery attempts before failing.
+   :raises CallbackCapacityError: If the sender found no delivery capacity in time.
+   :raises WebhookTransportError: If no attempt yields a 2xx acknowledgement.
+
+

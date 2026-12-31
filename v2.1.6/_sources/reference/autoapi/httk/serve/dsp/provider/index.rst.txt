@@ -1,0 +1,861 @@
+httk.serve.dsp.provider
+=======================
+
+.. py:module:: httk.serve.dsp.provider
+
+.. autoapi-nested-parse::
+
+   In-memory business implementation of the constrained DSP provider.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   httk.serve.dsp.provider.UuidFactory
+   httk.serve.dsp.provider.UtcClock
+
+
+Classes
+-------
+
+.. autoapisummary::
+
+   httk.serve.dsp.provider.DspProvider
+
+
+Functions
+---------
+
+.. autoapisummary::
+
+   httk.serve.dsp.provider.catalogue_fingerprint
+
+
+Module Contents
+---------------
+
+.. py:type:: UuidFactory
+   :canonical: Callable[[], UUID | str]
+
+
+.. py:type:: UtcClock
+   :canonical: Callable[[], datetime]
+
+
+.. py:function:: catalogue_fingerprint(document)
+
+   Return the snapshot fingerprint of a complete catalogue document.
+
+   :param document: Complete, unpaginated catalogue document.
+   :return: The first 32 hexadecimal digits of the SHA-256 of its canonical JSON.
+
+
+.. py:class:: DspProvider(config, *, store = None, publications = None, catalogue_policy = None, authenticator = None, automatic_progression = True, callback_sender = None, uuid_factory = uuid4, utc_clock = None, expiry_sweep_interval = timedelta(minutes=1), limits = None, allow_private_callback_addresses = False)
+
+   Serve a live dataset catalogue and manage non-durable DSP processes.
+
+   Business methods accept and return only ordinary JSON dictionaries; a thin
+   HTTP adapter is responsible for route and response-code presentation.
+
+   The provider runs in one of two modes. Without ``authenticator`` it is
+   catalogue-only: it serves version discovery, the catalogue and its datasets,
+   its access service does not claim the DSP specification, and every
+   negotiation and transfer method raises :class:`RuntimeError`. With
+   ``authenticator`` every negotiation, agreement and transfer is bound to the
+   consumer party the authenticator identifies: an agreement's ``assignee`` is
+   that party, and only that party can see, advance or transfer under its
+   processes and agreements. Every consumer-facing method therefore takes the
+   authenticated party identifier ``consumer``; for any other party a process
+   or agreement does not exist, and the same uniform not-found error
+   (:func:`~httk.serve.dsp.errors.process_not_found`) answers both cases. The
+   access service then also claims
+   :data:`~httk.serve.dsp.config.DSP_2025_1_SPECIFICATION`, and the version
+   entry advertises the authenticator's ``auth`` object.
+
+   A dataset published with the provider's own ``service_id`` as its
+   ``access_service_id`` is protected: it has no download URL, and each start
+   of a transfer of it carries a new per-transfer data credential that the
+   data plane of :func:`~httk.serve.dsp.data_plane.create_data_plane_app`
+   accepts through :meth:`authorize_data_access`.
+
+   All process state is in memory and is lost on restart; agreements are not
+   durable either. Callback transitions are never committed until a peer
+   acknowledges a 2xx response, except the termination of an expired
+   consumer's process.
+
+   Untrusted parties are bounded by :attr:`limits`. A request that would
+   store a process beyond ``processes_per_party`` retained processes of its
+   party or ``processes`` in total, or schedule an automatic callback beyond
+   ``pending_callbacks_per_party`` pending callbacks of its party or
+   ``pending_callbacks`` in total, is refused with ``429`` and stores nothing.
+   Automatic callbacks wait in per-party queues and are delivered round-robin
+   over the parties, at most ``callback_concurrency`` at a time and at most
+   ``callback_concurrency_per_host`` to one callback host. In its turn a
+   party sends its oldest callback that can start and waits behind no
+   callback of the same process, so that callbacks to a slow host hold up
+   neither other parties nor the party's callbacks of other processes. The
+   terminations the provider makes on its own (of an expired consumer's
+   process, or after a failed callback) are counted apart from the
+   consumers' callbacks and hold at most half of the delivery slots (at
+   least one), leaving the others to consumers' callbacks.
+   :meth:`evict_records` removes old terminal processes, and every record of
+   a party some time after it expired.
+
+   A process created with ``consumer_expires_at`` belongs to a party that can
+   no longer authenticate from that time on, and so can no longer reach it.
+   :meth:`terminate_expired` then terminates it as the provider: it stops the
+   process and sends the consumer the termination message, and when that
+   callback fails or is cancelled, the process is terminated locally all the
+   same and recorded as out of sync. Finalized negotiations and their
+   agreements stay until :meth:`evict_records` removes them, but their party
+   can no longer use them. This relies on
+   the authenticator's contract that
+   :attr:`~httk.serve.dsp.authentication.AuthenticatedParty.expires_at` is
+   final for the party: an authenticator must not report the expiry of one
+   renewable credential, or the party's processes are terminated while it can
+   still authenticate. :meth:`sweep_expired` runs it periodically; the application of
+   :func:`~httk.serve.dsp.api.create_dsp_app` runs that sweep while it runs.
+
+   :param config: Validated fixed provider configuration.
+   :param store: Caller-owned entry store containing the DSP publication
+       family. Exactly one of ``store`` and ``publications`` is required.
+   :param publications: Inline dataset and service publication envelopes.
+       Exactly one of ``publications`` and ``store`` is required.
+   :param catalogue_policy: Optional replaceable catalogue requirements and
+       serialization policy. The built-in minimal policy is used by default.
+   :param authenticator: Consumer authenticator binding negotiation and
+       transfer requests to parties; ``None`` makes the provider catalogue-only.
+   :param automatic_progression: Whether provider transitions run
+       automatically after each accepted request. The public
+       :attr:`automatic_progression` attribute may be changed between requests.
+   :param callback_sender: Optional asynchronous callback transport. Supplying
+       one bypasses default network policy and is useful for deterministic tests;
+       it is used as given, and only the provider's scheduler bounds what it
+       is given to send. Without one, the provider builds a
+       :class:`~httk.serve.http.webhook.PinnedHttpsJsonPoster`
+       bounded by the ``callback_concurrency`` and
+       ``callback_concurrency_per_host`` limits, which is closed (and
+       replaced) when the last running application of
+       :func:`~httk.serve.dsp.api.create_dsp_app` for this provider shuts down.
+   :param uuid_factory: Optional source for provider and agreement identifiers.
+       A provider process identifier it yields must be usable as one request
+       path segment; otherwise the request that needs it fails with
+       :class:`RuntimeError` before anything is stored.
+   :param utc_clock: Optional UTC clock, returning aware datetimes, used for
+       agreement timestamps, for the time a process becomes terminal, and to
+       decide which consumers have expired and which records are evicted.
+   :param expiry_sweep_interval: Positive time between two runs of
+       :meth:`evict_records` and :meth:`terminate_expired` in
+       :meth:`sweep_expired`. Each run walks every process record under the
+       state lock, so very short intervals cost CPU.
+   :param limits: Partial :class:`~httk.serve.dsp.limits.DspLimits`; omitted
+       keys keep their :data:`~httk.serve.dsp.limits.DEFAULT_DSP_LIMITS` values.
+   :param allow_private_callback_addresses: Admit callback addresses whose
+       host is a private, loopback or other rejected address literal,
+       ``localhost`` or a numeric IPv4 shorthand, and let the default callback
+       sender dial private addresses; for tests and closed networks only.
+   :raises TypeError: If an argument has the wrong type, ``authenticator``
+       lacks the authenticator interface, or a limit is not an ``int``.
+   :raises ValueError: If not exactly one publication source is configured,
+       ``store`` lacks the publication family, ``expiry_sweep_interval`` is
+       not positive, or ``limits`` names an unknown limit or a non-positive value.
+
+
+   .. py:attribute:: config
+
+
+   .. py:attribute:: automatic_progression
+      :value: True
+
+
+
+   .. py:attribute:: catalogue_policy
+
+
+   .. py:property:: limits
+      :type: collections.abc.Mapping[str, int]
+
+
+      Read-only resolved :class:`~httk.serve.dsp.limits.DspLimits`, every key present.
+
+
+   .. py:property:: authenticator
+      :type: httk.serve.dsp.authentication.ConsumerAuthenticator | None
+
+
+      Consumer authenticator fixed at construction; ``None`` for a catalogue-only provider.
+
+
+   .. py:property:: profile
+      :type: httk.serve.dsp.models.CatalogueProfile
+
+
+      Return a freshly validated catalogue snapshot.
+
+
+   .. py:method:: automatic_batch()
+
+      Create a response-local holder for automatic callback actions.
+
+      The HTTP adapter uses the returned private holder to release callbacks
+      only from that response's background hook.  Ordinary callers do not
+      need this seam: their automatic callbacks are scheduled immediately
+      after the business method returns.
+
+      :return: An empty response-local automatic callback holder.
+
+
+
+   .. py:method:: has_automatic_actions(batch)
+
+      Report whether a response-local holder has callbacks to release.
+
+      :param batch: Holder returned by :meth:`automatic_batch`.
+      :return: Whether the holder contains at least one action.
+
+
+
+   .. py:method:: release_automatic(batch)
+      :async:
+
+
+      Schedule one response's automatic callbacks after its body was sent.
+
+      :param batch: Holder returned by :meth:`automatic_batch`.
+
+
+
+   .. py:method:: drain_automatic()
+      :async:
+
+
+      Wait until no automatic callback of the running event loop is queued or being delivered.
+
+
+
+   .. py:method:: cancel_automatic()
+      :async:
+
+
+      Cancel and drain the automatic callbacks of the running event loop at shutdown.
+
+      Queued callbacks are dropped and running ones cancelled; each releases
+      its reservation as a failed delivery would, except that an expiry
+      termination that never started is settled as a cancelled one.
+
+
+
+   .. py:method:: terminate_expired()
+      :async:
+
+
+      Start terminating, as the provider, the open processes of consumers that have expired.
+
+      A consumer has expired once the provider's clock reaches its
+      ``consumer_expires_at``. Each such process that is not terminal and has
+      no callback in flight is terminated with code ``authorization-expired``:
+      its termination is reserved, in one step for all the processes this run
+      takes, so that the process can make no other transition (a request to
+      it answers ``400 invalid-transition``), and then sent through the
+      provider's callback scheduler, in the expired party's queue. These
+      terminations are background deliveries: they never take the live
+      pending-callback counts that admit consumers' requests, and they hold
+      at most half of the ``callback_concurrency`` running slots (at least
+      one). A run takes a process only while the background deliveries
+      pending stay below ``pending_callbacks`` in total and below
+      ``pending_callbacks_per_party`` for its party, transfers first; the
+      others are left as they are and taken by a later run. When the callback
+      fails, or is cancelled at shutdown (also while still queued), the
+      process is terminated locally all the same and its delivery is recorded
+      as out of sync. When the callback sender repeatedly finds no capacity,
+      the reservation is released instead, and a later run starts the
+      termination again. A process skipped for a callback in flight is
+      handled by a later run. Finalized negotiations are not touched. A
+      termination the consumer was not told of is logged as a warning;
+      :meth:`drain_automatic` waits for the started terminations.
+
+      :return: Number of processes whose termination was started.
+      :raises TypeError: If the provider's clock does not return an aware datetime.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: evict_records()
+      :async:
+
+
+      Evict the process records that the retention limits no longer keep.
+
+      In order, by the provider's clock (``now``) and its
+      :attr:`limits`:
+
+      - every process, in any state, of a consumer that expired at least
+        ``expired_party_grace_seconds`` ago, with its agreement and data
+        credentials; its queued automatic callbacks are dropped and its
+        running ones cancelled first, and the processes are found and evicted
+        in one step, so that none gets a new callback in between. A process
+        whose only callback is still held for the response that admitted it
+        is kept, and evicted by a later run once the callback was released
+        and abandoned, or given back;
+      - a ``TERMINATED`` negotiation, and a ``COMPLETED`` or ``TERMINATED``
+        transfer, terminal for at least ``terminal_retention_seconds``;
+      - a ``FINALIZED`` negotiation and its agreement once its consumer has
+        expired, or, for a consumer that never expires, finalized for at
+        least ``agreement_retention_seconds``.
+
+      The last two never evict a process with a callback reserved, queued or
+      running, nor a negotiation whose agreement a transfer that is not
+      terminal still uses. A terminal process whose terminal time could not
+      be read (the clock failed when it settled) is given ``now`` as its
+      terminal time, and retained from then. An evicted process, its
+      agreement and its data credentials are unknown afterwards; so is the
+      consumer process identifier of an evicted transfer, so that a repeated
+      request for it is a new request. Before its grace period ends, the
+      processes of an expired consumer that are not terminal are kept, so
+      their expiry terminations can run.
+
+      :return: Number of processes evicted.
+      :raises TypeError: If the provider's clock does not return an aware datetime.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: sweep_expired()
+      :async:
+
+
+      Run :meth:`evict_records` and :meth:`terminate_expired` once every sweep interval until cancelled.
+
+      A failing run of either is logged and the next run still takes place.
+
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: version_document()
+
+      Return the DSP 2025-1 HTTPS version-discovery document.
+
+      With an authenticator, the entry carries its ``auth`` object.
+
+      :return: Plain DSP protocol-version document.
+
+
+
+   .. py:method:: dsp_catalogue(request)
+
+      Return the complete, unpaginated DSP catalogue snapshot for an empty catalogue filter.
+
+      :param request: Catalog request message JSON.
+      :return: Plain DSP catalogue document.
+      :raises httk.serve.dsp.models.DspProtocolError: If the request is malformed or filters are unsupported.
+
+
+
+   .. py:method:: catalogue(request, representation, *, page = None, snapshot = None)
+
+      Return one page of the current catalogue snapshot, in a representation selected by the policy.
+
+      The snapshot fingerprint is :func:`catalogue_fingerprint` of the
+      complete DSP projection, so every representation of one snapshot shares
+      it. Without ``page`` and ``snapshot`` the first page of the current
+      snapshot is returned. A page reference names a page number and the
+      snapshot fingerprint, and is honoured only while the snapshot is
+      unchanged. Pages hold
+      :attr:`~httk.serve.dsp.config.DspProviderConfig.page_size` datasets;
+      only the top-level ``dataset`` array differs between them. The headers
+      are the representation's, plus a weak ``ETag`` carrying the
+      fingerprint and a ``Link`` field (RFC 8288) with absolute ``next`` and
+      ``previous`` page references below
+      :attr:`~httk.serve.dsp.config.DspProviderConfig.service_endpoint_url`,
+      ahead of any ``Link`` of the representation.
+
+      :param request: Catalog request message JSON.
+      :param representation: Value returned by :meth:`select_catalogue_representation`.
+      :param page: Page number from a page reference, if any.
+      :param snapshot: Snapshot fingerprint from a page reference, if any.
+      :return: The page document and its response headers.
+      :raises httk.serve.dsp.models.DspProtocolError: If the request is
+          malformed, its filter is unsupported, or the page reference is
+          malformed, out of range or of another snapshot (``404 not-found``).
+      :raises TypeError: If paging is configured and the policy's document has
+          no top-level ``dataset`` array.
+
+
+
+   .. py:method:: select_catalogue_representation(accept)
+
+      Select a catalogue response representation through the active policy.
+
+      :param accept: Raw HTTP ``Accept`` field, or ``None`` when absent.
+      :return: Selected representation metadata.
+
+
+
+   .. py:method:: validate_catalogue_request(request)
+
+      Validate the one unfiltered catalogue request supported by DSP minimal.
+
+
+
+   .. py:method:: dsp_dataset(dataset_id)
+
+      Return one DSP dataset only when its ID exactly matches.
+
+      :param dataset_id: Requested dataset identifier.
+      :return: Plain DSP dataset document.
+      :raises httk.serve.dsp.models.DspProtocolError: If the identifier is absent or unknown.
+
+
+
+   .. py:method:: dcat_catalogue()
+
+      Return the separate strict owned-context DCAT-AP projection.
+
+      :return: Plain DCAT-AP-compatible JSON-LD catalogue document.
+
+
+
+   .. py:method:: authorize_data_access(credential, dataset_id)
+      :async:
+
+
+      Return the protected dataset a data credential currently grants, if it is ``dataset_id``.
+
+      The credential is the one most recently sent in a start of a transfer of
+      a protected dataset (see :meth:`start_transfer`); it is looked up by its
+      SHA-256 digest, compared in constant time. It is accepted only while all
+      of these hold:
+
+      - the transfer is ``STARTED``, or the start carrying it is still being
+        delivered; while a repeated start is being delivered, both the
+        previous credential and the new one are accepted;
+      - no other provider callback (a suspension, completion or termination)
+        is being delivered;
+      - the transfer is not out of sync after an undelivered callback;
+      - the consumer's authentication has not expired by the provider's clock
+        (the clock is before ``consumer_expires_at``);
+      - the transfer's agreement is ``FINALIZED`` and its target is ``dataset_id``;
+      - that dataset is still served here, in the transfer's format, and still
+        protected (without a download URL).
+
+      Nothing is revoked explicitly: suspension, completion and termination
+      (a provider's from the moment it is initiated), expiry, an undelivered
+      callback, an acknowledged newer start and a change of the publication
+      end the access as they happen, and a consumer resume after a suspension
+      restores it.
+
+      :param credential: Credential as presented.
+      :param dataset_id: Dataset the request addresses, or ``None`` for an
+          unknown resource, which is never granted.
+      :return: The live dataset profile, or ``None`` when the credential grants nothing here.
+      :raises TypeError: If the provider's clock does not return an aware datetime.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: owns(kind, provider_pid, consumer)
+      :async:
+
+
+      Report whether a party owns one negotiation or transfer process.
+
+      :param kind: Process area of ``provider_pid``.
+      :param provider_pid: Provider process identifier.
+      :param consumer: Authenticated party identifier.
+      :return: Whether the process exists and was created by ``consumer``.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: get_negotiation(provider_pid, *, consumer)
+      :async:
+
+
+      Return one acknowledged negotiation process.
+
+      :param provider_pid: Provider negotiation process identifier.
+      :param consumer: Authenticated party identifier.
+      :return: Plain DSP negotiation document.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such process.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: request_negotiation(message, *, consumer, consumer_expires_at = None, _automatic_batch = None)
+      :async:
+
+
+      Accept an initial consumer contract request.
+
+      The initial request must omit ``providerPid``, identify the configured
+      offer and dataset exactly, and provide an HTTPS callback. The new process
+      belongs to ``consumer``, which becomes the ``assignee`` of its agreement.
+      With automatic progression enabled, the agreement callback is scheduled
+      only after the returned process snapshot has been acknowledged to the
+      caller.
+
+      A valid request is refused with ``429``, storing nothing, when the
+      party already holds ``processes_per_party`` processes or the provider
+      ``processes`` (code ``too-many-processes``), or, with automatic
+      progression, when the agreement callback cannot be admitted because
+      the party already has ``pending_callbacks_per_party`` callbacks pending
+      or the provider ``pending_callbacks`` (code ``too-many-callbacks``).
+
+      :param message: Contract request message JSON.
+      :param consumer: Authenticated party identifier.
+      :param consumer_expires_at: Aware time from which ``consumer`` can no
+          longer authenticate, or ``None`` if it never expires.
+      :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
+      :return: Newly created DSP negotiation document.
+      :raises httk.serve.dsp.models.DspProtocolError: If message validation
+          fails, or a limit refuses the request.
+      :raises TypeError: If ``consumer`` or ``consumer_expires_at`` is malformed.
+      :raises RuntimeError: If the provider has no authenticator, or
+          ``uuid_factory`` yields an unusable process identifier.
+
+
+
+   .. py:method:: counter_request(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive a consumer counter-request after a provider offer.
+
+      :param provider_pid: Provider negotiation process identifier from the route.
+      :param message: Consumer contract request message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs, policy, or the transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: negotiation_event(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive the only permitted consumer negotiation event, ``ACCEPTED``.
+
+      :param provider_pid: Provider negotiation process identifier from the route.
+      :param message: Contract-negotiation event message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs, event, or transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: verify_agreement(provider_pid, message, *, consumer, _automatic_batch = None)
+      :async:
+
+
+      Receive consumer verification of an acknowledged agreement.
+
+      Once the transition from ``AGREED`` is known to be valid, the agreement
+      is validated under the state lock before the process moves to
+      ``VERIFIED``: its target must be a dataset that the live catalogue still
+      offers (its ``assignee`` is ``consumer``, the process owner, by
+      construction). Otherwise the process is left unchanged, no finalization
+      is scheduled and the error is ``invalid-agreement``. With automatic
+      progression, a verification whose finalization callback cannot be
+      admitted (see :meth:`request_negotiation`) is refused with ``429
+      too-many-callbacks`` and leaves the process unchanged.
+
+      :param provider_pid: Provider negotiation process identifier from the route.
+      :param message: Agreement-verification message JSON.
+      :param consumer: Authenticated party identifier.
+      :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs, state, the agreement, or finalization delivery are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: receive_negotiation_termination(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive consumer termination of a nonterminal negotiation.
+
+      :param provider_pid: Provider negotiation process identifier from the route.
+      :param message: Negotiation-termination message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs or the transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: get_transfer(provider_pid, *, consumer)
+      :async:
+
+
+      Return one acknowledged transfer process.
+
+      :param provider_pid: Provider transfer-process identifier.
+      :param consumer: Authenticated party identifier.
+      :return: Plain DSP transfer-process document.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such process.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: request_transfer(message, *, consumer, consumer_expires_at = None, _automatic_batch = None)
+      :async:
+
+
+      Accept a consumer pull transfer request under a finalized agreement.
+
+      Only the party that negotiated the agreement may request a transfer
+      under it; for any other party the agreement does not exist. The
+      agreement is resolved right after the message's type is checked, before
+      any other check. Identical repeated requests by the same party with the
+      same consumer process ID return the original transfer even if the
+      catalogue has changed since; a reuse with a different agreement,
+      callback, or format is rejected as ``duplicate-process``. Only a new
+      transfer is checked against the live catalogue: the agreement must be
+      finalized and its target a catalogue dataset offered in the requested
+      format. Other parties' consumer process IDs are never considered.
+
+      With automatic progression, an identical repeated request also gets the
+      provider's start, which the consumer may have lost: a transfer still
+      ``REQUESTED`` is started, and a ``STARTED`` one gets its start message
+      again, built as by :meth:`start_transfer` (DSP 2025-1 transfer request
+      idempotency); for a protected dataset it carries a new data credential,
+      which replaces the previous one once the consumer acknowledges it. That
+      repeated start is not a transition: a consumer that refuses it or
+      cannot be reached leaves the transfer ``STARTED``, in sync and with its
+      previous credential, and the failure is only logged at ``INFO``. A repeated request for a transfer that
+      is out of sync, ``SUSPENDED``, ``COMPLETED`` or ``TERMINATED``, or
+      whose start or repeated start is still queued or being sent, is only
+      answered with the transfer's current state, and nothing more is sent.
+      A transfer that has been evicted is unknown, together with its
+      consumer process ID: a repeated request for it creates a new transfer.
+
+      A request for a new transfer is refused with ``429``, storing nothing,
+      when the party already holds ``processes_per_party`` processes or the
+      provider ``processes`` (code ``too-many-processes``); an identical
+      repeated request is never refused for that. With automatic progression,
+      any request whose start, or repeated start, cannot be admitted to the
+      callback scheduler (see :meth:`request_negotiation`) is refused with
+      ``429 too-many-callbacks``: a new transfer is then not stored, and a
+      repeated request changes nothing and sends nothing, exactly as if the
+      repeated start had not been due.
+
+      :param message: Transfer request message JSON.
+      :param consumer: Authenticated party identifier.
+      :param consumer_expires_at: Aware time from which ``consumer`` can no
+          longer authenticate, or ``None`` if it never expires; recorded on a
+          new transfer only.
+      :param _automatic_batch: Optional response-local holder used by the HTTP adapter.
+      :return: Newly created or idempotently recovered transfer-process document.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party has no such
+          agreement, request validation fails, or a limit refuses the request.
+      :raises TypeError: If ``consumer`` or ``consumer_expires_at`` is malformed.
+      :raises RuntimeError: If the provider has no authenticator, or
+          ``uuid_factory`` yields an unusable process identifier.
+
+
+
+   .. py:method:: resume_transfer(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive a consumer start message that resumes a suspended transfer.
+
+      As for :meth:`start_transfer`, the agreement's dataset must still be
+      served here in the transfer's format; otherwise the transfer keeps its
+      state and the error is ``invalid-agreement``. A resume in a state that
+      admits none is an invalid transition whatever the catalogue holds.
+
+      :param provider_pid: Provider transfer-process identifier from the route.
+      :param message: Transfer-start message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs, the transition or the agreement's dataset are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: receive_transfer_suspension(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive consumer suspension of a started transfer.
+
+      :param provider_pid: Provider transfer-process identifier from the route.
+      :param message: Transfer-suspension message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs or the transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: receive_transfer_completion(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive consumer completion of a started transfer.
+
+      :param provider_pid: Provider transfer-process identifier from the route.
+      :param message: Transfer-completion message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs or the transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: receive_transfer_termination(provider_pid, message, *, consumer)
+      :async:
+
+
+      Receive consumer termination of a nonterminal transfer.
+
+      :param provider_pid: Provider transfer-process identifier from the route.
+      :param message: Transfer-termination message JSON.
+      :param consumer: Authenticated party identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the party owns no such
+          process, or PIDs or the transition are invalid.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: send_offer(provider_pid)
+      :async:
+
+
+      Send a provider contract offer and acknowledge ``REQUESTED`` to ``OFFERED``.
+
+      :param provider_pid: Provider negotiation process identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: send_agreement(provider_pid)
+      :async:
+
+
+      Send a provider agreement from ``REQUESTED`` or ``ACCEPTED``.
+
+      The agreement's ``assignee`` is the party that owns the negotiation.
+      When the offered dataset is no longer in the catalogue, the provider
+      terminates the negotiation instead (code ``invalid-offer``).
+
+      :param provider_pid: Provider negotiation process identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the offered dataset is
+          no longer offered, or state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: finalize_negotiation(provider_pid)
+      :async:
+
+
+      Send provider finalization after consumer agreement verification.
+
+      :param provider_pid: Provider negotiation process identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: terminate_negotiation(provider_pid, *, code = 'terminated', reason = 'negotiation terminated by provider')
+      :async:
+
+
+      Send provider termination for any nonterminal negotiation state.
+
+      :param provider_pid: Provider negotiation process identifier.
+      :param code: Machine-readable termination code.
+      :param reason: Human-readable termination reason.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: start_transfer(provider_pid)
+      :async:
+
+
+      Send provider transfer start, or resume, with the live pull data address.
+
+      The served catalogue is read again: the agreement's target must still be
+      a dataset served here, and its distribution must still have the
+      transfer's format. The data address carries that distribution's current
+      access URL. Otherwise nothing is sent, the transfer keeps its state and
+      the error is ``invalid-agreement``.
+
+      A protected distribution, which has no download URL, is served only by
+      the provider's own data plane (see
+      :func:`~httk.serve.dsp.data_plane.create_data_plane_app`). Each start of
+      such a transfer, including a provider resume, mints a new data
+      credential and sends it in the data address's ``endpointProperties`` as
+      ``authorization``, with ``authType`` ``bearer`` (DSP 2025-1). Only its
+      SHA-256 digest is kept. It replaces the transfer's previous credential
+      once the consumer acknowledges the start, and is dropped if the start
+      is not delivered; see :meth:`authorize_data_access` for when it is
+      accepted.
+
+      :param provider_pid: Provider transfer-process identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If the agreement or its
+          dataset no longer authorize the transfer, or state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: suspend_transfer(provider_pid, *, code = 'suspended', reason = 'transfer suspended by provider')
+      :async:
+
+
+      Send provider suspension for a started transfer.
+
+      :param provider_pid: Provider transfer-process identifier.
+      :param code: Machine-readable suspension code.
+      :param reason: Human-readable suspension reason.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: complete_transfer(provider_pid)
+      :async:
+
+
+      Send provider completion for a started transfer.
+
+      :param provider_pid: Provider transfer-process identifier.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
+   .. py:method:: terminate_transfer(provider_pid, *, code = 'terminated', reason = 'transfer terminated by provider')
+      :async:
+
+
+      Send provider termination for any nonterminal transfer state.
+
+      :param provider_pid: Provider transfer-process identifier.
+      :param code: Machine-readable termination code.
+      :param reason: Human-readable termination reason.
+      :raises httk.serve.dsp.models.DspProtocolError: If state or callback delivery is invalid.
+      :raises httk.serve.dsp.models.DspTransitionSuperseded: If a concurrent transition won the callback commit.
+      :raises RuntimeError: If the provider has no authenticator.
+
+
+
