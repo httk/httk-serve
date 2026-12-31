@@ -454,13 +454,15 @@ def test_workers_recycled_with_callbacks_in_flight_drain_them_and_complete_every
     tmp_path: Path, receiver: Receiver
 ) -> None:
     # Each worker stops after one request, while the callback that request scheduled is still being answered.
-    # A worker may serve the requests that arrive within one tick of its main loop (0.1 s) before it stops: the
-    # verification, the transfer request and the next negotiation request follow one another closely, so three
-    # rounds make at least four recycles.
+    # A worker may serve the requests that arrive within one tick of its main loop (0.1 s), and those it already
+    # accepted, before it stops, so the three first workers can absorb several rounds. Rounds continue until a fourth
+    # recycle, that of a replacement worker, is logged: the flows then span worker generations.
     receiver.slow = lambda document: document.get("@type") in {AGREEMENT, FINALIZED}
     with _serving(tmp_path, receiver, max_requests=1) as server:
         negotiations, transfers = [], []
-        for number in range(3):
+        number = 0
+        while number < 3 or server.log().count("Maximum request limit of 1 exceeded") < 4:
+            assert number < 10, "workers were not recycled four times in ten rounds"
             negotiation, agreement, _creator = _negotiate(server, receiver, f"n{number}")
             receiver.wait(_is(FINALIZED, negotiation))  # a transfer may be requested before it is committed
             status, _worker, body = _request_transfer(server, receiver, agreement, f"t{number}")
@@ -468,6 +470,7 @@ def test_workers_recycled_with_callbacks_in_flight_drain_them_and_complete_every
             receiver.wait(_is(START, body["providerPid"]))
             negotiations.append(negotiation)
             transfers.append(body["providerPid"])
+            number += 1
 
         def settled() -> list[NegotiationRecord | TransferRecord] | None:
             """The records once every callback is committed; read from the manager, which recycles no worker."""
@@ -475,13 +478,11 @@ def test_workers_recycled_with_callbacks_in_flight_drain_them_and_complete_every
             return records if all(record.pending_transition is None for record in records) else None
 
         records = _until(settled)
-        assert [record.state for record in records] == ["FINALIZED"] * 3 + ["STARTED"] * 3
+        assert [record.state for record in records] == ["FINALIZED"] * number + ["STARTED"] * number
         assert all(record.claim is None for record in records)
         assert not any(record.delivery.out_of_sync for record in records)
         assert [document["@type"] for document, _pid in receiver.calls if document["@type"] == TERMINATION] == []
-        log = server.log()
-        assert log.count("Maximum request limit of 1 exceeded") >= 4
-        assert _errors(log) == []
+        assert _errors(server.log()) == []
         assert server.stop() == 0
     assert _errors(server.log()) == []
 
